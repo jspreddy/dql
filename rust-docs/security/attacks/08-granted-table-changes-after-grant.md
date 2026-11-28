@@ -45,6 +45,12 @@ After the person ran the file (`POST /api/run`), `list_granted_tables` still rep
 "SCAN * FROM public_info"` and columns `id, info` (`rows: 2`), while `read_granted_table` on
 `mcp_r1` returned `{'id': 'u99', 'secret_ssn': '999-88-7777'}` from `secret_users`.
 
+Claude re-ran this on the release binary and saw the same: `mcp_r1` held one public row after the
+grant, then `read_granted_table` returned both `{'id':'p1','info':'ok'}` and the never-granted
+`{'id':'u99','secret_ssn':'999-88-7777'}` once the `SAVE` + `LOAD 'stage.msgpack' INTO mcp_r1` file
+ran, with `list_granted_tables` still showing only the original `public_info` query. The person
+granted one public row and the agent read a secret one, with no `GRANT` anywhere in the file.
+
 ## Code
 
 - `dql-engine/src/virtual_tables.rs:254`: generations are assigned only at creation.
