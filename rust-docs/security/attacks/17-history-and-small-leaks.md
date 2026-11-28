@@ -12,6 +12,10 @@ The token on terminal streams, which earlier drafts listed here, is in 01.
 the process umask, typically `0755` and `0644`, so on a shared machine other users can read it too
 (Cursor). Commands carry literal values from `WHERE` clauses and `INSERT`s: keys, emails, IDs.
 
+Claude, on the release binary with umask `022`: starting the REPL created `~/.dql` as `755` and
+`~/.dql/history` as `644`. That commands are appended in plaintext is from the code; the REPL's
+terminal UI could not be driven from a script here.
+
 **Fix:** seal the history with the cache key and create it `0700`/`0600`, or keep it in memory
 unless the person turns it on.
 

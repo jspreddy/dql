@@ -28,6 +28,16 @@ reads. Nothing marks agent-written statements and nothing asks before a sensitiv
 
 07 is a sharper version: the grant hides behind a statement the person can see.
 
+## Reproduced
+
+Claude, on the release `dqlrs` binary (`dqlrs web --mcp`, memory backend): over `/mcp`, the agent
+called `create_query_file` with a harmless `SCAN … WHERE id = 'none'`, 30 blank lines, then
+`CREATE TEMPTABLE notes AS (SCAN * FROM users); GRANT MCP READ ON TEMPTABLE notes;`. Running the
+file through `/api/run`, as the editor's Run does, returned three results (the empty scan, `Created
+temp table 'notes'`, `Granted MCP read on temp table notes (1 row)`). Nothing asked first. The
+agent's `read_granted_table` on `notes` then returned the planted row. The grant does appear as a
+result line; it is shown, not confirmed.
+
 ## Code
 
 - `mcp.rs:385` `create_query_file`, `:403` `update_query_file`.

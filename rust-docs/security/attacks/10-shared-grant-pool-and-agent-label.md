@@ -26,9 +26,9 @@ ignores `clientInfo.name`. Only the `Mcp-Session-Id` header controls the `M1`/`M
 
 ## Code
 
-- `web/server.rs:938` `request_access`, `:994` `mcp_client_id`, `:1115` `publish_requests`, and
+- `web/server.rs:1045` `request_access`, `:994` `mcp_client_id`, `:1113` `publish_requests`, and
   `App`'s shared `WebState`.
-- `web/presence.rs:185` `valid_web_id` / `valid_mcp_id`, `agent_label`.
+- `web/presence.rs:186` `valid_web_id`, `:199` `valid_mcp_id`.
 - `web/access.rs` `Store::open(query, agent)`.
 
 ## Reproduced

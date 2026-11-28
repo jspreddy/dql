@@ -50,27 +50,28 @@ even then the person's Run button and the grant panel can be turned against them
 **Severity** is against the model: **Critical** means an agent reads arbitrary rows with no person
 involved; **High** means it reads rows with a person's unwitting help, or reads stored rows;
 **Medium** and **Low** are narrower. **Needs** is the least an agent must have. **Under
-`aws-vault`** says what changes when credentials are vended only to `dqlrs`.
+`aws-vault`** says what changes when credentials are vended only to `dqlrs`. **Verified** says
+who reproduced it on the `dqlrs` binary, or what is still read from code or docs.
 
-| # | Attack | Severity | Needs | Under `aws-vault` | Found by |
-| --- | --- | --- | --- | --- | --- |
-| 01 | [The page serves the token without auth; no Host check](01-page-serves-the-token.md) | Critical | Loopback HTTP, or a web page through DNS rebinding | Unchanged | Both; DNS rebinding Claude |
-| 02 | [The MCP token is the API token](02-shared-token-api-escalation.md) | Critical | The MCP config | Unchanged | Both; kill switch, TCP `--serve`, dot-folder reads Cursor; script grant Claude |
-| 03 | [Token and cache key in stores any user process reads](03-token-and-cache-key-in-user-stores.md) | Critical | A shell | Unchanged | Both; key-path overrides Cursor |
-| 04 | [The agent runs `dqlrs` or the AWS SDK itself](04-agent-runs-dqlrs-or-the-aws-sdk.md) | Critical | A shell | Narrowed to 13 to 16 | Both |
-| 05 | [Cached query results, decrypted](05-result-cache-decryption.md) | High | A shell | Unchanged via the key; second-server route limited | Both; connection-folder limit Cursor |
-| 06 | [Query-file poisoning: agent-written files the person runs](06-query-file-poisoning.md) | High | MCP file tools, and the person pressing Run | Unchanged | Both; Run folder and revision race Cursor |
-| 07 | [Statement smuggling through the splitter](07-statement-splitter-smuggling.md) | High | MCP file tools, and the person pressing Run | Unchanged | Cursor |
-| 08 | [A granted temp table can change after the grant](08-granted-table-changes-after-grant.md) | Medium | A write to the table | Unchanged | Claude |
-| 09 | [Grant panel shows 20 rows, classifies 1,000, grants all](09-grant-preview-and-classifier-gaps.md) | High | MCP only, and a person who grants | Unchanged | Cursor |
-| 10 | [Grants shared by every MCP client; unverified `Mcp-Session-Id` badge](10-shared-grant-pool-and-agent-label.md) | Medium | A second MCP client | Unchanged | Cursor |
-| 11 | [Virtual-table metadata comes from the rows](11-metadata-from-virtual-tables.md) | Low | MCP only | Unchanged | Cursor |
-| 12 | [Notebook: tokens, kernel keys, kernel code, autosaved outputs](12-notebook-runtime-and-outputs.md) | High | A shell, or workspace reads for outputs | Worse: terminals inherit credentials | Both; mutable kernel code Cursor |
-| 13 | [DynamoDB Local: no auth, all interfaces, plaintext](13-dynamodb-local.md) | Medium | Network or workspace access | Unchanged | Both; all interfaces Claude; workspace path, registry, skip list Cursor |
-| 14 | [AWS credentials in the process environment](14-credentials-in-process-environment.md) | Critical on Linux | A shell | Where the credentials are | Both; reproduced by Claude |
-| 15 | [The agent runs `aws-vault` itself](15-agent-runs-aws-vault.md) | Critical, or blocked by setup | A shell | Depends on the backend | Both |
-| 16 | [Replacing `dqlrs` or a startup file](16-binary-and-startup-file-shadowing.md) | High | A shell, and the person's next run | How fresh credentials reach agent code | Cursor |
-| 17 | [REPL history and the keychain secret in `argv`](17-history-and-small-leaks.md) | Low | A shell, or another user's `ps` | Unchanged | Both; `argv` Claude; file modes Cursor |
+| # | Attack | Severity | Needs | Under `aws-vault` | Found by | Verified |
+| --- | --- | --- | --- | --- | --- | --- |
+| 01 | [The page serves the token without auth; no Host check](01-page-serves-the-token.md) | Critical | Loopback HTTP, or a web page through DNS rebinding | Unchanged | Both; DNS rebinding Claude | Reproduced (Claude) |
+| 02 | [The MCP token is the API token](02-shared-token-api-escalation.md) | Critical | The MCP config | Unchanged | Both; kill switch, TCP `--serve`, dot-folder reads Cursor; script grant Claude | Reproduced (Claude, Cursor) |
+| 03 | [Token and cache key in stores any user process reads](03-token-and-cache-key-in-user-stores.md) | Critical | A shell | Unchanged | Both; key-path overrides Cursor | Linux file store reproduced (Claude); macOS, Secret Service, DPAPI from code |
+| 04 | [The agent runs `dqlrs` or the AWS SDK itself](04-agent-runs-dqlrs-or-the-aws-sdk.md) | Critical | A shell | Narrowed to 13 to 16 | Both | Reproduced on memory backend (Claude); `aws-vault` narrowing from code |
+| 05 | [Cached query results, decrypted](05-result-cache-decryption.md) | High | A shell | Unchanged via the key; second-server route limited | Both; connection-folder limit Cursor | Reproduced on memory backend (Claude); AWS-folder limit from code |
+| 06 | [Query-file poisoning: agent-written files the person runs](06-query-file-poisoning.md) | High | MCP file tools, and the person pressing Run | Unchanged | Both; Run folder and revision race Cursor | Reproduced (Claude) |
+| 07 | [Statement smuggling through the splitter](07-statement-splitter-smuggling.md) | High | MCP file tools, and the person pressing Run | Unchanged | Cursor | Reproduced (Cursor) |
+| 08 | [A granted temp table can change after the grant](08-granted-table-changes-after-grant.md) | Medium | A write to the table | Unchanged | Claude | Reproduced (Claude) |
+| 09 | [Grant panel shows 20 rows, classifies 1,000, grants all](09-grant-preview-and-classifier-gaps.md) | High | MCP only, and a person who grants | Unchanged | Cursor | Reproduced (Cursor) |
+| 10 | [Grants shared by every MCP client; unverified `Mcp-Session-Id` badge](10-shared-grant-pool-and-agent-label.md) | Medium | A second MCP client | Unchanged | Cursor | Reproduced (Cursor) |
+| 11 | [Virtual-table metadata comes from the rows](11-metadata-from-virtual-tables.md) | Low | MCP only | Unchanged | Cursor | Reproduced (Cursor) |
+| 12 | [Notebook: tokens, kernel keys, kernel code, autosaved outputs](12-notebook-runtime-and-outputs.md) | High | A shell, or workspace reads for outputs | Worse: terminals inherit credentials | Both; mutable kernel code Cursor | Planted files survive restart, reproduced (Cursor); tokens, terminals, autosave from code |
+| 13 | [DynamoDB Local: no auth, all interfaces, plaintext](13-dynamodb-local.md) | Medium | Network or workspace access | Unchanged | Both; all interfaces Claude; workspace path, registry, skip list Cursor | No auth and file modes reproduced (Claude); Docker publish from code |
+| 14 | [AWS credentials in the process environment](14-credentials-in-process-environment.md) | Critical on Linux | A shell | Where the credentials are | Both; reproduced by Claude | Reproduced on Linux, incl. a child that outlives `dqlrs` (Claude); Yama and macOS open |
+| 15 | [The agent runs `aws-vault` itself](15-agent-runs-aws-vault.md) | Critical, or blocked by setup | A shell | Depends on the backend | Both | From `aws-vault` docs |
+| 16 | [Replacing `dqlrs` or a startup file](16-binary-and-startup-file-shadowing.md) | High | A shell, and the person's next run | How fresh credentials reach agent code | Cursor | From install docs and code |
+| 17 | [REPL history and the keychain secret in `argv`](17-history-and-small-leaks.md) | Low | A shell, or another user's `ps` | Unchanged | Both; `argv` Claude; file modes Cursor | File modes reproduced (Claude); plaintext contents from code |
 
 Paths that need **no shell at all**: 01 (loopback HTTP), 02 (the MCP config), 06, 07, 09, 10, 11
 (MCP tools). Those are the ones fixes inside `dqlrs` can close completely.

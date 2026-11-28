@@ -23,7 +23,7 @@ credential:
 6. **Read cached results** (both): `GET /api/query-results?path=<file>.dql` and
    `GET /api/structure` return decrypted history (see 05).
 7. **Read, move, or delete dot-folder files MCP refuses** (both; dot-folder gap Cursor):
-   `GET /api/file`, `/api/file-rows`, `DELETE /api/file`, and `POST /api/file/move` serve or
+   `GET /api/file`, `/api/file-rows`, `POST /api/delete`, and `POST /api/move` serve or
    mutate viewable files (`.dql`, `.csv`, `.json`, `.md`, `.html`), including dot-folders hidden
    from the file tree such as `.cursor/mcp.json`, `.claude/settings.json`, and `.mcp.json`
    (`read_opened`, `delete_path`, and `placed_file` call `resolve_inside` without

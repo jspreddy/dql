@@ -38,6 +38,12 @@ An unrelated process of the same user read all four from `/proc/<pid>/environ`. 
 called `prctl(PR_SET_DUMPABLE, 0)` had a root-owned `environ`, and the same read failed with
 `Permission denied`.
 
+**Children** (Claude, release binary): `dqlrs dynamo start --java` run with
+`aws-vault`-style variables started a Java process whose `/proc/<pid>/environ` held
+`AWS_ACCESS_KEY_ID`, `AWS_SESSION_TOKEN`, and `AWS_VAULT`. That Java server keeps running after
+`dqlrs` exits, so the credentials outlive the `dqlrs` process until it is stopped or the session
+expires.
+
 ## Code
 
 - No `prctl`, `PR_SET_DUMPABLE`, or `PT_DENY_ATTACH` in the workspace.

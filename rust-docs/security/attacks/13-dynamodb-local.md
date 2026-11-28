@@ -11,7 +11,7 @@ exec`:** unchanged; DynamoDB Local does not use AWS credentials.
    also ignores them for storage, so dummy credentials reach the person's exact tables:
    `aws dynamodb scan --endpoint-url http://localhost:8000 --table-name users`.
 2. **Published on all interfaces with Docker** (Claude). Both compose files produced by the
-   `dqlrs` binary — `~/.local/share/dqlrs/dynamodb-local/compose/docker-compose-<port>.yml` from
+   `dqlrs` binary — `~/.local/share/dqlrs/dynamodb-local/compose/<port>/docker-compose.yml` from
    `dqlrs dynamo start --docker` (`dynamo.rs:675`), and the `docker-compose.yml` embedded into the
    binary from `dqlrs-web/examples/docker-compose.yml` for `dqlrs web --init-examples` — map
    `"<port>:8000"`, which Docker binds on `0.0.0.0`.
@@ -23,6 +23,19 @@ exec`:** unchanged; DynamoDB Local does not use AWS credentials.
 5. **Skip-list mismatch** (Cursor). `web/files.rs` `SKIP_DIRS` lists `.dynamo-local`;
    `dynamodb_local.rs` uses `.dynamodb-local`. Dot folders are skipped in the tree anyway, but
    direct reads through `resolve_inside` do not block them (02).
+
+## Reproduced
+
+Claude, on the release `dqlrs` binary:
+
+- **No authentication.** Against DynamoDB Local started with `-sharedDb`, as `dqlrs dynamo start`
+  runs it, the person created `patients` and wrote a row with `AWS_ACCESS_KEY_ID=person-key`. The
+  agent ran `dqlrs -H 127.0.0.1 -p <port> --json -c "SCAN * FROM patients"` with
+  `AWS_ACCESS_KEY_ID=x` and `AWS_SECRET_ACCESS_KEY=y`, and got the row.
+- **File modes.** `dqlrs dynamo start --java --dir .` created `.dynamodb-local/data` as `755`, and
+  `instances/` as `755` with `<port>.json` and `<port>.log` as `644` (umask `022`).
+
+The Docker publish address is from the code.
 
 ## Reconciled
 

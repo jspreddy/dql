@@ -29,7 +29,8 @@ and authorized `/api/run`. The macOS, Secret Service, and DPAPI rows are from th
 
 ## Code
 
-- `cache_seal.rs:103` `load_api_token`, `:167` `key_file_from`, `env_override_file`.
+- `cache_seal.rs:103` `load_api_token`, `:108` `load_platform_key` (reads `DQLRS_CACHE_KEY_FILE`
+  and `DQLRS_API_TOKEN_FILE` first, in release builds too), `:167` `key_file_from`.
 - `cache_seal.rs:549` `keychain_store`: `security add-generic-password -U -s … -a … -w <hex>`.
 - `api_token.rs:19` `load`: one token per user, no rotation.
 

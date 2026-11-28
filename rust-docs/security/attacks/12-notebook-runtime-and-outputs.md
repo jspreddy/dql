@@ -38,9 +38,11 @@ worse. JupyterLab, its kernels, and its terminals inherit the credentials.
 - `rust-impl/crates/dql-cli/src/notebook/mod.rs:44-66, 88-115`: startup materialization,
   `JUPYTER_CONFIG_DIR`, and the `jupyter lab` command and environment.
 - `notebook/layout.rs` `materialize`, `refresh_kernelspec`, `install_kernel_into_site_packages`,
-  `write_server_config`; `notebook/venv.rs` `ensure_jupyter`.
-- `notebook/server_config.py`: embedded into the `dqlrs` binary; loopback only, with no autosave
-  or output settings.
+  `:108` `write_jupyter_config`; `notebook/venv.rs` `ensure_jupyter`.
+- The Jupyter server config is generated from a string in `write_jupyter_config` (loopback only,
+  no autosave or output settings). `build.rs` embeds only the kernel package
+  (`notebook/src/dql_notebook_kernel`) and the example notebook; the repository's
+  `notebook/jupyter_server_config.py` is not in the binary.
 
 ## Reproduced
 
