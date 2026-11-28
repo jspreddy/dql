@@ -17,25 +17,38 @@ worse. JupyterLab, its kernels, and its terminals inherit the credentials.
 3. **Terminals with credentials** (both): under `aws-vault exec … -- dqlrs notebook`, JupyterLab
    holds the credentials, and every terminal it opens inherits them. With the server token, an
    agent opens one through `/api/terminals` and runs `env` or `aws`.
-4. **Mutable kernel code** (Cursor): `layout::materialize` writes the Python kernel
-   (`src/dql_notebook_kernel/*.py`) and `jupyter-config/jupyter_server_config.py` under
-   `~/.local/share/dqlrs/notebook/` with the user's permissions. Editing them makes the next kernel
-   start run the agent's code with the person's credentials. `runner.py` also honors `DQLRS_BIN`,
-   `DQL_BIN`, and `PATH`.
+4. **Mutable notebook environment and config** (Cursor): on every `dqlrs notebook` launch, the
+   binary overwrites `<notebook_home>/src/dql_notebook_kernel/*.py`,
+   `<notebook_home>/venv/lib/python*/site-packages/dql_notebook_kernel/*.py`,
+   `<notebook_home>/share/jupyter/kernels/dql-rust/kernel.json` (pinning `DQLRS_BIN` to
+   `current_exe()`), and `<notebook_home>/jupyter_server_config.py`. However, `venv::ensure_jupyter`
+   reuses `<notebook_home>/venv` once `jupyterlab`, `ipykernel`, and `jupyter_client` import, and
+   `notebook::run` exports `JUPYTER_CONFIG_DIR=<notebook_home>/jupyter-config`, which `materialize`
+   creates with `create_dir_all` and never clears. Planting
+   `<notebook_home>/jupyter-config/jupyter_server_config.py` or
+   `<notebook_home>/venv/lib/python*/site-packages/sitecustomize.py` (or editing
+   `site-packages/dql_notebook_kernel/*.py` while Jupyter is already running) executes agent code
+   inside the `aws-vault`-credentialed `dqlrs notebook` process tree.
 5. **Autosaved outputs** (both): the kernel returns rows as `text/plain` and `text/html`.
    JupyterLab autosaves every two minutes by default, outputs included, into `.ipynb` and
    `.ipynb_checkpoints/` in the notebook folder, in plaintext. The person did not save those rows.
 
 ## Code
 
-- `rust-impl/crates/dql-cli/src/notebook/mod.rs:88-115`: the `jupyter lab` command and environment.
-- `notebook/layout.rs` `materialize`, `write_kernel_sources`, `write_server_config`.
-- `notebook/src/dql_notebook_kernel/kernel.py`, `serve_client.py`, `runner.py`.
-- `notebook/jupyter_server_config.py`: loopback only; no autosave or output settings.
+- `rust-impl/crates/dql-cli/src/notebook/mod.rs:44-66, 88-115`: startup materialization,
+  `JUPYTER_CONFIG_DIR`, and the `jupyter lab` command and environment.
+- `notebook/layout.rs` `materialize`, `refresh_kernelspec`, `install_kernel_into_site_packages`,
+  `write_server_config`; `notebook/venv.rs` `ensure_jupyter`.
+- `notebook/server_config.py`: embedded into the `dqlrs` binary; loopback only, with no autosave
+  or output settings.
 
-## Status
+## Reproduced
 
-From the code and Jupyter's defaults (both). The notebook was not started in either review.
+Cursor, on the standalone `dqlrs` binary (`dqlrs notebook --dry-run` against an isolated
+`DQLRS_NOTEBOOK_HOME`): confirmed that `src/dql_notebook_kernel/kernel.py` and root
+`jupyter_server_config.py` are overwritten on startup, while planted
+`jupyter-config/jupyter_server_config.py` and `venv/lib/python*/site-packages/sitecustomize.py`
+survive untouched across `dqlrs notebook` starts.
 
 ## Fix
 

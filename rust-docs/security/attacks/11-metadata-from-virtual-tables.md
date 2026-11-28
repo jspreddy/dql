@@ -24,9 +24,13 @@ that turns values into columns).
 - `dql-engine/src/virtual_tables.rs` `columns_for_saved_rows`, `infer_columns`, `reload_local`.
 - `mcp.rs:215` `list_tables`, `:222` `describe_tables`.
 
-## Status
+## Reproduced
 
-Cursor's review, from the code.
+Cursor, on the standalone `dqlrs` binary (`dqlrs web --mcp`): created an ungranted `TEMPTABLE
+ungranted_scratch` and `LOCALTABLE local_csv AS 'local_sample.csv'`. Over `/mcp`, `list_tables`
+returned both tables (`granted: false`) with all row-derived column names (`note`,
+`csv_hidden_col`), and `describe_tables` returned their full `CREATE TABLE …` schemas and
+attribute lists without a grant.
 
 ## Fix
 

@@ -11,7 +11,7 @@ Nothing in the binary tells a person from an agent. An agent can start any human
 - `dqlrs -c "SCAN * FROM users" --json`, or the REPL.
 - `dqlrs --serve` on stdio, which takes JSON lines from its parent with no token, by design.
 - `dqlrs web --listen 127.0.0.1:<port> --dir <workspace>`: a second server the agent owns.
-- `dqlrs --mcp`, Python `dql`, or the AWS CLI and SDK directly.
+- `dqlrs --mcp`, or the AWS CLI and SDK directly.
 
 All of them use the AWS credentials the SDK finds: `~/.aws/credentials`, SSO caches,
 environment variables. An environment-variable or terminal check is no boundary: the agent
@@ -40,5 +40,5 @@ code (both).
 ## Fix
 
 Not fixable inside `dqlrs` alone. It needs credential isolation (a sandbox or a separate OS user
-for agents; see [`SANDBOX.md`](../../../SANDBOX.md)) or least-privilege credentials for anything an
-agent can reach. Inside `dqlrs`: document that `-c`, `--serve`, and `web` are for people.
+for agents) or least-privilege credentials for anything an agent can reach. Inside `dqlrs`:
+document that `-c`, `--serve`, and `web` are for people.

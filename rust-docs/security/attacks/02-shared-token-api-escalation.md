@@ -22,9 +22,12 @@ credential:
    `POST /api/mcp` with `{"enabled": true}` turns `/mcp` back on after the person turned it off.
 6. **Read cached results** (both): `GET /api/query-results?path=<file>.dql` and
    `GET /api/structure` return decrypted history (see 05).
-7. **Read files MCP refuses** (both): `GET /api/file` and `/api/file-rows` serve any viewable
-   file, not only `.dql`, including dot-folders such as `.cursor/mcp.json` (Cursor:
-   `read_opened` uses `resolve_inside` without rejecting dot segments).
+7. **Read, move, or delete dot-folder files MCP refuses** (both; dot-folder gap Cursor):
+   `GET /api/file`, `/api/file-rows`, `DELETE /api/file`, and `POST /api/file/move` serve or
+   mutate viewable files (`.dql`, `.csv`, `.json`, `.md`, `.html`), including dot-folders hidden
+   from the file tree such as `.cursor/mcp.json`, `.claude/settings.json`, and `.mcp.json`
+   (`read_opened`, `delete_path`, and `placed_file` call `resolve_inside` without
+   `clean_relative`).
 8. **Drive TCP workers** (Cursor): `{"op":"exec","token":"<token>","dql":"…"}` to any
    `dqlrs --serve --bind` listener.
 
@@ -40,6 +43,11 @@ same; the wording is corrected.
 Claude, on `dqlrs web --mcp` with the memory backend, using only the token from the snippet:
 the self-approved request returned `granted` and `read_granted_table` returned the planted value;
 the `/api/run` grant answered `Granted MCP read on temp table loot (1 row)`.
+
+Cursor, on the standalone `dqlrs` binary (`dqlrs web --mcp` in an isolated workspace):
+`GET /api/file?path=.cursor/mcp.json` returned `200` with the hidden file's contents; after
+`POST /api/mcp` with `{"enabled": false}` made `/mcp` return `404`, `POST /api/mcp` with
+`{"enabled": true}` and the same token turned `/mcp` back on (`200`).
 
 ## Code
 
@@ -59,5 +67,6 @@ the `/api/run` grant answered `Granted MCP read on temp table loot (1 row)`.
 - Accept `/api/mcp-access/run`, `/grant`, and `/deny` only with the browser session, tied to a
   click that carries a single-use nonce (Claude).
 - Keep `GRANT MCP READ` out of scripts (06).
-- Reject dot-folder segments in `read_opened`, as `clean_relative` does (Cursor).
+- Reject dot-folder and `SKIP_DIRS` segments in `read_opened`, `delete_path`, `placed_file`, and
+  `dql_path`, matching `dir_node` and `clean_relative` (Cursor).
 - Give each MCP token a scope and lifetime the person can see and revoke (both).

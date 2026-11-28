@@ -31,9 +31,15 @@ unchanged.
 - `web/classify.rs` `SCAN_CAP`, `walk_value`, `name_pattern`, `NAME_PATTERNS`.
 - `mcp.rs:313` `read_granted_table`, `virtual_tables.rs:439` `read_granted`.
 
-## Status
+## Reproduced
 
-Cursor's review, from the code. Not run in this reconciliation.
+Cursor, on the standalone `dqlrs` binary (`dqlrs web --mcp`): seeded 1,005 rows where row `0`
+stored `b'{"email":"hidden-in-binary@example.com","bearer":"Bearer secret-tok"}'` in a `BINARY`
+column and row `1004` stored `'jane.doe@example.com'` in a `STRING` column. `POST
+/api/mcp-access/run` returned `total: 1005`, 20 preview rows, and `"No sensitive attributes or
+values found in the first 1000 of 1005 rows"`. After `POST /api/mcp-access/grant`,
+`read_granted_table` returned the base64 binary payload at `offset: 0` and `'jane.doe@example.com'`
+at `offset: 1000`.
 
 ## Fix
 

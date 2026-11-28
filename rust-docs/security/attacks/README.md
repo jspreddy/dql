@@ -25,7 +25,8 @@ notebooks, DynamoDB Local, or MCP. This holds for any agent on the machine, not 
 person configured. Data the person explicitly saved (`SAVE`, an export) is out of scope. Caches,
 runtime files, local databases, and config that `dqlrs` manages are in scope.
 
-The reference setup vends AWS credentials only to `dqlrs`: `aws-vault exec <profile> -- dqlrs …`.
+The reference setup runs the compiled `dqlrs` binary (not a repository checkout) with AWS
+credentials vended directly to the `dqlrs` process: `aws-vault exec <profile> -- dqlrs …`.
 
 ## The root cause
 
@@ -62,7 +63,7 @@ involved; **High** means it reads rows with a person's unwitting help, or reads 
 | 07 | [Statement smuggling through the splitter](07-statement-splitter-smuggling.md) | High | MCP file tools, and the person pressing Run | Unchanged | Cursor |
 | 08 | [A granted temp table can change after the grant](08-granted-table-changes-after-grant.md) | Medium | A write to the table | Unchanged | Claude |
 | 09 | [Grant panel shows 20 rows, classifies 1,000, grants all](09-grant-preview-and-classifier-gaps.md) | High | MCP only, and a person who grants | Unchanged | Cursor |
-| 10 | [Grants shared by every MCP client; self-declared agent name](10-shared-grant-pool-and-agent-label.md) | Medium | A second MCP client | Unchanged | Cursor |
+| 10 | [Grants shared by every MCP client; unverified `Mcp-Session-Id` badge](10-shared-grant-pool-and-agent-label.md) | Medium | A second MCP client | Unchanged | Cursor |
 | 11 | [Virtual-table metadata comes from the rows](11-metadata-from-virtual-tables.md) | Low | MCP only | Unchanged | Cursor |
 | 12 | [Notebook: tokens, kernel keys, kernel code, autosaved outputs](12-notebook-runtime-and-outputs.md) | High | A shell, or workspace reads for outputs | Worse: terminals inherit credentials | Both; mutable kernel code Cursor |
 | 13 | [DynamoDB Local: no auth, all interfaces, plaintext](13-dynamodb-local.md) | Medium | Network or workspace access | Unchanged | Both; all interfaces Claude; workspace path, registry, skip list Cursor |
@@ -112,8 +113,7 @@ the person and can reach the person's credentials (04, 14, 15, 16). The model ne
 
 1. **A different identity for agents** (both): a sandbox, container, or separate OS user with no
    access to `aws-vault`, the login key store, `/proc` of the person's processes, `~/.local`, shell
-   startup files, or loopback ports other than `/mcp`. [`SANDBOX.md`](../../../SANDBOX.md) is a
-   start.
+   startup files, or loopback ports other than `/mcp`.
 2. **A person-presence check** (Claude): an OS prompt (Touch ID, Windows Hello, polkit) guarding the
    key store and the grant, which a background process cannot answer.
 

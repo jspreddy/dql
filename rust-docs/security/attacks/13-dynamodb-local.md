@@ -10,9 +10,11 @@ exec`:** unchanged; DynamoDB Local does not use AWS credentials.
 1. **No authentication** (both). DynamoDB Local accepts any key and secret. With `-sharedDb` it
    also ignores them for storage, so dummy credentials reach the person's exact tables:
    `aws dynamodb scan --endpoint-url http://localhost:8000 --table-name users`.
-2. **Published on all interfaces with Docker** (Claude). The compose file `dqlrs dynamo start
-   --docker` writes, and `dqlrs-web/examples/docker-compose.yml`, map `"<port>:8000"`, which
-   Docker binds on `0.0.0.0`.
+2. **Published on all interfaces with Docker** (Claude). Both compose files produced by the
+   `dqlrs` binary — `~/.local/share/dqlrs/dynamodb-local/compose/docker-compose-<port>.yml` from
+   `dqlrs dynamo start --docker` (`dynamo.rs:675`), and the `docker-compose.yml` embedded into the
+   binary from `dqlrs-web/examples/docker-compose.yml` for `dqlrs web --init-examples` — map
+   `"<port>:8000"`, which Docker binds on `0.0.0.0`.
 3. **Plaintext data in the workspace** (both). The Java setup runs
    `-sharedDb -dbPath <workspace>/.dynamodb-local/data`, which holds an unsealed SQLite file
    (`shared-local-instance.db`). An agent with workspace read access opens it directly (Cursor).
