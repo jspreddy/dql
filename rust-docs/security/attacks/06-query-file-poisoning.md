@@ -46,6 +46,15 @@ wrote rows outside `--dir`, and `CREATE LOCALTABLE ext_sec AS '/tmp/…/external
 CREATE TEMPTABLE ext_copy AS (SCAN * FROM ext_sec); GRANT MCP READ ON TEMPTABLE ext_copy;` turned
 an external JSON file outside `--dir` into an MCP-readable temp table.
 
+Claude, on the release `dqlrs` binary (`dqlrs web --mcp --dir ws`), confirmed the escape works
+through MCP alone, by both path forms, with the whole chain in an agent-written file the person
+ran: an **absolute** `CREATE LOCALTABLE … AS '/…/external_secret.json'` and a `../sibling_secret.json`
+**relative** path each loaded a file outside `ws`, and after the person's Run,
+`read_granted_table` returned its rows (`outside-dir-secret-value`, `dotdot-secret`). The agent
+never had a shell: it only called `create_query_file`. `FileBase::resolve`
+(`dql-engine/src/file_base.rs:27`) returns an absolute path as is and joins a relative one onto the
+workspace without normalizing `..`, so neither is confined to `--dir`.
+
 ## Code
 
 - `mcp.rs:385` `create_query_file`, `:403` `update_query_file`.
