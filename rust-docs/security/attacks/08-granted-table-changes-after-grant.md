@@ -1,20 +1,25 @@
 # 08. A granted temp table can change after the grant
 
-**Severity:** Medium; High once rows can be copied between tables. **Found by:** Claude.
-**Needs:** a write to the granted table: the person by mistake, an agent-written file the person
-runs (06, 07), or the shared token (02). **Under `aws-vault exec`:** unchanged.
+**Severity:** High. **Found by:** Claude; unseen-row copy via `SAVE` + `LOAD` by Cursor.
+**Needs:** a write to the granted table: an agent-written file the person runs (06, 07), the
+shared token (02), or the person by mistake. **Under `aws-vault exec`:** unchanged.
 
 ## What happens
 
 A grant records the temp table's generation, and `grant_live` keeps it while the generation
-matches. Recreating the table changes the generation; `INSERT` does not. Rows added after the
-person reviewed the table go to the agent under the same grant.
+matches. Recreating the table changes the generation; `INSERT` and `LOAD` do not. Rows added after
+the person reviewed the table go to the agent under the same grant.
 
-DQL has no `INSERT … SELECT` today, so a write can only add literal values. An agent cannot copy
-rows it has not seen this way. The severity rises when a statement that copies rows
-(`INSERT … SELECT`, `UPDATE … FROM`) is added.
+Although DQL has no `INSERT … SELECT`, `SCAN … SAVE '<file>'` followed by
+`LOAD '<file>' INTO <granted_temptable>` (`dql-engine/src/engine.rs:1563` → `write_items` →
+`virtual_tables.batch_write`) already copies unseen rows from any DynamoDB or local table into a
+previously granted temp table such as `mcp_r1` — with **no `GRANT MCP READ` statement** in the
+script. Even `list_granted_tables` keeps showing the original `query` string while
+`read_granted_table` returns the newly loaded rows and attributes.
 
 ## Reproduced
+
+Claude (`INSERT` on the CLI):
 
 ```text
 CREATE TABLE src (id STRING HASH KEY);
@@ -27,10 +32,25 @@ SHOW MCP GRANTS;
 
 `SHOW MCP GRANTS` still listed `t`, now with `rows : 2`.
 
+Cursor (`SAVE` + `LOAD` of unseen rows over `/mcp` on the release `dqlrs` binary): after the
+person granted `request_access` on `SCAN * FROM public_info` (`mcp_r1`, 1 row), the agent called
+`create_query_file` with no `GRANT` statement:
+
+```sql
+SCAN * FROM secret_users SAVE 'stage.msgpack';
+LOAD 'stage.msgpack' INTO mcp_r1;
+```
+
+After the person ran the file (`POST /api/run`), `list_granted_tables` still reported `query:
+"SCAN * FROM public_info"` and columns `id, info` (`rows: 2`), while `read_granted_table` on
+`mcp_r1` returned `{'id': 'u99', 'secret_ssn': '999-88-7777'}` from `secret_users`.
+
 ## Code
 
 - `dql-engine/src/virtual_tables.rs:254`: generations are assigned only at creation.
-- `:364` `grant`, `:484` `grant_live`.
+- `:364` `grant`, `:484` `grant_live`, `batch_write`.
+- `dql-engine/src/engine.rs:540` `write_items`, `:1563` `load` (`LOAD … INTO` writes through
+  `virtual_tables.batch_write` without changing generation).
 
 ## Fix
 

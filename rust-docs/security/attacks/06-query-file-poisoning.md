@@ -26,7 +26,9 @@ reads. Nothing marks agent-written statements and nothing asks before a sensitiv
   A script can `SAVE` rows as `.json` or `.csv` anywhere the user can write, or load any external
   `.json`/`.csv` file on disk via `CREATE LOCALTABLE` into a temp table and `GRANT MCP READ` on it
   (MCP-only, no shell). MCP's file tools still refuse a binary `.msgpack` `SAVE` to `x.dql`.
-- **A write into a granted table** (Claude): see 08.
+- **A write into a granted table** (Claude; `SAVE` + `LOAD` unseen-row copy Cursor): even with no
+  `GRANT MCP READ` in the file, `SCAN * FROM secret_users SAVE 'stage.msgpack'; LOAD
+  'stage.msgpack' INTO mcp_r1;` copies unseen rows into an already-granted temp table (see 08).
 - **Destructive statements** (both): `DROP`, `DELETE`, `UPDATE` ride the same path.
 
 07 is a sharper version: the grant hides behind a statement the person can see.
@@ -65,7 +67,8 @@ workspace without normalizing `..`, so neither is confined to `--dir`.
 ## Fix
 
 - Grants only from the grant panel (both): reject `GRANT MCP READ` in `/api/run`, `-c`, and
-  folder runs, or stop the run and open the panel with the rows and Grant/Deny.
+  folder runs, or stop the run and open the panel with the rows and Grant/Deny — and freeze
+  already-granted temp tables so `LOAD` or `INSERT` cannot refill them without a new grant (08).
 - Show side effects before a run (Cursor): parse the files and ask whenever a statement writes
   data, writes files (`SAVE`), creates virtual tables, or grants.
 - Pin revisions (Cursor): send each file's `revision` from the dialog to `/api/run`, and abort if

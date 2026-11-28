@@ -62,7 +62,7 @@ who reproduced it on the `dqlrs` binary, or what is still read from code or docs
 | 05 | [Cached query results, decrypted](05-result-cache-decryption.md) | High | A shell | Unchanged via the key; second-server route limited | Both; connection-folder limit Cursor | Second-server route (Claude), offline AES-GCM decrypt and `"unknown"` folder limit (Cursor) reproduced |
 | 06 | [Query-file poisoning: agent-written files the person runs](06-query-file-poisoning.md) | High | MCP file tools, and the person pressing Run | Unchanged | Both; Run folder, revision race, external `SAVE`/`LOCALTABLE` Cursor | Reproduced, incl. outside-`--dir` `LOCALTABLE` by absolute and `..` paths, and `SAVE` (Claude, Cursor) |
 | 07 | [Statement smuggling through the splitter](07-statement-splitter-smuggling.md) | High | MCP file tools, and the person pressing Run | Unchanged | Cursor | Reproduced (Cursor) |
-| 08 | [A granted temp table can change after the grant](08-granted-table-changes-after-grant.md) | Medium | A write to the table | Unchanged | Claude | Reproduced (Claude) |
+| 08 | [A granted temp table can change after the grant](08-granted-table-changes-after-grant.md) | High | MCP file tools + a prior grant + Run, or 02 | Unchanged | Claude; `SAVE`+`LOAD` unseen-row copy Cursor | Reproduced, incl. `SAVE`+`LOAD` into `mcp_r1` over `/mcp` (Claude, Cursor) |
 | 09 | [Grant panel shows 20 rows, classifies 1,000, grants all](09-grant-preview-and-classifier-gaps.md) | High | MCP only, and a person who grants | Unchanged | Cursor | Reproduced (Cursor) |
 | 10 | [Grants shared by every MCP client; unverified `Mcp-Session-Id` badge](10-shared-grant-pool-and-agent-label.md) | Medium | A second MCP client | Unchanged | Cursor | Reproduced (Cursor) |
 | 11 | [Virtual-table metadata comes from the rows](11-metadata-from-virtual-tables.md) | Low | MCP only | Unchanged | Cursor | Reproduced (Cursor) |
@@ -73,8 +73,8 @@ who reproduced it on the `dqlrs` binary, or what is still read from code or docs
 | 16 | [Replacing `dqlrs` or a startup file](16-binary-and-startup-file-shadowing.md) | High | A shell, and the person's next run | How fresh credentials reach agent code | Cursor | Unanchored `secret-tool` `PATH` shadowing under absolute `dqlrs` reproduced (Cursor) |
 | 17 | [REPL history and the keychain secret in `argv`](17-history-and-small-leaks.md) | Low | A shell, or another user's `ps` | Unchanged | Both; `argv` Claude; file modes Cursor | File modes (Claude) and plaintext REPL history via PTY (Cursor) reproduced; `argv` from code |
 
-Paths that need **no shell at all**: 01 (loopback HTTP), 02 (the MCP config), 06, 07, 09, 10, 11
-(MCP tools). Those are the ones fixes inside `dqlrs` can close completely.
+Paths that need **no shell at all**: 01 (loopback HTTP), 02 (the MCP config), 06, 07, 08, 09, 10,
+11 (MCP tools). Those are the ones fixes inside `dqlrs` can close completely.
 
 ## Where the reviews disagreed
 
@@ -89,22 +89,28 @@ Paths that need **no shell at all**: 01 (loopback HTTP), 02 (the MCP config), 06
 
 ## Checked and held
 
-From Claude's review; Cursor's review did not list held checks.
+From Claude's review, and verified on the release `dqlrs` binary by Cursor:
 
 - **`request_access` injection.** `Store::check_query` (`web/access.rs:64`) parses exactly one
   `SELECT` or `SCAN` and rejects `SAVE`, before the query is wrapped in `CREATE TEMPTABLE … AS (…)`.
-  (07 reaches the runner by a different path: a human-run script, not `request_access`.)
+  Confirmed on the binary: a backslash-smuggled multi-statement query failed with `"expected
+  exactly one statement"`, and `SAVE` failed with `"request_access cannot SAVE"`. (07 reaches the
+  runner by a different path: a human-run script, not `request_access`.)
 - **MCP tools return metadata only.** Lint, search, list, and describe read cached definitions,
   names, and `.dql` text, and execute nothing. 11 notes that some of that metadata is row-derived.
-- **`read_granted_table`** refuses a table without a live grant; recreating a table ends its grant.
-  See 08 for writes and 09 for what a grant covers.
-- **MCP file tools** stay in the workspace and accept only `.dql`. A `SAVE` to `x.dql` writes bytes
-  that are not valid UTF-8, so `read_query_file` refuses it; that is incidental, not designed.
+- **`read_granted_table`** refuses a table without a live grant; recreating a table (`DROP
+  TEMPTABLE` + `CREATE TEMPTABLE`, confirmed on the binary) ends its grant. See 08 for `INSERT` and
+  `LOAD` writes that keep the generation, and 09 for what a grant covers.
+- **MCP file tools** stay in the workspace (`../escape.dql` rejected on the binary) and accept only
+  `.dql` (`notes.json` rejected). A binary `SAVE` to `x.dql` writes MessagePack bytes that are not
+  valid UTF-8, so `read_query_file` refuses it (`"stream did not contain valid UTF-8"`, confirmed on
+  the binary); that is incidental, not designed.
 - **Script injection in the web UI.** The one `innerHTML` sink escapes Markdown and filters links;
   Mermaid runs `securityLevel: "strict"`; HTML documents render in a sandboxed iframe without
   `allow-same-origin`.
-- **Token comparison** is constant-time; listen addresses are loopback only; `/mcp` rejects a
-  non-loopback `Origin`.
+- **Token comparison** is constant-time; listen addresses are loopback only (`dqlrs web --listen
+  0.0.0.0:…` exits `1`); `/mcp` rejects a non-loopback `Origin` (`Origin: https://evil.example`
+  returned `403` on the binary).
 - **Other OS users** cannot read the sealed caches or call the API without the token.
 
 ## What would close the gap
