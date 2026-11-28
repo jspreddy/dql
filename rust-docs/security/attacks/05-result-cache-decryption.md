@@ -11,8 +11,10 @@ server; the second-server route is limited to memory and DynamoDB Local connecti
 50 per `.dql` file, sealed with AES-256-GCM, mode `0600`. Without the key the files are opaque.
 A same-user agent has three ways in:
 
-1. **Decrypt with the cache key** (both): read the key (03), strip the `dqlrs-seal-v1` header and
-   the 12-byte nonce, decrypt. No AWS credentials are needed.
+1. **Decrypt with the cache key** (both): read the raw 32-byte key (03), strip the 1-byte version
+   prefix (`0x01`) and the 12-byte nonce, and decrypt the remaining AES-256-GCM ciphertext and
+   16-byte tag (`cache_seal.rs:322`). (An earlier note called the prefix `"dqlrs-seal-v1"`; the
+   binary writes a single byte `1`.) No AWS credentials are needed.
 2. **Ask the running server** (both): `GET /api/query-results?path=<file>.dql` with a token from
    01, 02, or 03.
 3. **Start a second server** (Claude): `dqlrs web --dir <workspace>` loads the same key and serves
@@ -33,11 +35,17 @@ compute. Both are right; (3) is narrower than first written, and (1) covers the 
 Claude: a stored result with a planted value had no plaintext match on disk; a second
 `dqlrs web` on the same folder returned the value from `/api/query-results`.
 
+Cursor, on the release `dqlrs` binary: decrypted `query_result_<ms>.json` offline with Python
+`AESGCM(key).decrypt(blob[1:13], blob[13:], None)` (`blob[0] == 1`) and recovered the stored rows
+without a server. Starting a second `dqlrs web --dir <workspace>` without AWS credentials created
+`.dqlrs-cache/<sha256("unknown")>` and returned `{"results": []}` for an STS-keyed folder, while
+offline decryption with `cache.key` still opened that STS-keyed result file.
+
 ## Code
 
-- `web/query_cache.rs` `save`, `MAX_FILES_PER_QUERY = 50`.
+- `web/query_cache.rs:18` `MAX_RESULTS = 50`, `save`.
 - `session.rs:254` `session_identity`, `attach_connection_storage`.
-- `cache_seal.rs`: one key per user.
+- `cache_seal.rs:22, 306-333`: `VERSION = 1`, 12-byte nonce, AES-256-GCM, one 32-byte key per user.
 
 ## Fix
 

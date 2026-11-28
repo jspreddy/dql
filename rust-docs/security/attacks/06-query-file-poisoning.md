@@ -21,8 +21,11 @@ reads. Nothing marks agent-written statements and nothing asks before a sensitiv
 - **Swap between review and run** (Cursor): for files not open in the editor, the folder run reads
   `/api/file` when the dialog opens. An agent can update the file after the person looked, then
   restore it after reading the grant.
-- **A `SAVE`** (Claude): rows to a workspace file, for an agent that can read files directly. MCP's
-  file tools refuse the binary `.dql` save format, so this needs a shell.
+- **A `SAVE` or external `LOCALTABLE`** (Claude, path escape Cursor): `FileBase::resolve`
+  (`dql-engine/src/file_base.rs:27`) accepts absolute paths and `..` without confining to `--dir`.
+  A script can `SAVE` rows as `.json` or `.csv` anywhere the user can write, or load any external
+  `.json`/`.csv` file on disk via `CREATE LOCALTABLE` into a temp table and `GRANT MCP READ` on it
+  (MCP-only, no shell). MCP's file tools still refuse a binary `.msgpack` `SAVE` to `x.dql`.
 - **A write into a granted table** (Claude): see 08.
 - **Destructive statements** (both): `DROP`, `DELETE`, `UPDATE` ride the same path.
 
@@ -37,6 +40,11 @@ file through `/api/run`, as the editor's Run does, returned three results (the e
 temp table 'notes'`, `Granted MCP read on temp table notes (1 row)`). Nothing asked first. The
 agent's `read_granted_table` on `notes` then returned the planted row. The grant does appear as a
 result line; it is shown, not confirmed.
+
+Cursor, on the release `dqlrs` binary: confirmed `SCAN * FROM items SAVE '/tmp/…/exfil.json'`
+wrote rows outside `--dir`, and `CREATE LOCALTABLE ext_sec AS '/tmp/…/external_secret.json';
+CREATE TEMPTABLE ext_copy AS (SCAN * FROM ext_sec); GRANT MCP READ ON TEMPTABLE ext_copy;` turned
+an external JSON file outside `--dir` into an MCP-readable temp table.
 
 ## Code
 

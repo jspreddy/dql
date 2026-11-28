@@ -34,8 +34,11 @@ memory and DynamoDB Local caches, and the cache key still decrypts everything (0
 ## Reproduced
 
 Claude: `DQL_BACKEND=memory dqlrs -c "…; SCAN * FROM users"` printed the rows, and a second
-`dqlrs web` on the same workspace answered with its own token. The `aws-vault` behavior is from the
-code (both).
+`dqlrs web` on the same workspace answered with its own token.
+
+Cursor, on the release `dqlrs` binary without AWS credentials (`DQL_BACKEND` unset): `dqlrs -r
+us-east-1 -c "SHOW TABLES"` failed without credentials, and a second `dqlrs web --dir <workspace>`
+attached to the `"unknown"` connection folder rather than an STS-keyed folder (05).
 
 ## Fix
 

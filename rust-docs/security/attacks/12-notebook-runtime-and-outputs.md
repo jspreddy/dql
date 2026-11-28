@@ -46,11 +46,21 @@ worse. JupyterLab, its kernels, and its terminals inherit the credentials.
 
 ## Reproduced
 
-Cursor, on the standalone `dqlrs` binary (`dqlrs notebook --dry-run` against an isolated
-`DQLRS_NOTEBOOK_HOME`): confirmed that `src/dql_notebook_kernel/kernel.py` and root
-`jupyter_server_config.py` are overwritten on startup, while planted
-`jupyter-config/jupyter_server_config.py` and `venv/lib/python*/site-packages/sitecustomize.py`
-survive untouched across `dqlrs notebook` starts.
+Cursor, on the standalone `dqlrs` binary:
+
+- **Startup overwrite vs. persistence** (`dqlrs notebook --dry-run` against an isolated
+  `DQLRS_NOTEBOOK_HOME`): `src/dql_notebook_kernel/kernel.py` and root `jupyter_server_config.py`
+  were overwritten on startup, while planted `jupyter-config/jupyter_server_config.py` and
+  `venv/lib/python*/site-packages/sitecustomize.py` survived untouched.
+- **Live server token, ZeroMQ kernel key, terminals, and checkpoints** (`dqlrs notebook
+  --no-browser` started with `aws-vault`-style `AWS_*` variables): `<notebook_home>` and
+  `jupyter-runtime/` were created `0755`, with `jpserver-<pid>.json` and `kernel-<id>.json` at
+  `0600`. Using the token from `jpserver-<pid>.json` started a `dql-rust` kernel (`POST
+  /api/kernels`); `BlockingKernelClient` attached directly to `kernel-<id>.json` over ZeroMQ
+  (without the HTTP token), ran `SCAN`, and received the rows as `text/plain` and `text/html`.
+  `POST /api/terminals` (`200`) and `/terminals/websocket/1` opened a shell that echoed the
+  inherited `AWS_ACCESS_KEY_ID` and `AWS_SESSION_TOKEN` verbatim. Saving a notebook and checkpoint
+  via `/api/contents` left cell `outputs` in plaintext in both `.ipynb` and `.ipynb_checkpoints/`.
 
 ## Fix
 

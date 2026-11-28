@@ -13,7 +13,7 @@ keeps them from other users and none from the same user:
 | --- | --- | --- |
 | Linux without a keyring, WSL | `~/.config/dqlrs/api-token`, `cache.key`, `0600` | Read the file |
 | Linux with Secret Service | `secret-tool` items | `secret-tool lookup service dqlrs kind <kind>` while the login keyring is unlocked |
-| macOS | Login keychain, written by `/usr/bin/security add-generic-password` with no `-T` | `security find-generic-password -s dqlrs-api-token -w`; the item's access list trusts `/usr/bin/security`, so no prompt |
+| macOS | Login keychain, written by `security add-generic-password` (resolved via `PATH`, with no `-T`) | `security find-generic-password -s dqlrs-api-token -w`; the item's access list trusts `/usr/bin/security`, so no prompt |
 | Windows | DPAPI, current-user scope, no extra entropy, `CRYPTPROTECT_UI_FORBIDDEN` | `CryptUnprotectData` from any process of that user |
 
 - The token is stable (both): every process of the user loads the same one and it never
@@ -25,7 +25,13 @@ keeps them from other users and none from the same user:
 ## Reproduced
 
 Claude: on Linux without a keyring, `~/.config/dqlrs/api-token` held the running server's token
-and authorized `/api/run`. The macOS, Secret Service, and DPAPI rows are from the code (both).
+and authorized `/api/run`.
+
+Cursor, on the release `dqlrs` binary: pre-creating 32-byte raw files and setting
+`DQLRS_API_TOKEN_FILE` and `DQLRS_CACHE_KEY_FILE` made `dqlrs web` serve and accept the chosen
+bearer token and seal cached results with the chosen key; setting `DBUS_SESSION_BUS_ADDRESS`
+made `load_os_key` invoke `secret-tool lookup service dqlrs kind api-token` from `PATH` and use
+its hex stdout as the server token. The macOS and DPAPI rows are from the code (both).
 
 ## Code
 

@@ -13,8 +13,9 @@ the process umask, typically `0755` and `0644`, so on a shared machine other use
 (Cursor). Commands carry literal values from `WHERE` clauses and `INSERT`s: keys, emails, IDs.
 
 Claude, on the release binary with umask `022`: starting the REPL created `~/.dql` as `755` and
-`~/.dql/history` as `644`. That commands are appended in plaintext is from the code; the REPL's
-terminal UI could not be driven from a script here.
+`~/.dql/history` as `644`. Cursor drove the release binary's REPL over a PTY (`SELECT * FROM users
+WHERE email = 'repl-secret@example.com';` followed by `exit;`) and confirmed `~/.dql/history`
+recorded that exact query line in plaintext.
 
 **Fix:** seal the history with the cache key and create it `0700`/`0600`, or keep it in memory
 unless the person turns it on.

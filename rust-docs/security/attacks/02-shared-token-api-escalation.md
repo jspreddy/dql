@@ -45,9 +45,12 @@ the self-approved request returned `granted` and `read_granted_table` returned t
 the `/api/run` grant answered `Granted MCP read on temp table loot (1 row)`.
 
 Cursor, on the standalone `dqlrs` binary (`dqlrs web --mcp` in an isolated workspace):
-`GET /api/file?path=.cursor/mcp.json` returned `200` with the hidden file's contents; after
-`POST /api/mcp` with `{"enabled": false}` made `/mcp` return `404`, `POST /api/mcp` with
-`{"enabled": true}` and the same token turned `/mcp` back on (`200`).
+`GET /api/file?path=.cursor/mcp.json` returned `200` with the hidden file's contents, and
+`POST /api/move` (`200`) and `POST /api/delete` (`200`) renamed and deleted `.cursor/mcp.json`;
+after `POST /api/mcp` with `{"enabled": false}` made `/mcp` return `404`, `POST /api/mcp` with
+`{"enabled": true}` and the same token turned `/mcp` back on (`200`); and a separate
+`dqlrs --serve --bind 127.0.0.1:<port>` worker accepted `{"id":1,"op":"exec","token":"<token>",…}`
+with the MCP bearer token and returned scanned rows.
 
 ## Code
 
