@@ -19,8 +19,10 @@ Before parsing arguments or starting Tokio:
   `root:root` mode `0400` and blocks unprivileged same-UID `ptrace` even when Yama is disabled or
   `ptrace_scope = 0`.
 - **macOS:** call `libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0)` (`P_LNOATTACH`),
-  which blocks unprivileged debugger attach and causes XNU `sysctl_procargsx` (`KERN_PROCARGS2`,
-  used by `ps eww` / `ps -E`) to refuse reading the process's arguments and environment.
+  which blocks unprivileged debugger attach. Whether it also makes XNU `sysctl_procargsx`
+  (`KERN_PROCARGS2`, used by `ps eww` / `ps -E`) refuse to return the environment is **not
+  verified**: confirm with `ps -E -p <pid>` against a hardened build before relying on it. Section 2
+  (wiping `AWS_*` from the environment block) does not depend on it.
 - Disable core dumps (`setrlimit(RLIMIT_CORE, 0)`) on all Unix targets so crashes never spill
   in-memory credentials to disk or crash-reporting daemons.
 

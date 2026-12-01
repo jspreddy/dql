@@ -38,6 +38,11 @@ Prevent that in two ways:
    uses `GetSessionToken` without a role, clear cached sessions with `aws-vault clear` or lock the
    keychain right after startup.)*
 
+   **Do not use `--no-session` on a profile without `role_arn`.** There, it skips
+   `GetSessionToken` and passes your long-lived master access keys to `dqlrs`. Those keys then sit in
+   the `dqlrs` environment ([`14`](../attacks/14-credentials-in-process-environment.md)) and never
+   expire. Give every `dqlrs` profile a role, so `--no-session` always vends a temporary session.
+
 ### 2. Use a dedicated, fast-locking keychain (macOS) or hardware-backed backend
 
 On macOS, `aws-vault` uses a separate keychain (`aws-vault.keychain-db`), which stays unlocked for
@@ -77,7 +82,10 @@ collection; use `--backend=pass` backed by a YubiKey OpenPGP card requiring phys
 While `dqlrs` is running, run the definitive check from a non-interactive shell:
 
 ```sh
-aws-vault exec --prompt=pass prod-ro -- aws sts get-caller-identity </dev/null
+aws-vault exec --prompt=terminal prod-ro -- aws sts get-caller-identity </dev/null
 ```
 
-It must **fail** without printing an ARN or account ID.
+It must **fail** without printing an ARN or account ID. Use `--prompt=terminal` with stdin closed
+for this check, not `--prompt=pass` or `--prompt=ykman`: those drivers fetch the MFA code by
+themselves (from the `pass` store or a plugged-in YubiKey), so the check could succeed with nobody
+at the keyboard, which is exactly what it is meant to rule out.

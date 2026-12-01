@@ -17,7 +17,7 @@ the statements the engine executes the same thing. Today they differ for strings
   are handled exactly once, in one place.
 - Replace every independent quote-and-semicolon scanner in the workspace with `split_spans`:
   - `web/shape.rs:116` (`split_statements`, used by `run_script` and `changed_tables`),
-  - `web/lint.rs:1158` (`statement_spans`, whose `chars[index - 1].1 == '\\'` check at `:1184`
+  - `web/lint.rs:1158` (`statement_spans`, whose `chars[index - 1].1 == '\\'` check at `:1185`
     has the same `'\\'` parity bug on `/api/lint` and MCP `lint_query`),
   - `web/search.rs:330` (`query_statements`, `:347`, used by `global_search`).
   On the browser side, update `siteAt` / statement range helpers in `dqlrs-web/static/app.js:4378`

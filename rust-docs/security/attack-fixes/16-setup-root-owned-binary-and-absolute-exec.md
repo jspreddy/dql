@@ -45,10 +45,13 @@ without `sudo` (Linux) or physical confirmation:
 
 ```sh
 # Linux (requires root to clear)
-sudo chattr +i ~/.bashrc ~/.bash_profile ~/.profile ~/.zshrc ~/.zprofile 2>/dev/null || true
+# Create any that are missing first: an absent file cannot be locked, and the agent could create it.
+touch ~/.bashrc ~/.bash_profile ~/.bash_login ~/.profile ~/.zshenv ~/.zshrc ~/.zprofile ~/.zlogin
+sudo chattr +i ~/.bashrc ~/.bash_profile ~/.bash_login ~/.profile ~/.zshenv ~/.zshrc ~/.zprofile ~/.zlogin
 
 # macOS (user immutable flag; combine with separate UID in 16-isolation for full enforcement)
-chflags uchg ~/.zshrc ~/.zprofile ~/.bashrc ~/.bash_profile 2>/dev/null || true
+touch ~/.zshenv ~/.zshrc ~/.zprofile ~/.zlogin ~/.bashrc ~/.bash_profile
+chflags uchg ~/.zshenv ~/.zshrc ~/.zprofile ~/.zlogin ~/.bashrc ~/.bash_profile
 ```
 
 *(Note: on macOS, a same-UID process can run `chflags nouchg` itself; only root `chflags schg` or
