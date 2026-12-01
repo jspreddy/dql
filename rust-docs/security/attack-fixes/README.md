@@ -15,8 +15,9 @@ two-digit prefix:
    filesystem, and loopback-network boundaries on Linux and macOS that separate an agent with shell
    tools from `dqlrs`, `aws-vault`, user secret stores, and ungranted files.
 
-Where a category does not apply (for example, statement-splitter smuggling in `07` is purely a
-parser/runner bug inside `dqlrs`), the matrix below states `N/A` and why.
+Where a category cannot close an attack on its own (for example, statement-splitter smuggling in
+`07` is a parser/runner bug inside `dqlrs`), its setup and isolation files say so and describe
+what they narrow, with the fix file as the real answer.
 
 ## How the three layers fit together
 
@@ -36,12 +37,12 @@ parser/runner bug inside `dqlrs`), the matrix below states `N/A` and why.
 | 04 | [Agent runs `dqlrs` or AWS SDK](../attacks/04-agent-runs-dqlrs-or-the-aws-sdk.md) | [04-fix-offline-mcp-mode-and-surface-guards.md](04-fix-offline-mcp-mode-and-surface-guards.md) | [04-setup-aws-vault-only-no-ambient-creds.md](04-setup-aws-vault-only-no-ambient-creds.md) | [04-isolation-credential-and-egress-sandbox.md](04-isolation-credential-and-egress-sandbox.md) |
 | 05 | [Cached query results, decrypted](../attacks/05-result-cache-decryption.md) | [05-fix-memory-only-results-by-default.md](05-fix-memory-only-results-by-default.md) | [05-setup-clear-history-and-separate-query-dir.md](05-setup-clear-history-and-separate-query-dir.md) | [05-isolation-mask-workspace-cache-dir.md](05-isolation-mask-workspace-cache-dir.md) |
 | 06 | [Query-file poisoning](../attacks/06-query-file-poisoning.md) | [06-fix-panel-only-grants-confined-paths-and-revisions.md](06-fix-panel-only-grants-confined-paths-and-revisions.md) | [06-setup-review-diffs-and-avoid-folder-runs.md](06-setup-review-diffs-and-avoid-folder-runs.md) | [06-isolation-staged-agent-query-folder.md](06-isolation-staged-agent-query-folder.md) |
-| 07 | [Statement smuggling through splitter](../attacks/07-statement-splitter-smuggling.md) | *Pending* (`07-fix-*`) | *Pending / review* | *Pending / review* |
-| 08 | [Granted temp table changes after grant](../attacks/08-granted-table-changes-after-grant.md) | *Pending* (`08-fix-*`) | *Pending / review* | *Pending / review* |
-| 09 | [Grant panel preview and classifier gaps](../attacks/09-grant-preview-and-classifier-gaps.md) | *Pending* (`09-fix-*`) | *Pending / review* | *Pending / review* |
-| 10 | [Shared grant pool and `Mcp-Session-Id` badge](../attacks/10-shared-grant-pool-and-agent-label.md) | *Pending* (`10-fix-*`) | *Pending / review* | *Pending / review* |
-| 11 | [Virtual-table metadata from rows](../attacks/11-metadata-from-virtual-tables.md) | *Pending* (`11-fix-*`) | *Pending / review* | *Pending / review* |
-| 12 | [Notebook tokens, kernel keys, code, outputs](../attacks/12-notebook-runtime-and-outputs.md) | *Pending* (`12-fix-*`) | *Pending* (`12-setup-*`) | *Pending* (`12-isolation-*`) |
+| 07 | [Statement smuggling through splitter](../attacks/07-statement-splitter-smuggling.md) | [07-fix-parser-driven-splitting-and-one-statement-per-step.md](07-fix-parser-driven-splitting-and-one-statement-per-step.md) | [07-setup-spot-escaped-backslashes-and-run-selections.md](07-setup-spot-escaped-backslashes-and-run-selections.md) | [07-isolation-agent-drafts-never-reach-the-runner.md](07-isolation-agent-drafts-never-reach-the-runner.md) |
+| 08 | [Granted temp table changes after grant](../attacks/08-granted-table-changes-after-grant.md) | [08-fix-freeze-granted-temp-tables.md](08-fix-freeze-granted-temp-tables.md) | [08-setup-revoke-before-running-and-recheck-grants.md](08-setup-revoke-before-running-and-recheck-grants.md) | [08-isolation-staged-files-and-no-shared-token.md](08-isolation-staged-files-and-no-shared-token.md) |
+| 09 | [Grant panel preview and classifier gaps](../attacks/09-grant-preview-and-classifier-gaps.md) | [09-fix-grant-only-what-was-classified-and-shown.md](09-fix-grant-only-what-was-classified-and-shown.md) | [09-setup-count-rows-and-narrow-requests.md](09-setup-count-rows-and-narrow-requests.md) | [09-isolation-scoped-credentials-and-views.md](09-isolation-scoped-credentials-and-views.md) |
+| 10 | [Shared grant pool and `Mcp-Session-Id` badge](../attacks/10-shared-grant-pool-and-agent-label.md) | [10-fix-per-client-tokens-and-bound-grants.md](10-fix-per-client-tokens-and-bound-grants.md) | [10-setup-one-agent-per-server.md](10-setup-one-agent-per-server.md) | [10-isolation-per-agent-identity-and-socket.md](10-isolation-per-agent-identity-and-socket.md) |
+| 11 | [Virtual-table metadata from rows](../attacks/11-metadata-from-virtual-tables.md) | [11-fix-hide-ungranted-virtual-tables-from-mcp.md](11-fix-hide-ungranted-virtual-tables-from-mcp.md) | [11-setup-name-scratch-tables-plainly.md](11-setup-name-scratch-tables-plainly.md) | [11-isolation-separate-sessions-for-scratch-work.md](11-isolation-separate-sessions-for-scratch-work.md) |
+| 12 | [Notebook tokens, kernel keys, code, outputs](../attacks/12-notebook-runtime-and-outputs.md) | [12-fix-locked-down-notebook-runtime.md](12-fix-locked-down-notebook-runtime.md) | [12-setup-notebook-without-credentials-and-outputs.md](12-setup-notebook-without-credentials-and-outputs.md) | [12-isolation-agent-cannot-reach-notebook-home-or-ports.md](12-isolation-agent-cannot-reach-notebook-home-or-ports.md) |
 | 13 | [DynamoDB Local: no auth, `0.0.0.0`, plaintext](../attacks/13-dynamodb-local.md) | *Pending* (`13-fix-*`) | *Pending* (`13-setup-*`) | *Pending* (`13-isolation-*`) |
 | 14 | [AWS credentials in process environment](../attacks/14-credentials-in-process-environment.md) | *Pending* (`14-fix-*`) | *Pending* (`14-setup-*`) | *Pending* (`14-isolation-*`) |
 | 15 | [Agent runs `aws-vault` itself](../attacks/15-agent-runs-aws-vault.md) | *Pending* (`15-fix-*`) | *Pending* (`15-setup-*`) | *Pending* (`15-isolation-*`) |

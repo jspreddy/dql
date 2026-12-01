@@ -26,7 +26,7 @@ mounts:
 - **Against MCP `update_query_file` on `dqlrs web --mcp` (which runs as the person's UID):** on the
   shipped binary, `dqlrs web` writes with the person's permissions. Setting `chmod 0444
   <workspace>/trusted/*.dql` and `chmod 0555 <workspace>/trusted` makes `fs::write` in
-  `write_text_unlocked` (`web/files.rs:455`) as well as `fs::rename`/`fs::remove_file` fail with
+  `write_text_unlocked` (`web/files.rs:450`) as well as `fs::rename`/`fs::remove_file` fail with
   `Permission denied` if an MCP tool (or `/api/move` / `/api/delete`) attempts to overwrite or
   replace a locked human query file.
 

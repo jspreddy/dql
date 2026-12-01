@@ -37,7 +37,7 @@ Replace the shared `app.token` (`api_token::load()`) check in `authorized(app, r
 
 ### 2. Enforce dot-folder and `SKIP_DIRS` rejection across all file helpers (`web/files.rs`)
 
-Currently `dir_node` (`web/files.rs:545`) and `clean_relative` (`:505`, called only for directory
+Currently `dir_node` (`web/files.rs:521`) and `clean_relative` (`:506`, called only for directory
 create/rename) reject dot-prefixed segments, while `read_opened` (`:205`), `delete_path` (`:170`),
 `placed_file` (`:490`), and `dql_path` (`:475`) call `resolve_inside` directly.
 

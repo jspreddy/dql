@@ -1,0 +1,42 @@
+# 11 — Fix in `dqlrs`: hide ungranted temp tables and row-derived columns from MCP
+
+Addresses [`../attacks/11-metadata-from-virtual-tables.md`](../attacks/11-metadata-from-virtual-tables.md).
+
+## Goal
+
+MCP metadata tools report what a DynamoDB `DescribeTable` would: names, keys, and indexes. They
+never report attribute names inferred by reading rows the person has not granted.
+
+## Proposed change
+
+### 1. Filter ungranted temp tables out of MCP listings (`mcp.rs:215`, `:222`)
+
+- In `list_tables` and `describe_tables` on `/mcp`, drop `TableKind::Temp` tables that have no
+  live grant for this client (`10-fix`). They are the person's scratch work.
+- `describe_tables` on such a name answers `"table … not found"`, the same as a table that does
+  not exist, so the agent cannot probe for names.
+- Granted temp tables keep their full description: the person chose to share them.
+
+### 2. Keys only for local tables
+
+- For `TableKind::Local` tables, `describe_tables` on `/mcp` returns the name, hash and range key,
+  and indexes, and leaves `attributes` empty, with `"attributes": "not shown for local tables"`.
+- Do not call `reload_local` from an MCP describe; serve the cached schema line, so an MCP call
+  never reads the file on disk.
+
+### 3. A setting for people who want more
+
+- `dqlrs web --mcp-describe-local-columns` turns local-table column names back on, for
+  workspaces where CSV headers are known to be safe to share.
+
+## Tests
+
+- MCP test: an ungranted `CREATE TEMPTABLE scratch AS (…)` is absent from `list_tables` and
+  `describe_tables` reports not found; after `GRANT`, it appears with columns.
+- MCP test: a local table's describe has keys and no attribute list, and does not touch the file.
+
+## Feasibility and residual limits
+
+Filtering at the two MCP tool handlers; the web UI keeps full metadata for the person. It closes
+`11` as defined (row-derived names). DynamoDB key names and index names are still visible, by
+design.
