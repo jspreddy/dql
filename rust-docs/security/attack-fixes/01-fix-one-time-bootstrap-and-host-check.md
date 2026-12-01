@@ -15,10 +15,14 @@ the person running the binary.
 Extend `Incoming` (`web/server.rs:480-568`) to parse `Host`, `Cookie`, `Sec-Fetch-Site`, and
 `X-Dqlrs-Csrf`:
 
-- **Mandatory `Host` allowlist on every request** (including `GET /` and static assets): compare
-  `Host` against the bound listener's port — allow only `127.0.0.1:<port>`, `localhost:<port>`,
-  and `[::1]:<port>` (plus the bare host when `<port>` is `80`). Return `421 Misdirected Request`
-  otherwise. This blocks DNS rebinding (`Host: attacker.example:8765`) before `serve_static` runs.
+- **Loopback-only `--listen` by default** (`lib.rs:173`): refuse non-loopback `--listen` addresses
+  (such as `0.0.0.0:8765`) unless an explicit `--allow-remote-listen` flag is passed.
+- **Mandatory `Host` allowlist on every request** (including `GET /`, `/mcp`, and static assets):
+  compare `Host` against the bound listener's port — allow only `127.0.0.1:<port>`,
+  `localhost:<port>`, and `[::1]:<port>` (plus the bare host when `<port>` is `80`). Return
+  `421 Misdirected Request` otherwise. This blocks DNS rebinding (`Host: attacker.example:8765`)
+  before `serve_static` runs. (An `/mcp` reverse proxy as in [`02-isolation`](02-isolation-mcp-only-reverse-proxy.md)
+  forwards `Host: 127.0.0.1:<port>` upstream.)
 - **Browser fetch metadata on `/api/*`**: reject any `/api/*` request carrying a non-loopback
   `Origin` or `Sec-Fetch-Site: cross-site` (`403 Forbidden`).
 

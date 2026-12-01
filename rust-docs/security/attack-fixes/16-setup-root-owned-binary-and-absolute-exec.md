@@ -44,14 +44,22 @@ rc files with OS-level immutability flags so the agent cannot append aliases or 
 without `sudo` (Linux) or physical confirmation:
 
 ```sh
+# Create missing Zsh files directly (Zsh reads all four in order).
+touch ~/.zshenv ~/.zprofile ~/.zshrc ~/.zlogin
+
+# In Bash, login shells read ONLY the first existing file among ~/.bash_profile,
+# ~/.bash_login, and ~/.profile — creating an empty ~/.bash_profile shadows an
+# existing ~/.profile. Seed missing Bash login files to source ~/.profile first:
+touch ~/.bashrc ~/.profile
+for f in ~/.bash_profile ~/.bash_login; do
+  [ -e "$f" ] || printf '%s\n' '[ -f ~/.profile ] && . ~/.profile' > "$f"
+done
+
 # Linux (requires root to clear)
-# Create any that are missing first: an absent file cannot be locked, and the agent could create it.
-touch ~/.bashrc ~/.bash_profile ~/.bash_login ~/.profile ~/.zshenv ~/.zshrc ~/.zprofile ~/.zlogin
-sudo chattr +i ~/.bashrc ~/.bash_profile ~/.bash_login ~/.profile ~/.zshenv ~/.zshrc ~/.zprofile ~/.zlogin
+sudo chattr +i ~/.bashrc ~/.bash_profile ~/.bash_login ~/.profile ~/.zshenv ~/.zprofile ~/.zshrc ~/.zlogin
 
 # macOS (user immutable flag; combine with separate UID in 16-isolation for full enforcement)
-touch ~/.zshenv ~/.zshrc ~/.zprofile ~/.zlogin ~/.bashrc ~/.bash_profile
-chflags uchg ~/.zshenv ~/.zshrc ~/.zprofile ~/.zlogin ~/.bashrc ~/.bash_profile
+chflags uchg ~/.zshenv ~/.zprofile ~/.zshrc ~/.zlogin ~/.bashrc ~/.bash_profile ~/.bash_login ~/.profile
 ```
 
 *(Note: on macOS, a same-UID process can run `chflags nouchg` itself; only root `chflags schg` or

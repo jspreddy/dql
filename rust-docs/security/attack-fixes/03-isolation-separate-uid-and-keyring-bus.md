@@ -30,6 +30,9 @@ and the D-Bus / keyring sockets from the sandbox mounts, and scrub `DBUS_SESSION
 
 ```bash
 bwrap \
+  --unshare-pid \
+  --unshare-ipc \
+  --unshare-net \
   --ro-bind /usr /usr \
   --ro-bind /lib /lib \
   --ro-bind-try /lib64 /lib64 \
@@ -44,7 +47,8 @@ bwrap \
   --tmpfs "$WORKSPACE/.dqlrs-cache" \
   --unsetenv DBUS_SESSION_BUS_ADDRESS \
   --unsetenv XDG_RUNTIME_DIR \
-  --unshare-net \
+  --new-session \
+  --die-with-parent \
   -- <agent-command>
 ```
 

@@ -21,10 +21,11 @@ on the shipped binary, until `12-fix` lands.
 ## Before saving or committing
 
 5. **Clear outputs before saving.** Edit → Clear Outputs of All Cells, then save. Or strip them
-   from the command line:
+   from the command line with the `jupyter` binary inside `dqlrs notebook`'s managed venv (a
+   standalone `dqlrs` install does not put `jupyter` on `PATH`):
 
 ```bash
-jupyter nbconvert --clear-output --inplace notebook.ipynb
+~/.local/share/dqlrs/notebook/venv/bin/jupyter nbconvert --clear-output --inplace notebook.ipynb
 ```
 
 6. **Delete checkpoints** in the notebook folder: `.ipynb_checkpoints/` holds earlier saves,
@@ -34,6 +35,7 @@ jupyter nbconvert --clear-output --inplace notebook.ipynb
 ```bash
 ls -la ~/.local/share/dqlrs/notebook/jupyter-config/
 ls ~/.local/share/dqlrs/notebook/venv/lib/python*/site-packages/ | grep -E "customize"
+grep -rn '^import[[:space:]]' ~/.local/share/dqlrs/notebook/venv/lib/python*/site-packages/*.pth 2>/dev/null
 ```
 
 Anything you did not put there should be deleted, and the venv rebuilt (remove `venv/`; `dqlrs

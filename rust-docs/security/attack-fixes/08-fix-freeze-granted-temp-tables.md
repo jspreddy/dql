@@ -9,18 +9,23 @@ or `DELETE` may change a granted temp table without the grant ending.
 
 ## Proposed change
 
-### 1. Refuse writes to a table with a live grant (`dql-engine/src/virtual_tables.rs`)
+### 1. Refuse writes to a table with a live grant (`dql-engine/src/virtual_tables.rs:609`)
 
-Every write to a virtual table goes through a small set of methods: `batch_write` (`:554`, used by
-`INSERT` and by `LOAD … INTO` via `engine.rs:540` `write_items` and `:1563` `load`),
-`delete_by_keys` (`:563`), `delete_matching` (`:573`), `update_by_keys` (`:584`), and
-`update_matching` (`:597`). Add one guard at the top of each:
+Every write to a virtual table (`batch_write` at `:554` — used by `INSERT` and by `LOAD … INTO`
+via `engine.rs:540` `write_items` and `:1563` `load` — plus `delete_by_keys` at `:563`,
+`delete_matching` at `:573`, `update_by_keys` at `:584`, and `update_matching` at `:597`) already
+calls `self.ensure_mutable(table)?` at the top. Extend `ensure_mutable` (`:609`) in one place:
 
 ```rust
-fn ensure_writable(&self, name: &str) -> Result<(), EngineError> {
-    if self.grant_live(name) {
+fn ensure_mutable(&self, table: &str) -> Result<(), EngineError> {
+    if self.kind(table) == Some(TableKind::Local) {
         return Err(EngineError::Runtime(format!(
-            "Temp table '{name}' is granted to MCP. REVOKE MCP READ ON TEMPTABLE {name} first."
+            "local table '{table}' is read from its file"
+        )));
+    }
+    if self.grant_live(table) {
+        return Err(EngineError::Runtime(format!(
+            "Temp table '{table}' is granted to MCP. REVOKE MCP READ ON TEMPTABLE {table} first."
         )));
     }
     Ok(())
@@ -38,10 +43,12 @@ change a granted table, which is itself a sign of `06` or `07`.
 - Show the grant-time row count in the grant panel and in `list_granted_tables`, next to the
   current count, so a mismatch is visible.
 
-### 3. `ALTER` and recreate
+### 3. Recreate, `DROP`, and `ALTER`
 
-`CREATE TEMPTABLE` over an existing name already gets a new generation, which ends the grant.
-Keep that, and apply the same guard to any future `ALTER TEMPTABLE`.
+`CREATE TEMPTABLE` over an existing name already errors with `"Table '<name>' already exists"`
+(`:248`), and `DROP TEMPTABLE` removes the grant (`self.grants.remove(name)` at `:320`) so any new
+table created under the same name gets a fresh generation with no live grant. Keep both invariants,
+and apply `ensure_mutable` to any future `ALTER TEMPTABLE`.
 
 ## Tests
 
@@ -52,5 +59,6 @@ Keep that, and apply the same guard to any future `ALTER TEMPTABLE`.
 
 ## Feasibility and residual limits
 
-Five call sites and one helper. It closes `08`. The person can still revoke, change the table, and
-grant again, which is a deliberate act in the grant panel (`06-fix`).
+One guard inside `ensure_mutable` plus the grant-time digest check. It closes `08`. The person can
+still revoke, change the table, and grant again, which is a deliberate act in the grant panel
+(`06-fix`).

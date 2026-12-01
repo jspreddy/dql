@@ -9,8 +9,15 @@ the same set, and nothing in that set skips classification.
 
 ## Proposed change
 
-### 1. Cap the request, classify all of it (`web/server.rs:1436` `run_access`, `web/classify.rs`)
+### 1. Parse AST directly, cap the request, and classify all of it (`web/access.rs:64`, `web/server.rs:1436`, `web/classify.rs`)
 
+- In `Store::check_query` (`web/access.rs:64`), parse directly with `dql_parser::parse_statement`
+  (removing the pre-pass to `split_statements`, see `07-fix`), and in `run_access`
+  (`web/server.rs:1472`), build and execute `Statement::CreateTempTable` from the parsed
+  `Statement` AST instead of string-interpolating `format!("CREATE TEMPTABLE {table} AS ({query})")`
+  (where a trailing `--` comment swallows `)`). If the `SELECT`/`SCAN` or any `JOIN` targets an
+  ungranted `TableKind::Temp` or `TableKind::Local` table (`11-fix`), surface an explicit banner in
+  the grant panel naming that workspace table.
 - Introduce `REQUEST_ROW_CAP` (default 1,000, equal to `SCAN_CAP` at `classify.rs:11`). After
   `CREATE TEMPTABLE mcp_rN AS (…)`, if the table holds more rows than the cap, drop it and answer
   the request with `"result has N rows; the limit for one request is 1,000. Ask for a narrower
