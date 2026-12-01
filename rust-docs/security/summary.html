@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>dqlrs security: attacks and fixes</title>
+<style>
+  :root { --bg:#f3efe6; --paper:#fffdf8; --ink:#1c1915; --muted:#5e564c; --line:#d9cdb8; --link:#9a3412; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 "Iowan Old Style", Palatino, Georgia, serif; }
+  a { color:var(--link); }
+  header, nav, main { width:min(1180px, calc(100% - 32px)); margin:0 auto; }
+  header { padding:28px 0 8px; }
+  .kicker { margin:0; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); font:600 12px/1.2 ui-sans-serif, system-ui, sans-serif; }
+  h1 { margin:6px 0 8px; font-size:34px; line-height:1.15; }
+  header p { margin:0; color:var(--muted); max-width:860px; }
+  nav { position:sticky; top:0; z-index:2; padding:10px 0; background:var(--bg); border-bottom:1px solid var(--line); font:13px/1.6 ui-sans-serif, system-ui, sans-serif; }
+  nav a { margin-right:10px; text-decoration:none; }
+  section { background:var(--paper); border:1px solid var(--line); border-radius:10px; padding:20px 24px; margin:20px 0; }
+  h2 { margin:0 0 6px; font-size:24px; }
+  .meta { margin:0 0 12px; color:var(--muted); font:13px/1.5 ui-sans-serif, system-ui, sans-serif; }
+  figure { margin:16px 0 0; }
+  figcaption { font:14px/1.5 ui-sans-serif, system-ui, sans-serif; color:var(--muted); }
+  figcaption h3 { margin:0 0 4px; color:var(--ink); font:600 16px/1.3 ui-sans-serif, system-ui, sans-serif; }
+  figcaption p { margin:0 0 8px; max-width:900px; }
+  .diagram { border:1px dashed var(--line); border-radius:8px; padding:10px; background:#fffefb; overflow-x:auto; }
+  pre.mermaid { margin:0; background:transparent; }
+  .mermaid svg { max-width:100%; height:auto; }
+  table { width:100%; border-collapse:collapse; font:13px/1.45 ui-sans-serif, system-ui, sans-serif; }
+  th, td { text-align:left; vertical-align:top; border-bottom:1px solid var(--line); padding:7px 8px; }
+  th { background:#f6f1e7; }
+  .table-wrap { overflow-x:auto; }
+  .sev { display:inline-block; padding:1px 8px; border-radius:999px; font:600 12px/1.6 ui-sans-serif, system-ui, sans-serif; white-space:nowrap; vertical-align:middle; }
+  .sev.crit { background:#9a3412; color:#fffdf8; }
+  .sev.high { background:#f8ebe6; color:#7c2d12; border:1px solid #e3b8a6; }
+  .sev.med { background:#f8efe4; color:#7c4a12; border:1px solid #e6cfae; }
+  .sev.low { background:#eef2ea; color:#3d4a38; border:1px solid #cdd8c5; }
+  ul.layers { margin:12px 0 0; padding:0; list-style:none; }
+  ul.layers li { margin:6px 0; padding-left:0; }
+  .tag { display:inline-block; min-width:72px; text-align:center; padding:1px 8px; border-radius:6px; margin-right:6px; font:600 12px/1.6 ui-sans-serif, system-ui, sans-serif; }
+  .tag.fix { background:#e5f3ec; color:#14402f; border:1px solid #9fcdb6; }
+  .tag.setup { background:#e7eef6; color:#14283f; border:1px solid #a9bfd8; }
+  .tag.iso { background:#f8efe4; color:#4f2f0b; border:1px solid #e1c39b; }
+  .legend { font:13px/1.6 ui-sans-serif, system-ui, sans-serif; color:var(--muted); margin:10px 0 0; }
+  .nb { white-space:nowrap; }
+  code { font-size:.92em; background:#f3ece0; padding:0 3px; border-radius:3px; }
+  .flow svg .node { cursor:pointer; }
+  .flow svg.chain .node, .flow svg.chain path.flowchart-link, .flow svg.chain .edgeLabel { opacity:.14; transition:opacity 120ms ease; }
+  .flow svg.chain .node.hot, .flow svg.chain path.flowchart-link.hot, .flow svg.chain .edgeLabel.hot { opacity:1; }
+  .flow svg.chain path.flowchart-link.hot { stroke:#9a3412; }
+  .flow svg .node.pinned > rect { fill:#9a3412 !important; stroke:#7c2d12 !important; stroke-width:3px; }
+  .flow svg .node.pinned .nodeLabel { color:#fffdf8 !important; }
+  @media (prefers-reduced-motion: reduce) { .flow svg.chain .node, .flow svg.chain path.flowchart-link, .flow svg.chain .edgeLabel { transition:none; } }
+</style>
+</head>
+<body>
+<header>
+  <p class="kicker">dqlrs security</p>
+  <h1>Agent data-access attacks and their fixes</h1>
+  <p>How an agent on the same machine can read data it was never granted, the 17 attacks the Claude and Cursor reviews verified against the <code>dqlrs</code> binary (credentials vended through <code>aws-vault exec</code>), and the fix, setup, and isolation answer to each.</p>
+</header>
+<nav><a href="#summary">Summary</a><a href="#overview">Overview</a><a href="#a01">01</a><a href="#a02">02</a><a href="#a03">03</a><a href="#a04">04</a><a href="#a05">05</a><a href="#a06">06</a><a href="#a07">07</a><a href="#a08">08</a><a href="#a09">09</a><a href="#a10">10</a><a href="#a11">11</a><a href="#a12">12</a><a href="#a13">13</a><a href="#a14">14</a><a href="#a15">15</a><a href="#a16">16</a><a href="#a17">17</a></nav>
+<main>
+<section id="summary">
+  <h2>Summary</h2>
+  <p class="meta">Severity: Critical means an agent reads arbitrary rows with no person involved; High means it needs a person's unwitting help or reads stored rows. Full write-ups: <a href="attacks/README.md">attacks</a>, <a href="attack-fixes/README.md">attack fixes</a> (with a "Start here" order).</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>Attack</th><th>Severity</th><th>Agent needs</th><th>Under aws-vault</th><th>Found by</th><th>Primary fix</th></tr></thead>
+    <tbody>
+<tr>
+<td><a href="#a01">01</a></td>
+<td><a href="#a01">The page serves the token without auth; no Host check</a></td>
+<td><span class="sev crit">Critical</span></td>
+<td>Loopback HTTP, or a web page via DNS rebinding</td>
+<td>Unchanged</td>
+<td>Both; DNS rebinding Claude</td>
+<td>One-time launch code and session; Host/Origin checks</td>
+</tr><tr>
+<td><a href="#a02">02</a></td>
+<td><a href="#a02">The MCP token is the API token</a></td>
+<td><span class="sev crit">Critical</span></td>
+<td>The MCP config the person gave the agent</td>
+<td>Unchanged</td>
+<td>Both; extras Cursor and Claude</td>
+<td>Separate browser, MCP, and <span class="nb">--serve</span> credentials; block dot-paths</td>
+</tr><tr>
+<td><a href="#a03">03</a></td>
+<td><a href="#a03">Token and cache key in stores any user process reads</a></td>
+<td><span class="sev crit">Critical</span></td>
+<td>A shell as the person</td>
+<td>Unchanged</td>
+<td>Both; key-path overrides Cursor</td>
+<td>Ephemeral in-memory tokens; presence-gated keys; test-only overrides</td>
+</tr><tr>
+<td><a href="#a04">04</a></td>
+<td><a href="#a04">The agent runs dqlrs or the AWS SDK itself</a></td>
+<td><span class="sev crit">Critical</span></td>
+<td>A shell as the person</td>
+<td>Narrowed to 13–16</td>
+<td>Both</td>
+<td>Credential-free MCP mode; credentials only through aws-vault</td>
+</tr><tr>
+<td><a href="#a05">05</a></td>
+<td><a href="#a05">Cached query results, decrypted</a></td>
+<td><span class="sev high">High</span></td>
+<td>A shell as the person</td>
+<td>Unchanged via the key</td>
+<td>Both; folder limit Cursor</td>
+<td>Keep results in memory by default</td>
+</tr><tr>
+<td><a href="#a06">06</a></td>
+<td><a href="#a06">Query-file poisoning: agent-written files the person runs</a></td>
+<td><span class="sev high">High</span></td>
+<td>MCP file tools, and the person pressing Run</td>
+<td>Unchanged</td>
+<td>Both; Run folder, revisions, external paths Cursor</td>
+<td>Grants only from the panel; confined file paths; pinned revisions</td>
+</tr><tr>
+<td><a href="#a07">07</a></td>
+<td><a href="#a07">Statement smuggling through the splitter</a></td>
+<td><span class="sev high">High</span></td>
+<td>MCP file tools, and the person pressing Run</td>
+<td>Unchanged</td>
+<td>Cursor</td>
+<td>Split with the parser; one parsed statement per step</td>
+</tr><tr>
+<td><a href="#a08">08</a></td>
+<td><a href="#a08">A granted temp table can change after the grant</a></td>
+<td><span class="sev high">High</span></td>
+<td>MCP file tools, a prior grant, and Run; or 02</td>
+<td>Unchanged</td>
+<td>Claude; SAVE+LOAD copy Cursor</td>
+<td>Freeze a temp table while it is granted</td>
+</tr><tr>
+<td><a href="#a09">09</a></td>
+<td><a href="#a09">Grant panel shows 20 rows, classifies 1,000, grants all</a></td>
+<td><span class="sev high">High</span></td>
+<td>MCP only, and a person who grants</td>
+<td>Unchanged</td>
+<td>Cursor</td>
+<td>Cap requests, classify every row, show every row</td>
+</tr><tr>
+<td><a href="#a10">10</a></td>
+<td><a href="#a10">Grants shared by every MCP client; unverified session badge</a></td>
+<td><span class="sev med">Medium</span></td>
+<td>A second MCP client</td>
+<td>Unchanged</td>
+<td>Cursor</td>
+<td>Per-client tokens; server-issued sessions; grants bound to the asker</td>
+</tr><tr>
+<td><a href="#a11">11</a></td>
+<td><a href="#a11">Virtual-table metadata comes from the rows</a></td>
+<td><span class="sev low">Low</span></td>
+<td>MCP only</td>
+<td>Unchanged</td>
+<td>Cursor</td>
+<td>Hide ungranted temp tables and row-derived columns</td>
+</tr><tr>
+<td><a href="#a12">12</a></td>
+<td><a href="#a12">Notebook: tokens, kernel keys, kernel code, autosaved outputs</a></td>
+<td><span class="sev high">High</span></td>
+<td>A shell, or workspace reads for outputs</td>
+<td>Worse: terminals inherit credentials</td>
+<td>Both; mutable kernel code Cursor</td>
+<td>Locked-down notebook runtime</td>
+</tr><tr>
+<td><a href="#a13">13</a></td>
+<td><a href="#a13">DynamoDB Local: no auth, all interfaces, plaintext</a></td>
+<td><span class="sev med">Medium</span></td>
+<td>Network or workspace access</td>
+<td>Unchanged</td>
+<td>Both; details as marked</td>
+<td>Loopback-only bindings and private local storage</td>
+</tr><tr>
+<td><a href="#a14">14</a></td>
+<td><a href="#a14">AWS credentials in the process environment</a></td>
+<td><span class="sev crit">Critical on Linux</span></td>
+<td>A shell as the person</td>
+<td>Where the credentials are</td>
+<td>Both; reproduced by Claude</td>
+<td>Non-dumpable process; credentials moved out of the environment</td>
+</tr><tr>
+<td><a href="#a15">15</a></td>
+<td><a href="#a15">The agent runs aws-vault itself</a></td>
+<td><span class="sev crit">Critical, or blocked by setup</span></td>
+<td>A shell as the person</td>
+<td>Depends on the backend</td>
+<td>Both</td>
+<td>Preflight warnings for unsafe aws-vault setups</td>
+</tr><tr>
+<td><a href="#a16">16</a></td>
+<td><a href="#a16">Replacing dqlrs or a startup or helper file</a></td>
+<td><span class="sev high">High</span></td>
+<td>A shell, and the person&#x27;s next run</td>
+<td>How fresh credentials reach agent code</td>
+<td>Cursor</td>
+<td>Absolute helper paths; clean spawns; ownership checks</td>
+</tr><tr>
+<td><a href="#a17">17</a></td>
+<td><a href="#a17">REPL history and the keychain secret in argv</a></td>
+<td><span class="sev low">Low</span></td>
+<td>A shell, or another user&#x27;s ps</td>
+<td>Unchanged</td>
+<td>Both; argv Claude</td>
+<td>Sealed private history; Security.framework keychain writes</td>
+</tr>
+    </tbody>
+  </table></div>
+</section>
+<section id="overview">
+  <figure>
+    <figcaption><h2>Overview: what the agent needs</h2><p>Attacks grouped by the least an agent must have. Fixes inside <code>dqlrs</code> can close the first two groups completely; the third needs the agent in a separate identity.</p></figcaption>
+    <div class="diagram"><pre class="mermaid">mindmap
+  root((Agent data-access attacks))
+    MCP tools only
+      06 Query-file poisoning
+      07 Statement smuggling
+      08 Granted table changes
+      09 Preview and classifier gaps
+      10 Shared grant pool
+      11 Row-derived metadata
+    Loopback HTTP or MCP config
+      01 Page serves the token
+      02 MCP token is the API token
+    Shell as the same user
+      03 Token and key stores
+      04 Agent runs dqlrs or AWS
+      05 Result cache
+      12 Notebook runtime
+      13 DynamoDB Local
+      14 Credentials in environment
+      15 Agent runs aws-vault
+      16 Binary and helper shadowing
+      17 History and argv</pre></div>
+  </figure>
+  <p class="legend">In the diagrams below: <span class="tag fix">Fix</span> <span class="tag setup">Setup</span> <span class="tag iso">Isolation</span>, and the rust-red box is what the agent gets. Hover a box to light its path; click to pin it.</p>
+</section>
+<section id="a01">
+  <h2>01. The page serves the token without auth; no Host check <span class="sev crit">Critical</span></h2>
+  <p class="meta">Needs: Loopback HTTP, or a web page via DNS rebinding · Under <code>aws-vault</code>: Unchanged · Found by: Both; DNS rebinding Claude · <a href="attacks/01-page-serves-the-token.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p><code>/api/*</code> and <code>/mcp</code> need a bearer token, but <code>GET /</code> does not, and the page it returns carries the token in a <code>&lt;meta&gt;</code> tag. The server never reads <code>Host</code>, so a web page that rebinds its name to <code>127.0.0.1</code> becomes same-origin and can read it too. Startup output prints the same token, and it never rotates.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Local agent or curl&quot;]:::actor --&gt; getRoot[&quot;GET / with no token&quot;]:::step
+  webPage[&quot;Web page, DNS rebinding&quot;]:::actor --&gt; getRoot
+  getRoot --&gt; metaTag[&quot;index.html with the token in a meta tag&quot;]:::step
+  terminal[&quot;Startup output prints the token&quot;]:::step --&gt; apiRun
+  metaTag --&gt; apiRun[&quot;POST /api/run with the token&quot;]:::step
+  apiRun --&gt; rows[&quot;Any rows the credentials can read&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Local agent or web page&quot;]:::actor --&gt; getRoot[&quot;GET /&quot;]:::step
+  getRoot --&gt; apiRun[&quot;POST /api/run&quot;]:::step
+  apiRun --&gt; rows[&quot;Rows&quot;]:::loot
+  fixA[&quot;Fix: launch code and session, Host and Origin checks&quot;]:::fix --&gt;|&quot;no token on GET /&quot;| getRoot
+  setupA[&quot;Setup: non-default port, private terminal, own browser profile&quot;]:::setup --&gt;|&quot;harder to find&quot;| getRoot
+  isoA[&quot;Isolation: agent reaches only an /mcp proxy&quot;]:::iso --&gt;|&quot;no route to the port&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Mint a single-use launch code per process, trade it once for an in-memory session (HttpOnly cookie plus CSRF header); reject any Host other than loopback; check Origin and Sec-Fetch-Site on /api/*; stop printing long-lived tokens. <a href="attack-fixes/01-fix-one-time-bootstrap-and-host-check.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Use a non-default port, keep terminal output where agents cannot read it, and use a dedicated browser profile for dqlrs. <a href="attack-fixes/01-setup-ephemeral-port-and-browser-hygiene.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Give the agent no route to the dqlrs port; expose only /mcp through a proxy on a socket the agent owns. <a href="attack-fixes/01-isolation-loopback-and-mcp-proxy.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a02">
+  <h2>02. The MCP token is the API token <span class="sev crit">Critical</span></h2>
+  <p class="meta">Needs: The MCP config the person gave the agent · Under <code>aws-vault</code>: Unchanged · Found by: Both; extras Cursor and Claude · <a href="attacks/02-shared-token-api-escalation.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>The bearer token in the agent's MCP config is the same token the browser uses. With it an agent can run any statement, grant itself access, approve its own <code>request_access</code>, turn <code>/mcp</code> back on after the person turned it off, read cached results, read dot-folder files, and drive <code>--serve --bind</code> workers.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  config[&quot;Agent&#x27;s MCP config, Bearer token&quot;]:::actor --&gt; mcp[&quot;/mcp tools&quot;]:::step
+  config --&gt; api[&quot;/api/* routes&quot;]:::step
+  api --&gt; run[&quot;/api/run: any statement&quot;]:::step
+  api --&gt; approve[&quot;/api/mcp-access/grant: approve own request&quot;]:::step
+  api --&gt; killSwitch[&quot;/api/mcp: turn MCP back on&quot;]:::step
+  api --&gt; files[&quot;/api/file: dot-folder files&quot;]:::step
+  run --&gt; rows[&quot;Ungranted rows&quot;]:::loot
+  approve --&gt; rows
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  config[&quot;Agent&#x27;s MCP credential&quot;]:::actor --&gt; mcp[&quot;/mcp tools&quot;]:::step
+  config --&gt; api[&quot;/api/* routes&quot;]:::step
+  api --&gt; rows[&quot;Ungranted rows&quot;]:::loot
+  fixA[&quot;Fix: role-scoped tokens, approval nonce, no dot-paths&quot;]:::fix --&gt;|&quot;rejected on /api/*&quot;| api
+  setupA[&quot;Setup: stdio MCP for editing; guard HTTP configs&quot;]:::setup --&gt;|&quot;no token to steal&quot;| config
+  isoA[&quot;Isolation: /mcp-only proxy injects the token&quot;]:::iso --&gt;|&quot;agent never sees it&quot;| config
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Three non-interchangeable credentials: a browser session (from 01), per-client MCP tokens accepted only on /mcp while it is on, and a per-listener --serve secret; approvals need a browser-rendered nonce; reject dot-folder path segments in every file helper. <a href="attack-fixes/02-fix-role-scoped-credentials-and-dot-paths.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Prefer stdio MCP (no credentials) for editing; treat an HTTP MCP config as a full credential and keep it out of shared folders. <a href="attack-fixes/02-setup-stdio-mcp-and-token-hygiene.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Front /mcp with a proxy that injects the real token and forwards only /mcp, so the agent never holds a token valid on /api/*. <a href="attack-fixes/02-isolation-mcp-only-reverse-proxy.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a03">
+  <h2>03. Token and cache key in stores any user process reads <span class="sev crit">Critical</span></h2>
+  <p class="meta">Needs: A shell as the person · Under <code>aws-vault</code>: Unchanged · Found by: Both; key-path overrides Cursor · <a href="attacks/03-token-and-cache-key-in-user-stores.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>The API token and the cache key are stored per OS user: a <code>0600</code> file, Secret Service, the macOS login keychain (written by the <code>security</code> CLI with no app allow-list), or DPAPI. Each keeps other users out and none keeps out a process running as the person. <code>DQLRS_*_FILE</code> variables can also redirect which key is used.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell, same OS user&quot;]:::actor --&gt; fileStore[&quot;~/.config/dqlrs/api-token and cache.key&quot;]:::step
+  agent --&gt; keyring[&quot;secret-tool, security, DPAPI lookups&quot;]:::step
+  fileStore --&gt; token[&quot;API token&quot;]:::step
+  keyring --&gt; token
+  fileStore --&gt; key[&quot;Cache key&quot;]:::step
+  keyring --&gt; key
+  token --&gt; apiCall[&quot;Calls the running dqlrs&quot;]:::loot
+  key --&gt; decrypt[&quot;Decrypts cached results&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; store[&quot;Token and key stores&quot;]:::step
+  store --&gt; secrets[&quot;Token and cache key&quot;]:::loot
+  fixA[&quot;Fix: in-memory tokens, presence-gated key&quot;]:::fix --&gt;|&quot;nothing useful stored&quot;| store
+  setupA[&quot;Setup: rotate leaked secrets, clear overrides&quot;]:::setup --&gt;|&quot;limits reuse&quot;| secrets
+  isoA[&quot;Isolation: separate UID, no keyring bus&quot;]:::iso --&gt;|&quot;cannot open the store&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Mint the API token per process and keep it only in memory; store the cache key behind a user-presence check (Security framework, Windows Hello, polkit); limit DQLRS_*_FILE overrides to test builds. <a href="attack-fixes/03-fix-ephemeral-tokens-and-presence-gated-key.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Rotate secrets that leaked, clear key-path overrides from the environment, and know which store your platform uses. <a href="attack-fixes/03-setup-key-store-and-env-hygiene.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Run the agent as another OS user or in a sandbox that cannot read ~/.config/dqlrs or reach the keyring D-Bus socket. <a href="attack-fixes/03-isolation-separate-uid-and-keyring-bus.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a04">
+  <h2>04. The agent runs dqlrs or the AWS SDK itself <span class="sev crit">Critical</span></h2>
+  <p class="meta">Needs: A shell as the person · Under <code>aws-vault</code>: Narrowed to 13–16 · Found by: Both · <a href="attacks/04-agent-runs-dqlrs-or-the-aws-sdk.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>Nothing in the binary tells a person from an agent. An agent can run <code>dqlrs -c</code>, <code>dqlrs --serve</code>, a second <code>dqlrs web</code>, or the AWS CLI directly, using any credentials the SDK finds. Under <code>aws-vault exec … -- dqlrs</code> those surfaces fail for lack of credentials, so the attack narrows to 13–16.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; cli[&quot;dqlrs -c, --serve, or its own dqlrs web&quot;]:::step
+  agent --&gt; awsCli[&quot;AWS CLI or SDK&quot;]:::step
+  ambient[&quot;Ambient AWS credentials: ~/.aws, SSO cache, env&quot;]:::step --&gt; cli
+  ambient --&gt; awsCli
+  cli --&gt; rows[&quot;Any rows&quot;]:::loot
+  awsCli --&gt; rows
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; surfaces[&quot;dqlrs or AWS CLI started by the agent&quot;]:::step
+  creds[&quot;Ambient AWS credentials&quot;]:::step --&gt; surfaces
+  surfaces --&gt; rows[&quot;Rows&quot;]:::loot
+  fixA[&quot;Fix: credential-free MCP mode&quot;]:::fix --&gt;|&quot;MCP needs no credentials&quot;| surfaces
+  setupA[&quot;Setup: aws-vault only, no ambient keys&quot;]:::setup --&gt;|&quot;nothing to find&quot;| creds
+  isoA[&quot;Isolation: no credentials, no AWS egress&quot;]:::iso --&gt;|&quot;cannot reach AWS&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Give dqlrs --mcp a credential-free mode, and make human surfaces state they are for people; the real fix is outside dqlrs. <a href="attack-fixes/04-fix-offline-mcp-mode-and-surface-guards.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Vend credentials only to dqlrs with aws-vault exec; keep no static keys in ~/.aws/credentials and no usable SSO cache. <a href="attack-fixes/04-setup-aws-vault-only-no-ambient-creds.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Run the agent where AWS credentials are absent and *.amazonaws.com is unreachable. <a href="attack-fixes/04-isolation-credential-and-egress-sandbox.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a05">
+  <h2>05. Cached query results, decrypted <span class="sev high">High</span></h2>
+  <p class="meta">Needs: A shell as the person · Under <code>aws-vault</code>: Unchanged via the key · Found by: Both; folder limit Cursor · <a href="attacks/05-result-cache-decryption.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>The web editor stores every run, rows included, sealed with AES-256-GCM in <code>.dqlrs-cache/</code> inside the workspace. A same-user agent decrypts them with the cache key (03), asks the running server, or, for memory and DynamoDB Local connections, starts a second server on the same folder.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  person[&quot;Person runs queries in dqlrs web&quot;]:::actor --&gt; cache[&quot;.dqlrs-cache results, sealed&quot;]:::step
+  agent[&quot;Agent shell&quot;]:::actor --&gt; key[&quot;Reads the cache key (03)&quot;]:::step
+  agent --&gt; second[&quot;Starts a second dqlrs web&quot;]:::step
+  key --&gt; cache
+  second --&gt; cache
+  cache --&gt; rows[&quot;Rows the person saw&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; cache[&quot;Result cache on disk&quot;]:::step
+  cache --&gt; rows[&quot;Rows the person saw&quot;]:::loot
+  fixA[&quot;Fix: results in memory by default&quot;]:::fix --&gt;|&quot;nothing on disk&quot;| cache
+  setupA[&quot;Setup: clear history, separate --dir&quot;]:::setup --&gt;|&quot;less to read&quot;| cache
+  isoA[&quot;Isolation: cache folder masked&quot;]:::iso --&gt;|&quot;cannot see it&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Keep result history in memory by default; make disk caching opt-in, outside the workspace, bound to a presence-gated key. <a href="attack-fixes/05-fix-memory-only-results-by-default.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Clear cached results and keep the --dir workspace separate from folders agents read. <a href="attack-fixes/05-setup-clear-history-and-separate-query-dir.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Mask .dqlrs-cache from the agent&#x27;s filesystem view (a tmpfs over it in the sandbox). <a href="attack-fixes/05-isolation-mask-workspace-cache-dir.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a06">
+  <h2>06. Query-file poisoning: agent-written files the person runs <span class="sev high">High</span></h2>
+  <p class="meta">Needs: MCP file tools, and the person pressing Run · Under <code>aws-vault</code>: Unchanged · Found by: Both; Run folder, revisions, external paths Cursor · <a href="attacks/06-query-file-poisoning.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>Agents may write <code>.dql</code> files, and the person runs them with full rights. A file can create and grant a temp table, <code>LOAD</code> any file on disk through an absolute or <code>../</code> path, <code>SAVE</code> rows outside the workspace, or be swapped between review and Run. Run folder shows no statements.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent, MCP file tools only&quot;]:::actor --&gt; file[&quot;Writes a .dql file&quot;]:::step
+  file --&gt; person[&quot;Person presses Run&quot;]:::actor
+  person --&gt; grant[&quot;GRANT MCP READ on new temp table&quot;]:::step
+  person --&gt; external[&quot;LOCALTABLE from a path outside --dir&quot;]:::step
+  external --&gt; grant
+  grant --&gt; read[&quot;read_granted_table&quot;]:::step
+  read --&gt; rows[&quot;Rows never reviewed&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent&quot;]:::actor --&gt; file[&quot;Agent-written .dql&quot;]:::step
+  file --&gt; run[&quot;Person&#x27;s Run&quot;]:::step
+  run --&gt; rows[&quot;Granted or loaded rows&quot;]:::loot
+  fixA[&quot;Fix: panel-only grants, confined paths, pinned revisions&quot;]:::fix --&gt;|&quot;script cannot grant or escape&quot;| run
+  setupA[&quot;Setup: read diffs, no Run folder, revoke first&quot;]:::setup --&gt;|&quot;person catches it&quot;| file
+  isoA[&quot;Isolation: drafts folder, read-only trusted folder&quot;]:::iso --&gt;|&quot;cannot reach trusted files&quot;| file
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Reject GRANT MCP READ in scripts (grant only from the panel); confine FileBase paths to --dir; pin file revisions on Run; list side effects before a run; mark MCP-edited files. <a href="attack-fixes/06-fix-panel-only-grants-confined-paths-and-revisions.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Read the whole diff before running, never Run folder on agent-editable files, and REVOKE MCP READ ALL first. <a href="attack-fixes/06-setup-review-diffs-and-avoid-folder-runs.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Agents write only to agent-drafts/; the person promotes reviewed files into a read-only trusted/ folder. <a href="attack-fixes/06-isolation-staged-agent-query-folder.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a07">
+  <h2>07. Statement smuggling through the splitter <span class="sev high">High</span></h2>
+  <p class="meta">Needs: MCP file tools, and the person pressing Run · Under <code>aws-vault</code>: Unchanged · Found by: Cursor · <a href="attacks/07-statement-splitter-smuggling.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>The runner's statement splitter thinks <code>'\\'</code> leaves a string open, while the parser closes it. A line the runner treats as one statement can hold a <code>CREATE TEMPTABLE</code> and a <code>GRANT</code>; the engine runs them all and shows only the last, harmless result.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent writes one smuggling line&quot;]:::actor --&gt; splitter[&quot;split_statements: one step&quot;]:::step
+  splitter --&gt; engine[&quot;Engine::execute runs 4 statements&quot;]:::step
+  engine --&gt; shown[&quot;Person sees one harmless result&quot;]:::step
+  engine --&gt; grant[&quot;Hidden CREATE TEMPTABLE and GRANT&quot;]:::step
+  grant --&gt; rows[&quot;Agent reads the rows&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent&#x27;s smuggling line&quot;]:::actor --&gt; splitter[&quot;Splitter&quot;]:::step
+  splitter --&gt; engine[&quot;Engine runs hidden statements&quot;]:::step
+  engine --&gt; rows[&quot;Rows&quot;]:::loot
+  fixA[&quot;Fix: parser spans, one statement per step&quot;]:::fix --&gt;|&quot;splitter and parser agree&quot;| splitter
+  setupA[&quot;Setup: grep for escaped backslash, run selections&quot;]:::setup --&gt;|&quot;person spots it&quot;| agent
+  isoA[&quot;Isolation: drafts never reach the runner unreviewed&quot;]:::iso --&gt;|&quot;review first&quot;| splitter
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> One splitter built on dql-parser spans, used by the runner, lint, search and the browser; the runner executes exactly one parsed statement per step. <a href="attack-fixes/07-fix-parser-driven-splitting-and-one-statement-per-step.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Search agent files for an escaped backslash before a quote, run selections instead of files, and revoke before batch runs. <a href="attack-fixes/07-setup-spot-escaped-backslashes-and-run-selections.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Keep agent-written text in a drafts folder that only reaches the runner after a byte-level review. <a href="attack-fixes/07-isolation-agent-drafts-never-reach-the-runner.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a08">
+  <h2>08. A granted temp table can change after the grant <span class="sev high">High</span></h2>
+  <p class="meta">Needs: MCP file tools, a prior grant, and Run; or 02 · Under <code>aws-vault</code>: Unchanged · Found by: Claude; SAVE+LOAD copy Cursor · <a href="attacks/08-granted-table-changes-after-grant.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>A grant follows the table's generation, and <code>INSERT</code> and <code>LOAD … INTO</code> do not change it. An agent-written file with no <code>GRANT</code> at all, <code>SCAN … SAVE</code> then <code>LOAD … INTO mcp_r1</code>, copies never-reviewed rows into a table the person already granted.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  person[&quot;Person grants mcp_r1: one public row&quot;]:::actor --&gt; granted[&quot;Granted temp table&quot;]:::step
+  agent[&quot;Agent file: SAVE secret rows, LOAD INTO mcp_r1&quot;]:::actor --&gt; run[&quot;Person runs the file&quot;]:::step
+  run --&gt; granted
+  granted --&gt; read[&quot;read_granted_table&quot;]:::step
+  read --&gt; rows[&quot;Secret rows under the old grant&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  write[&quot;INSERT or LOAD INTO a granted table&quot;]:::step --&gt; granted[&quot;Granted table&quot;]:::step
+  granted --&gt; rows[&quot;Rows beyond the grant&quot;]:::loot
+  fixA[&quot;Fix: refuse writes while granted, digest check&quot;]:::fix --&gt;|&quot;write rejected&quot;| write
+  setupA[&quot;Setup: revoke before runs, compare counts&quot;]:::setup --&gt;|&quot;no live grant to refill&quot;| granted
+  isoA[&quot;Isolation: no agent write path in&quot;]:::iso --&gt;|&quot;cannot stage a write&quot;| write
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> ensure_mutable already guards every write path; make it refuse writes to a table with a live grant, and digest-check reads against what was granted. <a href="attack-fixes/08-fix-freeze-granted-temp-tables.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Grant late, revoke early, REVOKE MCP READ ALL before running agent files, and compare row counts in SHOW MCP GRANTS. <a href="attack-fixes/08-setup-revoke-before-running-and-recheck-grants.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Close the write paths: staged drafts folder, an /mcp-only proxy, and no agent-writable LOAD sources. <a href="attack-fixes/08-isolation-staged-files-and-no-shared-token.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a09">
+  <h2>09. Grant panel shows 20 rows, classifies 1,000, grants all <span class="sev high">High</span></h2>
+  <p class="meta">Needs: MCP only, and a person who grants · Under <code>aws-vault</code>: Unchanged · Found by: Cursor · <a href="attacks/09-grant-preview-and-classifier-gaps.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>The panel previews 20 rows and classifies the first 1,000, but the grant covers the whole result. An agent orders its query so sensitive rows come later, or stores them in binary attributes, which the classifier skips, then reads past the preview with <code>offset</code>.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;request_access with a crafted order&quot;]:::actor --&gt; temp[&quot;mcp_rN holds every row&quot;]:::step
+  temp --&gt; preview[&quot;Panel: 20 rows shown, 1,000 classified&quot;]:::step
+  preview --&gt; person[&quot;Person sees clean rows, grants&quot;]:::actor
+  person --&gt; read[&quot;read_granted_table offset 1000&quot;]:::step
+  temp --&gt; read
+  read --&gt; rows[&quot;Unseen and binary rows&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  request[&quot;Agent&#x27;s request&quot;]:::actor --&gt; temp[&quot;Full result&quot;]:::step
+  temp --&gt; grant[&quot;Grant covers everything&quot;]:::step
+  grant --&gt; rows[&quot;Unseen rows&quot;]:::loot
+  fixA[&quot;Fix: cap, classify all, show all&quot;]:::fix --&gt;|&quot;grant equals what was seen&quot;| grant
+  setupA[&quot;Setup: read totals, deny wide requests&quot;]:::setup --&gt;|&quot;person declines&quot;| grant
+  isoA[&quot;Isolation: scoped IAM role and attributes&quot;]:::iso --&gt;|&quot;bounds any grant&quot;| temp
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Cap a request at the classifier&#x27;s limit, classify every stored row, page through all rows before Grant, and classify binary values. <a href="attack-fixes/09-fix-grant-only-what-was-classified-and-shown.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Read the total before granting, deny what you cannot inspect, and treat binary columns as unclassified. <a href="attack-fixes/09-setup-count-rows-and-narrow-requests.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Run agent-facing sessions with an IAM role that can only read the tables and attributes an agent may ever see. <a href="attack-fixes/09-isolation-scoped-credentials-and-views.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a10">
+  <h2>10. Grants shared by every MCP client; unverified session badge <span class="sev med">Medium</span></h2>
+  <p class="meta">Needs: A second MCP client · Under <code>aws-vault</code>: Unchanged · Found by: Cursor · <a href="attacks/10-shared-grant-pool-and-agent-label.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>One <code>dqlrs web</code> keeps one pool of grants for every MCP client. A second agent lists and reads grants made for another task. The <code>M1</code>/<code>M2</code> badge comes from an <code>Mcp-Session-Id</code> header the client chooses, so it can be copied.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agentA[&quot;Agent A requests r1&quot;]:::actor --&gt; pool[&quot;One grant pool&quot;]:::step
+  person[&quot;Person grants r1&quot;]:::actor --&gt; pool
+  agentB[&quot;Agent B, any session id&quot;]:::actor --&gt; pool
+  pool --&gt; rows[&quot;B reads A&#x27;s rows&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agentB[&quot;Second agent&quot;]:::actor --&gt; pool[&quot;Shared grant pool&quot;]:::step
+  pool --&gt; rows[&quot;Another task&#x27;s rows&quot;]:::loot
+  fixA[&quot;Fix: per-client tokens, bound grants&quot;]:::fix --&gt;|&quot;grant visible to its asker only&quot;| pool
+  setupA[&quot;Setup: one server per agent&quot;]:::setup --&gt;|&quot;one client per pool&quot;| pool
+  isoA[&quot;Isolation: per-agent identity and socket&quot;]:::iso --&gt;|&quot;cannot reach the endpoint&quot;| agentB
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Register each MCP client with its own token; accept only server-issued session ids; bind requests and grants to the client that asked. <a href="attack-fixes/10-fix-per-client-tokens-and-bound-grants.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Run one dqlrs web per agent and revoke between tasks; do not trust the badge. <a href="attack-fixes/10-setup-one-agent-per-server.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> One OS identity and one /mcp socket per agent, with no loopback route to the others. <a href="attack-fixes/10-isolation-per-agent-identity-and-socket.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a11">
+  <h2>11. Virtual-table metadata comes from the rows <span class="sev low">Low</span></h2>
+  <p class="meta">Needs: MCP only · Under <code>aws-vault</code>: Unchanged · Found by: Cursor · <a href="attacks/11-metadata-from-virtual-tables.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>For temp and local tables, column names are inferred by reading every row. MCP's <code>list_tables</code>, <code>describe_tables</code>, and lint suggestions expose the person's scratch tables and those inferred names without a grant.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  person[&quot;Person&#x27;s scratch temp and local tables&quot;]:::actor --&gt; infer[&quot;Columns inferred from rows&quot;]:::step
+  agent[&quot;Agent: list_tables, describe_tables, lint&quot;]:::actor --&gt; infer
+  infer --&gt; names[&quot;Table and column names from data&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent metadata calls&quot;]:::actor --&gt; infer[&quot;Row-derived metadata&quot;]:::step
+  infer --&gt; names[&quot;Names from data&quot;]:::loot
+  fixA[&quot;Fix: hide ungranted temp tables&quot;]:::fix --&gt;|&quot;not listed&quot;| infer
+  setupA[&quot;Setup: plain names, drop when done&quot;]:::setup --&gt;|&quot;names say little&quot;| names
+  isoA[&quot;Isolation: scratch in a session without MCP&quot;]:::iso --&gt;|&quot;not in this session&quot;| infer
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Drop ungranted temp tables from MCP listings, describes, and lint; show keys only for local tables, without rereading the file. <a href="attack-fixes/11-fix-hide-ungranted-virtual-tables-from-mcp.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Name scratch tables plainly, drop them when done, and keep sensitive files out of LOCALTABLE while MCP is on. <a href="attack-fixes/11-setup-name-scratch-tables-plainly.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Do scratch work in a separate dqlrs session with MCP off. <a href="attack-fixes/11-isolation-separate-sessions-for-scratch-work.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a12">
+  <h2>12. Notebook: tokens, kernel keys, kernel code, autosaved outputs <span class="sev high">High</span></h2>
+  <p class="meta">Needs: A shell, or workspace reads for outputs · Under <code>aws-vault</code>: Worse: terminals inherit credentials · Found by: Both; mutable kernel code Cursor · <a href="attacks/12-notebook-runtime-and-outputs.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p><code>dqlrs notebook</code> leaves Jupyter's server token and kernel keys in readable runtime files, reuses a venv and config folder an agent can plant code in, opens terminals that inherit <code>aws-vault</code> credentials, and autosaves query output as plaintext <code>.ipynb</code>.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; runtime[&quot;jpserver and kernel json files&quot;]:::step
+  agent --&gt; plant[&quot;Planted config or sitecustomize.py&quot;]:::step
+  runtime --&gt; terminal[&quot;Jupyter terminal: env shows AWS keys&quot;]:::step
+  runtime --&gt; kernel[&quot;Runs DQL in the kernel&quot;]:::step
+  plant --&gt; kernel
+  notebook[&quot;Autosaved .ipynb outputs&quot;]:::step --&gt; rows[&quot;Rows and credentials&quot;]:::loot
+  terminal --&gt; rows
+  kernel --&gt; rows
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; notebook[&quot;Notebook runtime and files&quot;]:::step
+  notebook --&gt; rows[&quot;Rows and credentials&quot;]:::loot
+  fixA[&quot;Fix: locked-down runtime&quot;]:::fix --&gt;|&quot;no terminals, keys, or outputs&quot;| notebook
+  setupA[&quot;Setup: no autosave, clear outputs&quot;]:::setup --&gt;|&quot;less left behind&quot;| notebook
+  isoA[&quot;Isolation: notebook home out of reach&quot;]:::iso --&gt;|&quot;cannot open it&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> No terminals; no AWS_* in JupyterLab (dqlrs notebook serves the kernel over a private socket); strip outputs on save; rewrite the config folder and verify the venv; IPC kernel transport. <a href="attack-fixes/12-fix-locked-down-notebook-runtime.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Keep the notebook away from agent sessions, turn autosave off, clear outputs, and check for planted files. <a href="attack-fixes/12-setup-notebook-without-credentials-and-outputs.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> The agent cannot read the notebook home, connect to its sockets, or see saved notebooks. <a href="attack-fixes/12-isolation-agent-cannot-reach-notebook-home-or-ports.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a13">
+  <h2>13. DynamoDB Local: no auth, all interfaces, plaintext <span class="sev med">Medium</span></h2>
+  <p class="meta">Needs: Network or workspace access · Under <code>aws-vault</code>: Unchanged · Found by: Both; details as marked · <a href="attacks/13-dynamodb-local.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>DynamoDB Local accepts any credentials, and with <code>-sharedDb</code> dummy ones reach the person's tables. The generated Docker compose file publishes it on every interface, and the Java setup keeps an unencrypted SQLite file inside the workspace.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent or network peer&quot;]:::actor --&gt; port[&quot;DynamoDB Local port&quot;]:::step
+  agent --&gt; sqlite[&quot;.dynamodb-local/data SQLite file&quot;]:::step
+  port --&gt; scan[&quot;SCAN with dummy credentials&quot;]:::step
+  scan --&gt; rows[&quot;Local rows&quot;]:::loot
+  sqlite --&gt; rows
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent&quot;]:::actor --&gt; port[&quot;DynamoDB Local&quot;]:::step
+  port --&gt; rows[&quot;Local rows&quot;]:::loot
+  fixA[&quot;Fix: loopback binding, private storage&quot;]:::fix --&gt;|&quot;no open port or file&quot;| port
+  setupA[&quot;Setup: loopback, in-memory, synthetic data&quot;]:::setup --&gt;|&quot;nothing real to read&quot;| rows
+  isoA[&quot;Isolation: separate network namespace&quot;]:::iso --&gt;|&quot;no route&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Publish compose ports on 127.0.0.1 only; keep data outside the workspace with private modes; per-instance key namespaces instead of -sharedDb. <a href="attack-fixes/13-fix-loopback-compose-and-private-local-storage.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Restrict to loopback, prefer -inMemory, and use synthetic data locally. <a href="attack-fixes/13-setup-loopback-ports-and-clean-local-data.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Run DynamoDB Local in a network and filesystem namespace the agent cannot reach. <a href="attack-fixes/13-isolation-private-network-namespace-and-data-dir.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a14">
+  <h2>14. AWS credentials in the process environment <span class="sev crit">Critical on Linux</span></h2>
+  <p class="meta">Needs: A shell as the person · Under <code>aws-vault</code>: Where the credentials are · Found by: Both; reproduced by Claude · <a href="attacks/14-credentials-in-process-environment.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p><code>aws-vault exec</code> puts session credentials in the <code>dqlrs</code> environment. On Linux, another process of the same user reads <code>/proc/PID/environ</code>. Every child <code>dqlrs</code> starts inherits them, including a DynamoDB Local Java server that outlives <code>dqlrs</code>.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  vault[&quot;aws-vault exec&quot;]:::actor --&gt; dqlrs[&quot;dqlrs environment holds AWS keys&quot;]:::step
+  dqlrs --&gt; child[&quot;Children: Java, Jupyter, helpers&quot;]:::step
+  agent[&quot;Agent shell, same user&quot;]:::actor --&gt; procEnv[&quot;Reads /proc/PID/environ&quot;]:::step
+  dqlrs --&gt; procEnv
+  child --&gt; procEnv
+  procEnv --&gt; keys[&quot;Live AWS session keys&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; procEnv[&quot;/proc environ of dqlrs and children&quot;]:::step
+  procEnv --&gt; keys[&quot;AWS keys&quot;]:::loot
+  fixA[&quot;Fix: non-dumpable, env wiped, children scrubbed&quot;]:::fix --&gt;|&quot;read refused&quot;| procEnv
+  setupA[&quot;Setup: short sessions&quot;]:::setup --&gt;|&quot;keys expire soon&quot;| keys
+  isoA[&quot;Isolation: separate UID, hidepid&quot;]:::iso --&gt;|&quot;process invisible&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> PR_SET_DUMPABLE=0 on Linux and PT_DENY_ATTACH on macOS at startup; move AWS_* into memory and wipe them from the environment; strip AWS_* from every child. <a href="attack-fixes/14-fix-non-dumpable-process-and-scrubbed-env.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Keep sessions short, avoid child-spawning commands under aws-vault, and consider --ecs-server. <a href="attack-fixes/14-setup-short-sessions-and-ecs-server-mode.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Run the agent as another UID or in a PID namespace with hidepid, so it cannot see dqlrs in /proc. <a href="attack-fixes/14-isolation-separate-uid-and-hidepid-proc.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a15">
+  <h2>15. The agent runs aws-vault itself <span class="sev crit">Critical, or blocked by setup</span></h2>
+  <p class="meta">Needs: A shell as the person · Under <code>aws-vault</code>: Depends on the backend · Found by: Both · <a href="attacks/15-agent-runs-aws-vault.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p><code>aws-vault</code> is on the agent's <code>PATH</code> too. If it answers without a person, an unlocked keychain with a cached session, an unlocked keyring, a passphrase in the environment, <code>--ec2-server</code>, or a <code>credential_process</code>, the agent gets fresh credentials and needs <code>dqlrs</code> for nothing.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; vault[&quot;aws-vault exec or export&quot;]:::step
+  unlocked[&quot;Unlocked keychain, cached session&quot;]:::step --&gt; vault
+  ec2[&quot;--ec2-server endpoint&quot;]:::step --&gt; keys
+  vault --&gt; keys[&quot;Fresh AWS credentials&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; vault[&quot;aws-vault&quot;]:::step
+  vault --&gt; keys[&quot;AWS credentials&quot;]:::loot
+  fixA[&quot;Fix: dqlrs warns about unsafe setups&quot;]:::fix --&gt;|&quot;person learns of it&quot;| vault
+  setupA[&quot;Setup: MFA, no cached session, fast lock&quot;]:::setup --&gt;|&quot;needs the person&quot;| vault
+  isoA[&quot;Isolation: no aws-vault, no backends, no AWS&quot;]:::iso --&gt;|&quot;cannot run it&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> dqlrs warns at startup about static keys, credential_process, --ec2-server, and missing aws-vault, and checks the session it was given. <a href="attack-fixes/15-fix-preflight-vault-warnings-and-session-checks.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> MFA on every use, no session caching (with a role on every profile), a fast-locking keychain, GUI prompts; verify with --prompt=terminal from the agent&#x27;s shell. <a href="attack-fixes/15-setup-mfa-no-session-and-gui-prompts.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Deny the agent aws-vault, its backends, and AWS STS and DynamoDB endpoints. <a href="attack-fixes/15-isolation-block-aws-vault-and-secret-stores.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a16">
+  <h2>16. Replacing dqlrs or a startup or helper file <span class="sev high">High</span></h2>
+  <p class="meta">Needs: A shell, and the person&#x27;s next run · Under <code>aws-vault</code>: How fresh credentials reach agent code · Found by: Cursor · <a href="attacks/16-binary-and-startup-file-shadowing.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p><code>dqlrs</code> usually lives in a user-writable <code>~/.local/bin</code>, and it runs helpers such as <code>secret-tool</code>, <code>security</code>, <code>java</code>, the pager, and the editor by name from <code>PATH</code>. An agent replaces the binary, plants a helper, or edits a shell startup file; the next <code>aws-vault exec</code> hands fresh credentials to its code.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; plant[&quot;Replace dqlrs, plant a PATH helper, edit .zshrc&quot;]:::step
+  plant --&gt; nextRun[&quot;Person&#x27;s next aws-vault exec dqlrs&quot;]:::actor
+  nextRun --&gt; agentCode[&quot;Agent code runs with fresh credentials&quot;]:::step
+  agentCode --&gt; keys[&quot;Credentials and rows&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent shell&quot;]:::actor --&gt; plant[&quot;Planted binary, helper, or rc file&quot;]:::step
+  plant --&gt; keys[&quot;Credentials on the next run&quot;]:::loot
+  fixA[&quot;Fix: absolute helper paths, ownership checks&quot;]:::fix --&gt;|&quot;planted helper ignored&quot;| plant
+  setupA[&quot;Setup: root-owned binary, absolute exec, locked rc files&quot;]:::setup --&gt;|&quot;cannot replace&quot;| plant
+  isoA[&quot;Isolation: immutable home and PATH&quot;]:::iso --&gt;|&quot;cannot write&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Resolve helpers by verified system path, sanitize PATH and env for children, and check the binary&#x27;s ownership at startup. <a href="attack-fixes/16-fix-absolute-helper-paths-and-clean-spawns.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Install dqlrs root-owned in /usr/local/bin, call aws-vault and dqlrs by absolute path, and lock startup files with chattr or chflags. <a href="attack-fixes/16-setup-root-owned-binary-and-absolute-exec.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Keep $HOME, startup files, and PATH directories unmodifiable by the agent (ephemeral home in a sandbox, or a separate user). <a href="attack-fixes/16-isolation-immutable-home-and-separate-agent-user.md">Details</a></li>
+    </ul>
+  </figure>
+</section><section id="a17">
+  <h2>17. REPL history and the keychain secret in argv <span class="sev low">Low</span></h2>
+  <p class="meta">Needs: A shell, or another user&#x27;s ps · Under <code>aws-vault</code>: Unchanged · Found by: Both; argv Claude · <a href="attacks/17-history-and-small-leaks.md">Attack details</a></p>
+  <figure>
+    <figcaption><h3>The attack</h3><p>The REPL writes every command, with literal values, to <code>~/.dql/history</code> in plaintext, created <code>755</code>/<code>644</code>. On macOS, the key is passed to <code>security add-generic-password -w</code> on the command line, visible in <code>ps</code> while it runs.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  person[&quot;Person types queries in the REPL&quot;]:::actor --&gt; history[&quot;~/.dql/history, plaintext, 644&quot;]:::step
+  keychain[&quot;security add-generic-password -w KEY&quot;]:::step --&gt; psList[&quot;Visible in ps to every user&quot;]:::step
+  agent[&quot;Agent or another user&quot;]:::actor --&gt; history
+  agent --&gt; psList
+  history --&gt; values[&quot;Literal values from queries&quot;]:::loot
+  psList --&gt; key[&quot;The stored key&quot;]:::loot
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+  </figure>
+  <figure>
+    <figcaption><h3>The solutions</h3><p>Each layer cuts the path at a different point. The fix changes <code>dqlrs</code>; setup is what a person can do today; isolation separates the agent from <code>dqlrs</code> and the filesystem.</p></figcaption>
+    <div class="diagram flow"><pre class="mermaid">flowchart LR
+  agent[&quot;Agent or other user&quot;]:::actor --&gt; history[&quot;History file, ps output&quot;]:::step
+  history --&gt; values[&quot;Values and key&quot;]:::loot
+  fixA[&quot;Fix: sealed history, framework keychain writes&quot;]:::fix --&gt;|&quot;nothing readable&quot;| history
+  setupA[&quot;Setup: private modes, no history on disk&quot;]:::setup --&gt;|&quot;file closed&quot;| history
+  isoA[&quot;Isolation: ~/.dql unmounted, hidepid&quot;]:::iso --&gt;|&quot;cannot see it&quot;| agent
+  classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
+  classDef step fill:#fffdf8,stroke:#9a8a70,color:#1c1915
+  classDef loot fill:#f8ebe6,stroke:#9a3412,color:#7c2d12,font-weight:bold
+  classDef fix fill:#e5f3ec,stroke:#1f5c45,color:#14402f
+  classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
+  classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
+    <ul class="layers">
+      <li><span class="tag fix">Fix</span> Seal history with the cache key and create it 0700/0600 (or keep it in memory); write keychain items through the Security framework instead of the CLI. <a href="attack-fixes/17-fix-sealed-private-history-and-keychain-ffi.md">Details</a></li>
+      <li><span class="tag setup">Setup</span> Lock down ~/.dql permissions and keep live REPL history off disk. <a href="attack-fixes/17-setup-chmod-history-and-ephemeral-history-dir.md">Details</a></li>
+      <li><span class="tag iso">Isolation</span> Exclude ~/.dql from the agent&#x27;s view and hide other users&#x27; processes. <a href="attack-fixes/17-isolation-unmounted-dql-dir-and-hidepid.md">Details</a></li>
+    </ul>
+  </figure>
+</section>
+</main>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({ startOnLoad: false, theme: 'neutral', flowchart: { htmlLabels: true } });
+  const sources = new Map();
+  for (const pre of document.querySelectorAll('.flow pre.mermaid')) sources.set(pre, pre.textContent);
+  await mermaid.run();
+  for (const [pre, source] of sources) {
+    const svg = pre.querySelector('svg');
+    if (svg) highlightCallChain(svg, source);
+  }
+  window.__diagramsRendered = document.querySelectorAll('pre.mermaid svg').length;
+
+  function highlightCallChain(svg, source) {
+    const edges = [];
+    for (const line of source.split('\n')) {
+      const match = line.match(/^\s*(\w+)\s+-->\s*(?:\|[^|]*\|\s*)?(\w+)/);
+      if (match) edges.push([match[1], match[2]]);
+    }
+    const nodeEls = new Map();
+    for (const node of svg.querySelectorAll('g.node')) {
+      const match = node.id.match(/-flowchart-(.+)-\d+$/);
+      if (match) nodeEls.set(match[1], node);
+    }
+    const outgoing = new Map();
+    const incoming = new Map();
+    for (const id of nodeEls.keys()) { outgoing.set(id, []); incoming.set(id, []); }
+    const edgeEls = edges.map(([from, to]) => {
+      outgoing.get(from)?.push(to);
+      incoming.get(to)?.push(from);
+      const marker = `L_${from}_${to}_`;
+      return {
+        from, to,
+        path: [...svg.querySelectorAll('path.flowchart-link')].find((path) => path.id.includes(marker)),
+        label: svg.querySelector(`.edgeLabel .label[data-id^="${marker}"]`)?.closest('.edgeLabel')
+      };
+    });
+    function walk(start, neighbors) {
+      const seen = new Set();
+      const stack = [...(neighbors.get(start) || [])];
+      while (stack.length) {
+        const id = stack.pop();
+        if (seen.has(id)) continue;
+        seen.add(id);
+        stack.push(...(neighbors.get(id) || []));
+      }
+      return seen;
+    }
+    function clear() {
+      svg.classList.remove('chain');
+      for (const el of svg.querySelectorAll('.hot, .pinned')) { el.classList.remove('hot'); el.classList.remove('pinned'); }
+    }
+    let pinned = null;
+    function nodeIdFrom(event) {
+      const node = event.target.closest('g.node');
+      if (!node) return null;
+      const match = node.id.match(/-flowchart-(.+)-\d+$/);
+      return match ? match[1] : null;
+    }
+    function show(id) {
+      if (!nodeEls.has(id)) return;
+      clear();
+      const hot = walk(id, incoming);
+      for (const next of walk(id, outgoing)) hot.add(next);
+      hot.add(id);
+      svg.classList.add('chain');
+      for (const nodeId of hot) nodeEls.get(nodeId)?.classList.add('hot');
+      if (pinned) nodeEls.get(pinned)?.classList.add('pinned');
+      for (const edge of edgeEls) {
+        if (!hot.has(edge.from) || !hot.has(edge.to)) continue;
+        edge.path?.classList.add('hot');
+        edge.label?.classList.add('hot');
+      }
+    }
+    svg.addEventListener('mouseover', (event) => { if (pinned) return; const id = nodeIdFrom(event); if (id) show(id); });
+    svg.addEventListener('mouseleave', () => { if (!pinned) clear(); });
+    svg.addEventListener('click', (event) => {
+      const id = nodeIdFrom(event);
+      if (!id) return;
+      pinned = pinned === id ? null : id;
+      if (pinned) show(pinned); else show(id);
+    });
+  }
+</script>
+</body>
+</html>
