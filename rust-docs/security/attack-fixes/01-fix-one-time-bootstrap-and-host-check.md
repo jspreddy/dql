@@ -15,8 +15,11 @@ the person running the binary.
 Extend `Incoming` (`web/server.rs:480-568`) to parse `Host`, `Cookie`, `Sec-Fetch-Site`, and
 `X-Dqlrs-Csrf`:
 
-- **Loopback-only `--listen` by default** (`lib.rs:173`): refuse non-loopback `--listen` addresses
-  (such as `0.0.0.0:8765`) unless an explicit `--allow-remote-listen` flag is passed.
+- **Keep `--listen` loopback-only, with no override.** `serve::parse_bind` (`serve/tcp.rs:28`,
+  check at `:52`) already refuses non-loopback addresses such as `0.0.0.0:8765` for both
+  `dqlrs web --listen` (`lib.rs:173`) and `--serve --bind`. Do not add an `--allow-remote-listen`
+  flag: a remote listener would expose `/api/*` and `/mcp` beyond the machine, which no attack here
+  needs and the `Host` check below does not make safe.
 - **Mandatory `Host` allowlist on every request** (including `GET /`, `/mcp`, and static assets):
   compare `Host` against the bound listener's port — allow only `127.0.0.1:<port>`,
   `localhost:<port>`, and `[::1]:<port>` (plus the bare host when `<port>` is `80`). Return

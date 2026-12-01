@@ -22,7 +22,9 @@ on the shipped binary, until `12-fix` lands.
 
 5. **Clear outputs before saving.** Edit → Clear Outputs of All Cells, then save. Or strip them
    from the command line with the `jupyter` binary inside `dqlrs notebook`'s managed venv (a
-   standalone `dqlrs` install does not put `jupyter` on `PATH`):
+   standalone `dqlrs` install does not put `jupyter` on `PATH`). The paths below use the default
+   notebook home, `~/.local/share/dqlrs/notebook`; if you set `DQLRS_NOTEBOOK_HOME`, use that
+   folder instead:
 
 ```bash
 ~/.local/share/dqlrs/notebook/venv/bin/jupyter nbconvert --clear-output --inplace notebook.ipynb
