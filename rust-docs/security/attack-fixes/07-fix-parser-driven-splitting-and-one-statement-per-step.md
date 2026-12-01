@@ -15,9 +15,16 @@ the statements the engine executes the same thing. Today they differ for strings
   with the same lexer `read_quoted` uses and returns the byte range of each statement (comments
   and blank lines attached to the following statement). Strings, quoted identifiers, and escapes
   are handled exactly once, in one place.
-- Replace `web/shape.rs:116` `split_statements` with a thin wrapper over `split_spans`. Every
-  caller (the web runner, `changed_tables`, the Run folder count, the editor's statement
-  highlighting via `/api/lint`) then agrees with the engine.
+- Replace every independent quote-and-semicolon scanner in the workspace with `split_spans`:
+  - `web/shape.rs:116` (`split_statements`, used by `run_script` and `changed_tables`),
+  - `web/lint.rs:1158` (`statement_spans`, whose `chars[index - 1].1 == '\\'` check at `:1184`
+    has the same `'\\'` parity bug on `/api/lint` and MCP `lint_query`),
+  - `web/search.rs:330` (`query_statements`, `:347`, used by `global_search`).
+  On the browser side, update `siteAt` / statement range helpers in `dqlrs-web/static/app.js:4378`
+  and `isSaveStatement` in `dqlrs-web/static/statement-text.js:12` to count consecutive preceding
+  backslashes (odd = escaped quote, even = closing quote) and treat `/api/lint` spans as
+  authoritative. Every caller (the web runner, `changed_tables`, the Run folder count, `SAVE`
+  detection, `global_search`, and editor highlighting) then agrees with the engine.
 - Keep the hand-written scanner only as the fallback for text that does not lex (half-typed
   statements in the editor), and never use the fallback to decide what runs.
 

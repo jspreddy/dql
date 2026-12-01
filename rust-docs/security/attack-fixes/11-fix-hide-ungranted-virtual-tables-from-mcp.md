@@ -9,13 +9,19 @@ never report attribute names inferred by reading rows the person has not granted
 
 ## Proposed change
 
-### 1. Filter ungranted temp tables out of MCP listings (`mcp.rs:215`, `:222`)
+### 1. Filter ungranted temp tables out of MCP listings, describes, and lint (`mcp.rs:172`, `:215`, `:222`, `web/lint.rs`)
 
 - In `list_tables` and `describe_tables` on `/mcp`, drop `TableKind::Temp` tables that have no
   live grant for this client (`10-fix`). They are the person's scratch work.
 - `describe_tables` on such a name answers `"table … not found"`, the same as a table that does
   not exist, so the agent cannot probe for names.
-- Granted temp tables keep their full description: the person chose to share them.
+- Pass an MCP visibility filter into `web/lint.rs` (`lint_query` and `lint_query_file` on `/mcp`)
+  so ungranted `TableKind::Temp` tables are also invisible to `cached_definition` (`:576`, `:600`),
+  `virtual_schema_line` (`:671`, `:1012`), and `virtual_table_names` (`:906`, which otherwise
+  suggests `"Did you mean '<scratch>'?"` on near-miss table names), and row-derived columns of
+  `TableKind::Local` tables are excluded from `:671` and `:1012`.
+- Granted temp tables keep their full description and lint column checks: the person chose to
+  share them.
 
 ### 2. Keys only for local tables
 

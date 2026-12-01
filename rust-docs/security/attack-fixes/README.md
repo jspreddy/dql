@@ -16,8 +16,8 @@ two-digit prefix:
    tools from `dqlrs`, `aws-vault`, user secret stores, and ungranted files.
 
 Where a category cannot close an attack on its own (for example, statement-splitter smuggling in
-`07` is a parser/runner bug inside `dqlrs`), its setup and isolation files say so and describe
-what they narrow, with the fix file as the real answer.
+`07` is a parser/runner bug inside `dqlrs`, while `15` lives inside `aws-vault`'s own prompt and
+session settings), the file says so plainly and points to the layer that carries the real enforcement.
 
 ## How the three layers fit together
 
@@ -25,7 +25,7 @@ what they narrow, with the fix file as the real answer.
 | --- | --- | --- | --- |
 | **MCP tools only** (no shell, no arbitrary loopback HTTP) | Closes `02` (dot-folder reads), `06`, `07`, `08`, `09`, `10`, `11` completely | Operational checks while fixes are pending | Defense in depth (read-only/staged `.dql` mounts) |
 | **Loopback HTTP or workspace `.mcp.json`**, no shell | Closes `01` (launch nonce + `Host`/`Origin` check) and `02` (role-separated tokens) | Random port, stdio MCP for offline editing, clean `.mcp.json` hygiene | Loopback firewall / Unix-socket `/mcp` proxy |
-| **Same-user shell** alongside `aws-vault exec -- dqlrs` | Closes `05` (in-memory results), `12` (no terminals, clean child env, verified kernel, stripped outputs), `13` (loopback compose, private modes), `14` (`PR_SET_DUMPABLE=0`, stripped child `AWS_*`), `17` (sealed `0600` history); narrows `03`, `16` | MFA + no-cache `aws-vault` (`15`), no `~/.aws/credentials` (`04`), root-owned `/usr/local/bin/dqlrs` (`16`) | **Required** to fully close `03`, `04`, `14`, `15`, `16`: separate OS user or sandbox with no access to `aws-vault`, keyrings, `/proc` of human processes, `~/.local`, or `*.amazonaws.com` |
+| **Same-user shell** alongside `aws-vault exec -- dqlrs` | Closes `05` (in-memory results), `12` (no terminals, in-parent kernel socket, verified venv, stripped outputs), `13` (loopback compose, private modes, random local key namespace), `14` (`PR_SET_DUMPABLE=0` / `PT_DENY_ATTACH`, scrubbed `environ`), `17` (sealed/memory history, keychain FFI); narrows `03`, `15`, `16` | Per-exec MFA + `--no-session` + auto-locking keychain (`15`), no `~/.aws/credentials` (`04`), root-owned `/usr/local/bin/dqlrs` (`16`) | **Required** to fully close `03`, `04`, `12` (runtime socket), `13` (local port), `14`, `15`, `16`: separate OS user or namespace sandbox with no access to `aws-vault`, keyrings, `/proc` of human processes, `$HOME`, or `*.amazonaws.com` |
 
 ## Solution matrix
 
@@ -43,8 +43,8 @@ what they narrow, with the fix file as the real answer.
 | 10 | [Shared grant pool and `Mcp-Session-Id` badge](../attacks/10-shared-grant-pool-and-agent-label.md) | [10-fix-per-client-tokens-and-bound-grants.md](10-fix-per-client-tokens-and-bound-grants.md) | [10-setup-one-agent-per-server.md](10-setup-one-agent-per-server.md) | [10-isolation-per-agent-identity-and-socket.md](10-isolation-per-agent-identity-and-socket.md) |
 | 11 | [Virtual-table metadata from rows](../attacks/11-metadata-from-virtual-tables.md) | [11-fix-hide-ungranted-virtual-tables-from-mcp.md](11-fix-hide-ungranted-virtual-tables-from-mcp.md) | [11-setup-name-scratch-tables-plainly.md](11-setup-name-scratch-tables-plainly.md) | [11-isolation-separate-sessions-for-scratch-work.md](11-isolation-separate-sessions-for-scratch-work.md) |
 | 12 | [Notebook tokens, kernel keys, code, outputs](../attacks/12-notebook-runtime-and-outputs.md) | [12-fix-locked-down-notebook-runtime.md](12-fix-locked-down-notebook-runtime.md) | [12-setup-notebook-without-credentials-and-outputs.md](12-setup-notebook-without-credentials-and-outputs.md) | [12-isolation-agent-cannot-reach-notebook-home-or-ports.md](12-isolation-agent-cannot-reach-notebook-home-or-ports.md) |
-| 13 | [DynamoDB Local: no auth, `0.0.0.0`, plaintext](../attacks/13-dynamodb-local.md) | *Pending* (`13-fix-*`) | *Pending* (`13-setup-*`) | *Pending* (`13-isolation-*`) |
-| 14 | [AWS credentials in process environment](../attacks/14-credentials-in-process-environment.md) | *Pending* (`14-fix-*`) | *Pending* (`14-setup-*`) | *Pending* (`14-isolation-*`) |
-| 15 | [Agent runs `aws-vault` itself](../attacks/15-agent-runs-aws-vault.md) | *Pending* (`15-fix-*`) | *Pending* (`15-setup-*`) | *Pending* (`15-isolation-*`) |
-| 16 | [Replacing `dqlrs` or startup/helper files](../attacks/16-binary-and-startup-file-shadowing.md) | *Pending* (`16-fix-*`) | *Pending* (`16-setup-*`) | *Pending* (`16-isolation-*`) |
-| 17 | [REPL history and keychain `argv` leak](../attacks/17-history-and-small-leaks.md) | *Pending* (`17-fix-*`) | *Pending* (`17-setup-*`) | *Pending* (`17-isolation-*`) |
+| 13 | [DynamoDB Local: no auth, `0.0.0.0`, plaintext](../attacks/13-dynamodb-local.md) | [13-fix-loopback-compose-and-private-local-storage.md](13-fix-loopback-compose-and-private-local-storage.md) | [13-setup-loopback-ports-and-clean-local-data.md](13-setup-loopback-ports-and-clean-local-data.md) | [13-isolation-private-network-namespace-and-data-dir.md](13-isolation-private-network-namespace-and-data-dir.md) |
+| 14 | [AWS credentials in process environment](../attacks/14-credentials-in-process-environment.md) | [14-fix-non-dumpable-process-and-scrubbed-env.md](14-fix-non-dumpable-process-and-scrubbed-env.md) | [14-setup-short-sessions-and-ecs-server-mode.md](14-setup-short-sessions-and-ecs-server-mode.md) | [14-isolation-separate-uid-and-hidepid-proc.md](14-isolation-separate-uid-and-hidepid-proc.md) |
+| 15 | [Agent runs `aws-vault` itself](../attacks/15-agent-runs-aws-vault.md) | [15-fix-preflight-vault-warnings-and-session-checks.md](15-fix-preflight-vault-warnings-and-session-checks.md) | [15-setup-mfa-no-session-and-gui-prompts.md](15-setup-mfa-no-session-and-gui-prompts.md) | [15-isolation-block-aws-vault-and-secret-stores.md](15-isolation-block-aws-vault-and-secret-stores.md) |
+| 16 | [Replacing `dqlrs` or startup/helper files](../attacks/16-binary-and-startup-file-shadowing.md) | [16-fix-absolute-helper-paths-and-clean-spawns.md](16-fix-absolute-helper-paths-and-clean-spawns.md) | [16-setup-root-owned-binary-and-absolute-exec.md](16-setup-root-owned-binary-and-absolute-exec.md) | [16-isolation-immutable-home-and-separate-agent-user.md](16-isolation-immutable-home-and-separate-agent-user.md) |
+| 17 | [REPL history and keychain `argv` leak](../attacks/17-history-and-small-leaks.md) | [17-fix-sealed-private-history-and-keychain-ffi.md](17-fix-sealed-private-history-and-keychain-ffi.md) | [17-setup-chmod-history-and-ephemeral-history-dir.md](17-setup-chmod-history-and-ephemeral-history-dir.md) | [17-isolation-unmounted-dql-dir-and-hidepid.md](17-isolation-unmounted-dql-dir-and-hidepid.md) |

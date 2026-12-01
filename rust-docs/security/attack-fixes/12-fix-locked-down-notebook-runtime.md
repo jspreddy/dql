@@ -14,13 +14,16 @@ saved output that a same-user process can use to run queries or read rows.
 - Write `c.ServerApp.terminals_enabled = False` into the generated config.
 - Start `jupyter lab` with `AWS_*` removed from its environment (`cmd.env_remove` for every
   `AWS_` variable). JupyterLab does not need them; only the kernel does.
-- Hand credentials to the kernel without the environment. Jupyter's launcher closes inherited
-  file descriptors, so a pipe from `dqlrs notebook` does not reach the kernel. Instead,
-  `dqlrs notebook` keeps the credentials in memory and listens on a Unix socket inside the `0700`
-  runtime directory. The kernelspec's `env` carries only the socket path and a one-time nonce
-  (no secret). The kernel (`dqlrs --serve`) connects once, presents the nonce, receives the
-  credentials, and makes itself non-dumpable (`14-fix`); the parent then refuses further
-  connections for that nonce.
+- Hand query execution to the kernel without ever sending AWS credentials to JupyterLab or a child
+  process. Writing a one-time nonce into static `share/jupyter/kernels/dql-rust/kernel.json`
+  would break kernel restarts and second notebooks (and leave the nonce readable on disk before the
+  first kernel starts). Instead, `dqlrs notebook` itself holds the `Session` and credentials in
+  non-dumpable memory (`14-fix`) and hosts the `serve` JSON-lines loop on a Unix socket inside the
+  `0700` runtime directory (`<notebook_home>/run/serve.sock`), checking peer credentials
+  (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` / `LOCAL_PEERPID` on macOS) to confirm the caller
+  belongs to its `jupyter lab` process tree. `dql_notebook_kernel` (`kernel.py`) connects to
+  `serve.sock` directly instead of spawning `dqlrs --serve`, so raw `AWS_*` keys never leave the
+  non-dumpable `dqlrs notebook` parent and kernel restarts work without limit.
 
 ### 2. Strip outputs before anything is written (`write_jupyter_config`)
 
@@ -44,8 +47,10 @@ in the browser only.
 - Clear `jupyter-config/` on every start and write only the generated files, so a planted
   `jupyter_server_config.py` there never runs.
 - Verify the venv before use: record SHA-256 digests of `site-packages/dql_notebook_kernel/*.py`
-  when installing them, and refuse to start (or reinstall) if they differ. Refuse to start if a
-  `sitecustomize.py` or `usercustomize.py` appears in `site-packages`.
+  and the `venv/bin/jupyter` and `venv/bin/python` entrypoints when installing them, and refuse to
+  start (or reinstall) if they differ. Refuse to start if `sitecustomize.py` or `usercustomize.py`
+  appears in `site-packages`, or if any `*.pth` file in `site-packages` contains an executable
+  `import ` / `import\t` line (`site.py` runs those at every Python startup).
 - Create the notebook home and `jupyter-runtime/` with mode `0700`.
 
 ### 4. Bind the kernel to this server only
