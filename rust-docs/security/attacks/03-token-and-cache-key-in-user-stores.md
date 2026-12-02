@@ -1,5 +1,15 @@
 # 03. The token and the cache key are readable by any process of the user
 
+> **Status: partly fixed** by [`03-fix`](../attack-fixes/03-fix-ephemeral-tokens-and-presence-gated-key.md).
+> The MCP token is no longer in any store: `dqlrs` keeps only its SHA-256 hash, and the MCP
+> menu's "New config" makes a new token and retires the old one. Release builds ignore
+> `DQLRS_CACHE_KEY_FILE`, and `DQLRS_API_TOKEN_FILE` is gone. `secret-tool` and `security` run
+> from system folders, not `PATH`. **Still open:** the cache key is readable by any process of the
+> user, as in the table below. Gating it on presence (Touch ID, Windows Hello, polkit) and keeping
+> results in memory ([`05-fix`](../attack-fixes/05-fix-memory-only-results-by-default.md)) are not
+> done. Running agents as another user ([`03-isolation`](../attack-fixes/03-isolation-separate-uid-and-keyring-bus.md))
+> closes it today.
+
 **Severity:** Critical. **Found by:** both; key-path overrides by Cursor. **Needs:** a shell, or
 any file or command tool, as the person's OS user. **Under `aws-vault exec`:** unchanged.
 `aws-vault` guards AWS keys, not these two secrets; they stay in the default login store.

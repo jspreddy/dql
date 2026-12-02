@@ -224,7 +224,10 @@ In `dqlrs web`, the MCP pill next to the endpoint shows whether `/mcp` is on.
 It opens a menu with a switch to turn MCP on or off, the `/mcp` address, and
 the Cursor (`.cursor/mcp.json`) or Claude (`.mcp.json`) config to copy, with
 this server's token in it. That token works only on `/mcp`: it cannot call the
-web API, run a query, approve an access request, or turn MCP back on. The file
+web API, run a query, approve an access request, or turn MCP back on. `dqlrs`
+stores only the token's hash, so the menu shows the config only in the process
+that made the token. After a restart, agents already set up keep working;
+**New config** makes a new token and the old one stops working. The file
 view and the MCP file tools also leave out hidden folders such as `.cursor` and
 `.claude`. `--mcp` only sets where MCP starts. Off, `/mcp`
 answers 404 and open agent streams close. Grants and pending access requests
