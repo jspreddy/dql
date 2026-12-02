@@ -829,6 +829,15 @@ fn dispatch(app: &Arc<App>, request: &Incoming) -> Reply {
             );
         }
         if !authorized(app, request) {
+            if request.authorization.is_some() {
+                return Reply::Json(
+                    401,
+                    json!({
+                        "ok": false,
+                        "error": "unauthorized: a bearer token works only on /mcp; the browser signs in with the launch link"
+                    }),
+                );
+            }
             return unauthorized_reply(false);
         }
     }
@@ -854,14 +863,14 @@ fn events_reply(app: &Arc<App>, query: &str) -> Reply {
     Reply::Events(Arc::clone(app), id)
 }
 
-/// `/mcp` takes only the bearer token. `/api/*` also takes a browser session cookie; a
-/// cookie request that is not a `GET` must carry the session's CSRF token as well.
+/// Two credentials that never stand in for each other. `/mcp` takes only the MCP bearer token
+/// (the token in the agent's MCP config). `/api/*` takes only a browser session cookie, from
+/// the launch link; a cookie request that is not a `GET` must carry the session's CSRF token
+/// as well. An agent holding its MCP config therefore cannot run queries, approve grants, or
+/// turn MCP back on. See `rust-docs/security/attacks/02-shared-token-api-escalation.md`.
 fn authorized(app: &App, request: &Incoming) -> bool {
-    if bearer_authorized(app, request) {
-        return true;
-    }
     if request.path == "/mcp" || request.path == "/mcp/" {
-        return false;
+        return bearer_authorized(app, request);
     }
     let Some(session) = browser_session(app, request) else {
         return false;
@@ -3341,9 +3350,10 @@ mod tests {
         events
             .set_read_timeout(Some(Duration::from_millis(200)))
             .unwrap();
+        let browser = browser_headers(addr);
         write!(
             events,
-            "GET /api/events?id=web-mcp-pill HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            "GET /api/events?id=web-mcp-pill HTTP/1.1\r\nHost: 127.0.0.1\r\n{browser}Connection: close\r\n\r\n"
         )
         .unwrap();
         let mut seen = String::new();
@@ -4590,14 +4600,14 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
     fn events_stream_reports_a_file_and_a_tree_change() {
         let root = tempfile::tempdir().unwrap();
         let (addr, guard) = spawn_server(root.path().to_path_buf());
-        let token = server_token(addr);
         let mut stream = TcpStream::connect(addr).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_millis(200)))
             .unwrap();
+        let browser = browser_headers(addr);
         write!(
             stream,
-            "GET /api/events?id=web-window-a HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            "GET /api/events?id=web-window-a HTTP/1.1\r\nHost: 127.0.0.1\r\n{browser}Connection: close\r\n\r\n"
         )
         .unwrap();
         let mut buf = String::new();
@@ -4774,15 +4784,22 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("notes.dql"), "SELECT 1;\n").unwrap();
         let (addr, guard) = spawn_server(root.path().to_path_buf());
+        // The real MCP token is no credential on /api/* either (attack 02).
+        let mcp_token = server_token(addr);
         // A body that would change something, so a route that skipped the check would show it.
         let body = r#"{"path":"made.dql","from":"notes.dql","to":"moved.dql","text":"x","dql":"CREATE TABLE made (id STRING HASH KEY);","id":"client-0001","request":"r1"}"#;
         for (method, path) in API_ROUTES {
-            for (label, bearer) in [("no token", None), ("a wrong token", Some("not-the-token"))] {
+            for (label, bearer) in [
+                ("no token", None),
+                ("a wrong token", Some("not-the-token")),
+                ("the MCP token", Some(mcp_token.as_str())),
+            ] {
                 let raw = http_bearer(addr, method, path, body, "", bearer);
                 let reply = json_reply(&raw, 401);
-                assert_eq!(
-                    reply["error"], "unauthorized",
-                    "{method} {path} with {label}"
+                let error = reply["error"].as_str().unwrap_or("");
+                assert!(
+                    error.starts_with("unauthorized"),
+                    "{method} {path} with {label}: {error}"
                 );
             }
         }
@@ -5126,6 +5143,157 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
     }
 
     #[test]
+    fn the_mcp_token_works_only_on_mcp_and_cannot_undo_the_kill_switch() {
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        let token = server_token(addr);
+        let as_agent = |method: &str, path: &str, body: &str| {
+            http_bearer(addr, method, path, body, "", Some(&token))
+        };
+        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"0"}}}"#;
+
+        // On /mcp the token works; a browser cookie alone does not.
+        assert!(as_agent("POST", "/mcp", init).contains("serverInfo"));
+        let cookie_only = send(addr, "POST", "/mcp", init, "", None, &browser_headers(addr));
+        assert!(cookie_only.starts_with("HTTP/1.1 401"), "{cookie_only}");
+
+        // On /api/* the token is refused, and the reply says why.
+        for (method, path, body) in [
+            (
+                "POST",
+                "/api/run",
+                r#"{"dql":"CREATE TABLE loot (id STRING HASH KEY);"}"#,
+            ),
+            ("POST", "/api/mcp-access/run", r#"{"request":"r1"}"#),
+            ("POST", "/api/mcp-access/grant", r#"{"request":"r1"}"#),
+            ("GET", "/api/query-results?path=notes.dql", ""),
+            ("GET", "/api/mcp", ""),
+        ] {
+            let reply = json_reply(&as_agent(method, path, body), 401);
+            assert!(
+                reply["error"].as_str().unwrap().contains("only on /mcp"),
+                "{method} {path}"
+            );
+        }
+        assert!(!http_body(addr, "GET", "/api/tables", "").contains("\"loot\""));
+
+        // The person turns MCP off in the browser; the token cannot turn it back on.
+        let off = http(addr, "POST", "/api/mcp", r#"{"enabled":false}"#);
+        assert_eq!(json_reply(&off, 200)["enabled"], false);
+        assert!(as_agent("POST", "/mcp", init).starts_with("HTTP/1.1 404"));
+        json_reply(&as_agent("POST", "/api/mcp", r#"{"enabled":true}"#), 401);
+        assert!(as_agent("POST", "/mcp", init).starts_with("HTTP/1.1 404"));
+        drop(guard);
+    }
+
+    #[test]
+    fn file_routes_and_mcp_tools_refuse_hidden_and_tool_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = root.path().join("ws");
+        fs::create_dir_all(ws.join(".cursor")).unwrap();
+        fs::create_dir_all(ws.join(".claude")).unwrap();
+        fs::create_dir_all(ws.join("node_modules")).unwrap();
+        fs::write(
+            ws.join(".cursor/mcp.json"),
+            r#"{"secret":"MCP-CONFIG-SECRET"}"#,
+        )
+        .unwrap();
+        fs::write(ws.join(".claude/notes.dql"), "-- HIDDEN-DQL\n").unwrap();
+        fs::write(ws.join("node_modules/pkg.dql"), "-- TOOL-DQL\n").unwrap();
+        fs::write(ws.join("visible.dql"), "SELECT 1;\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(ws.join(".cursor/mcp.json"), ws.join("linked.json")).unwrap();
+        let (addr, guard) = spawn_server_mcp(ws.clone(), true);
+
+        let mut refused = vec![
+            http(addr, "GET", "/api/file?path=.cursor/mcp.json", ""),
+            http(addr, "GET", "/api/file?path=node_modules/pkg.dql", ""),
+            http(addr, "GET", "/api/file-rows?path=.cursor/mcp.json", ""),
+            http(
+                addr,
+                "POST",
+                "/api/move",
+                r#"{"from":".cursor/mcp.json","to":"taken.json"}"#,
+            ),
+            http(
+                addr,
+                "POST",
+                "/api/move",
+                r#"{"from":"visible.dql","to":".cursor/visible.dql"}"#,
+            ),
+            http(
+                addr,
+                "POST",
+                "/api/delete",
+                r#"{"path":".cursor/mcp.json"}"#,
+            ),
+            http(
+                addr,
+                "POST",
+                "/api/duplicate",
+                r#"{"path":".claude/notes.dql"}"#,
+            ),
+            http(addr, "POST", "/api/file", r#"{"path":".claude/new.dql"}"#),
+            http(
+                addr,
+                "PUT",
+                "/api/file",
+                r#"{"path":".claude/notes.dql","text":"changed"}"#,
+            ),
+        ];
+        #[cfg(unix)]
+        refused.push(http(addr, "GET", "/api/file?path=linked.json", ""));
+        for raw in &refused {
+            let reply = json_reply(raw, 400);
+            assert!(reply["error"].as_str().unwrap().contains("hidden"), "{raw}");
+            assert!(
+                !raw.contains("MCP-CONFIG-SECRET") && !raw.contains("HIDDEN-DQL"),
+                "{raw}"
+            );
+        }
+
+        http(
+            addr,
+            "POST",
+            "/mcp",
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"0"}}}"#,
+        );
+        for (tool, args) in [
+            ("read_query_file", r#"{"path":".claude/notes.dql"}"#),
+            ("lint_query_file", r#"{"path":".claude/notes.dql"}"#),
+            (
+                "create_query_file",
+                r#"{"path":".cursor/new.dql","text":"SELECT 1;"}"#,
+            ),
+            (
+                "update_query_file",
+                r#"{"path":".claude/notes.dql","text":"changed"}"#,
+            ),
+        ] {
+            let body = format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"{tool}","arguments":{args}}}}}"#
+            );
+            let raw = http(addr, "POST", "/mcp", &body);
+            assert!(raw.contains("\"isError\":true"), "{tool}: {raw}");
+            assert!(!raw.contains("HIDDEN-DQL"), "{tool}: {raw}");
+        }
+
+        assert_eq!(
+            fs::read_to_string(ws.join(".cursor/mcp.json")).unwrap(),
+            r#"{"secret":"MCP-CONFIG-SECRET"}"#
+        );
+        assert_eq!(
+            fs::read_to_string(ws.join(".claude/notes.dql")).unwrap(),
+            "-- HIDDEN-DQL\n"
+        );
+        assert!(!ws.join(".cursor/new.dql").exists() && !ws.join(".claude/new.dql").exists());
+        assert!(ws.join("visible.dql").is_file());
+        // Visible files still work.
+        assert!(http(addr, "GET", "/api/file?path=visible.dql", "").starts_with("HTTP/1.1 200"));
+        drop(guard);
+    }
+
+    #[test]
     fn the_launch_link_opens_one_browser_session() {
         let root = tempfile::tempdir().unwrap();
         let (addr, guard) = spawn_server(root.path().to_path_buf());
@@ -5244,6 +5412,17 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .insert(addr, token);
+        let browser = app.sessions.redeem(&app.sessions.mint_launch()).unwrap();
+        test_browsers()
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .insert(
+                addr,
+                (
+                    format!("{}={}", app.sessions.cookie_name(), browser.secret),
+                    browser.csrf,
+                ),
+            );
         let stop = Arc::new(AtomicBool::new(false));
         let stop_thread = Arc::clone(&stop);
         let server_app = Arc::clone(&app);
@@ -5275,9 +5454,20 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
             .expect("server token")
     }
 
+    /// A request as both clients at once: the MCP bearer token (used by `/mcp`) and this test
+    /// server's browser session cookie and CSRF token (used by `/api/*`). Each route reads only
+    /// its own credential.
     fn http(addr: SocketAddr, method: &str, path: &str, body: &str) -> String {
         let token = server_token(addr);
-        http_bearer(addr, method, path, body, "", Some(&token))
+        send(
+            addr,
+            method,
+            path,
+            body,
+            "",
+            Some(&token),
+            &browser_headers(addr),
+        )
     }
 
     #[test]
@@ -5309,9 +5499,18 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
 
     fn http_origin(addr: SocketAddr, method: &str, path: &str, body: &str, origin: &str) -> String {
         let token = server_token(addr);
-        http_bearer(addr, method, path, body, origin, Some(&token))
+        send(
+            addr,
+            method,
+            path,
+            body,
+            origin,
+            Some(&token),
+            &browser_headers(addr),
+        )
     }
 
+    /// A request with only a bearer token (or none): what an MCP client or a script sends.
     fn http_bearer(
         addr: SocketAddr,
         method: &str,
@@ -5319,6 +5518,36 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         body: &str,
         origin: &str,
         bearer: Option<&str>,
+    ) -> String {
+        send(addr, method, path, body, origin, bearer, "")
+    }
+
+    /// `Cookie` and `X-Dqlrs-Csrf` header lines for this test server's browser session.
+    fn browser_headers(addr: SocketAddr) -> String {
+        let (cookie, csrf) = test_browsers()
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .get(&addr)
+            .cloned()
+            .expect("browser session");
+        format!("Cookie: {cookie}\r\nX-Dqlrs-Csrf: {csrf}\r\n")
+    }
+
+    fn test_browsers() -> &'static Mutex<std::collections::HashMap<SocketAddr, (String, String)>> {
+        use std::sync::OnceLock;
+        static BROWSERS: OnceLock<Mutex<std::collections::HashMap<SocketAddr, (String, String)>>> =
+            OnceLock::new();
+        BROWSERS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+    }
+
+    fn send(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        body: &str,
+        origin: &str,
+        bearer: Option<&str>,
+        extra: &str,
     ) -> String {
         let mut stream = TcpStream::connect(addr).unwrap();
         stream
@@ -5335,7 +5564,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         };
         write!(
             stream,
-            "{method} {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n{origin}{authorization}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "{method} {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n{origin}{authorization}{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
         .unwrap();

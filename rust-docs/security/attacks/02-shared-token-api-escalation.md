@@ -1,5 +1,12 @@
 # 02. The MCP token is the API token: run queries, self-grant, turn MCP back on
 
+> **Status: fixed** by [`02-fix`](../attack-fixes/02-fix-role-scoped-credentials-and-dot-paths.md).
+> The token in the MCP config works only on `/mcp`; `/api/*` takes only the browser session from
+> [`01-fix`](../attack-fixes/01-fix-one-time-bootstrap-and-host-check.md). File routes and MCP file
+> tools refuse hidden and tool folders. TCP `--serve --bind` uses a token of its own per process.
+> All MCP clients still share one token; a token per client is
+> [`10-fix`](../attack-fixes/10-fix-per-client-tokens-and-bound-grants.md).
+
 **Severity:** Critical. **Found by:** both; extra routes as marked. **Needs:** only the MCP
 config the person gave the agent, or a token from 01 or 03. **Under `aws-vault exec`:**
 unchanged. The token drives the running, credentialed server.

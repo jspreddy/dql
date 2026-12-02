@@ -2,6 +2,30 @@
 
 Addresses [`../attacks/02-shared-token-api-escalation.md`](../attacks/02-shared-token-api-escalation.md).
 
+## Status: implemented
+
+`web/server.rs`, `web/files.rs`, `serve/tcp.rs`, `api_token.rs`, with tests in `web/server.rs` and
+`dqlrs-web/playwright/tests/session.spec.js`. What shipped, and where it differs from the proposal
+below:
+
+- **`/api/*` takes only the browser session** (cookie, plus `X-Dqlrs-Csrf` on anything but `GET`).
+  A bearer token there gets `401` with `a bearer token works only on /mcp`. That covers
+  `/api/run`, `/api/rows`, `/api/mcp-access/*`, `/api/query-results`, `/api/file`, and
+  `POST /api/mcp`, so the kill switch holds: once the person turns MCP off, `/mcp` answers `404`
+  and the token cannot turn it back on.
+- **`/mcp` takes only the bearer token**, as before. A browser cookie is not an MCP credential.
+- **The token stays the stored per-user token**, now valid only on `/mcp`, so existing
+  `.cursor/mcp.json` and `.mcp.json` files keep working unchanged. Per-client tokens with labels
+  and revocation are left to [`10-fix`](10-fix-per-client-tokens-and-bound-grants.md); `GET
+  /api/mcp` still returns the config for the MCP menu, now to the browser only.
+- **No separate action nonce** on `/api/mcp-access/*`: with bearer tokens refused on `/api/*`,
+  those routes already need the browser's cookie and CSRF token.
+- **TCP `--serve --bind`** generates a fresh token per process (`api_token::ephemeral`) and prints
+  it as before; it never uses the stored token.
+- **Hidden and tool folders:** `resolve_inside` refuses any path segment starting with `.` or
+  listed in `SKIP_DIRS`, and refuses a symlink that resolves into one. Every file route and MCP
+  file tool goes through it. `SKIP_DIRS` now names `.dynamodb-local`.
+
 ## Goal
 
 Ensure the credential placed in `.cursor/mcp.json` or `.mcp.json` can **only** call `/mcp` while
