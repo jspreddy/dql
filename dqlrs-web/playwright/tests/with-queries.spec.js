@@ -78,10 +78,8 @@ test("two queries can reuse the same WITH names", async ({ page, app }, testInfo
 
   async function listed(name) {
     return page.evaluate(async (table) => {
-      const token = document.querySelector('meta[name="dqlrs-token"]')?.content || "";
-      const response = await fetch(`/api/tables?name=${encodeURIComponent(table)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      // The page's session cookie authorizes this, as it does every call the page makes.
+      const response = await fetch(`/api/tables?name=${encodeURIComponent(table)}`);
       if (!response.ok) throw new Error(`tables ${response.status}`);
       const body = await response.json();
       return body.tables || [];

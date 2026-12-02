@@ -1,6 +1,6 @@
 import { test, expect } from "../support/app.js";
 import { playwrightArtifact } from "../support/artifacts.js";
-import { openApp, openResultPane, pressMod, replaceEditor } from "../support/helpers.js";
+import { mcpToken, openApp, openResultPane, pressMod, replaceEditor } from "../support/helpers.js";
 
 test.use({ mcp: true });
 
@@ -44,7 +44,7 @@ test("grants a temp table, reads it over MCP, then revokes it", async ({ page, a
     path: playwrightArtifact(`mcp-grant-marker-${testInfo.project.name}.png`),
   });
 
-  const token = await page.locator('meta[name="dqlrs-token"]').getAttribute("content");
+  const token = await mcpToken(page, app);
   const call = (body) => page.request.post(`${app.baseURL}/mcp`, {
     headers: {
       Authorization: `Bearer ${token}`,
@@ -122,7 +122,7 @@ test("a request pings the mcp icon, and a click opens the grant panel", async ({
   await page.locator("#run").click();
   await expect(page.locator("[data-testid='result-note']", { hasText: "one row inserted" })).toBeVisible();
 
-  const token = await page.locator('meta[name="dqlrs-token"]').getAttribute("content");
+  const token = await mcpToken(page, app);
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",

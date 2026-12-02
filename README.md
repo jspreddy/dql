@@ -57,8 +57,9 @@ with `-H localhost -p 8000`. See [Credentials](#credentials).
   specific temp tables with `GRANT MCP READ ON TEMPTABLE`. See
   [MCP grants](rust-docs/README.md#mcp-grants).
 - **Secure by default.** Table and result caches are sealed with AES-256-GCM,
-  with the key in your OS keychain. Servers listen on loopback only, and a
-  per-user token guards the web API, MCP, and TCP `--serve`.
+  with the key in your OS keychain. Servers listen on loopback only and refuse
+  requests addressed to any other host name. The browser signs in through a
+  single-use link, and a per-user token guards MCP and TCP `--serve`.
 
 ## Screenshots
 
@@ -89,8 +90,11 @@ dqlrs web
 dqlrs web -H localhost -p 8000 --dir ~/queries
 ```
 
-Opens `http://127.0.0.1:8765` by default. The server is the `dqlrs` binary;
-the browser assets are bundled into it.
+Serves on `127.0.0.1:8765` by default and prints a single-use link, such as
+`http://127.0.0.1:8765/?launch=…`. Open it to sign that browser in: the link works
+once, within five minutes. To sign in another browser, or after the link expires,
+press Enter in the terminal for a new link. The server is the `dqlrs` binary; the
+browser assets are bundled into it.
 
 - **Query:** `.dql` file tree on the left, CodeMirror editor with DQL
   highlighting and lint, and Result / History / Lint tabs under it. Run the

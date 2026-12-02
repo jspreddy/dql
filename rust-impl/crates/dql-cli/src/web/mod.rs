@@ -5,6 +5,7 @@
 //! without a rebuild. The installed binary falls back to the embedded copy.
 
 mod access;
+mod browser_session;
 mod classify;
 pub(crate) mod dynamodb_local;
 mod environment;

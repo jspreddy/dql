@@ -1,5 +1,10 @@
 # 01. The page serves the token without auth, and the Host header is not checked
 
+> **Status: fixed** by [`01-fix`](../attack-fixes/01-fix-one-time-bootstrap-and-host-check.md).
+> The page carries no token, every request's `Host` must name this machine, and startup prints a
+> single-use launch link instead of the token. The MCP client config still carries the token;
+> scoping it to `/mcp` is [`02-fix`](../attack-fixes/02-fix-role-scoped-credentials-and-dot-paths.md).
+
 **Severity:** Critical. **Found by:** both; DNS rebinding by Claude. **Needs:** an HTTP request
 to the `dqlrs web` port, from any local process, or from a web page through DNS rebinding.
 **Under `aws-vault exec`:** unchanged. The token drives the running server, which holds the

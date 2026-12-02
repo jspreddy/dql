@@ -30,7 +30,6 @@ import { attachTableQuery } from "./table-query.js";
 import { createKeysEditor } from "./keys-editor.js";
 import { createRowsCache } from "./table-rows-cache.js";
 
-const apiToken = document.querySelector('meta[name="dqlrs-token"]')?.content || "";
 const nativeFetch = window.fetch.bind(window);
 
 function requestPath(input) {
@@ -46,16 +45,37 @@ function apiPath(path) {
   return path === "/api" || path.startsWith("/api/") || path === "/mcp" || path.startsWith("/mcp/");
 }
 
-window.fetch = (input, init = {}) => {
-  if (!apiToken || !apiPath(requestPath(input))) return nativeFetch(input, init);
-  const headers = new Headers(init.headers || undefined);
-  headers.set("Authorization", `Bearer ${apiToken}`);
+// The browser's session is an HttpOnly cookie set by the launch link `dqlrs web` prints; the
+// page never holds a reusable secret. Writes also carry the session's CSRF token, fetched once.
+let csrfToken = null;
+async function sessionCsrf() {
+  if (csrfToken === null) {
+    csrfToken = nativeFetch("/api/session")
+      .then((response) => (response.ok ? response.json() : {}))
+      .then((payload) => payload.csrf || "")
+      .catch(() => "");
+  }
+  return csrfToken;
+}
+
+function requestMethod(input, init) {
+  return String(init.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+}
+
+window.fetch = async (input, init = {}) => {
+  if (!apiPath(requestPath(input))) return nativeFetch(input, init);
+  const method = requestMethod(input, init);
+  if (method === "GET" || method === "HEAD") return nativeFetch(input, init);
+  const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+  headers.set("X-Dqlrs-Csrf", await sessionCsrf());
   return nativeFetch(input, { ...init, headers });
 };
 
 function tokenError(response, payload) {
   if (response.status === 401) {
-    const error = new Error("This page does not have the current server token. Reload it.");
+    const error = new Error(
+      "This browser has no dqlrs session. Open the link dqlrs web printed when it started, or press Enter in its terminal for a new one.",
+    );
     error.status = 401;
     error.payload = payload;
     return error;
