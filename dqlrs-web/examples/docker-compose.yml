@@ -9,8 +9,9 @@ services:
     working_dir: /home/dynamodblocal
     # The image's own user cannot write to a fresh volume.
     user: root
+    # Loopback only: DynamoDB Local has no authentication.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - "dynamodb-local-data:/home/dynamodblocal/data"
 

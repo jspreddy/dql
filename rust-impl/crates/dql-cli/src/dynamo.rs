@@ -113,11 +113,44 @@ fn read_records() -> Vec<Record> {
 }
 
 fn write_record(record: &Record) -> color_eyre::Result<()> {
-    std::fs::create_dir_all(instances_dir())
-        .wrap_err_with(|| format!("create {}", instances_dir().display()))?;
+    private_dir(&instances_dir())?;
     let path = record_path(record.port);
-    std::fs::write(&path, serde_json::to_string_pretty(record)? + "\n")
-        .wrap_err_with(|| format!("write {}", path.display()))
+    // The record names the port, process, and data folder: owner only (attack 13).
+    crate::cache_seal::write_private(
+        &path,
+        (serde_json::to_string_pretty(record)? + "\n").as_bytes(),
+    )
+    .wrap_err_with(|| format!("write {}", path.display()))
+}
+
+/// Create `path` if needed and make it owner-only (`0700`) on Unix.
+fn private_dir(path: &Path) -> color_eyre::Result<()> {
+    std::fs::create_dir_all(path).wrap_err_with(|| format!("create {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+            .wrap_err_with(|| format!("chmod {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Create (or truncate) a file only its owner can read.
+fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
 }
 
 fn remove_record(port: u16) {
@@ -604,12 +637,12 @@ fn start_java(
 ) -> color_eyre::Result<Record> {
     let install = install_dir();
     local::install_java(&install, progress)?;
-    std::fs::create_dir_all(data_dir).wrap_err_with(|| format!("create {}", data_dir.display()))?;
-    std::fs::create_dir_all(instances_dir())?;
+    // DynamoDB Local's SQLite file is plaintext; keep its folder owner-only (attack 13).
+    private_dir(data_dir)?;
+    private_dir(&instances_dir())?;
     let pid = progress.step("Starting DynamoDB Local", |detail| {
         let log = log_path(port);
-        let file =
-            std::fs::File::create(&log).wrap_err_with(|| format!("create {}", log.display()))?;
+        let file = private_file(&log).wrap_err_with(|| format!("create {}", log.display()))?;
         let mut command = Command::new("java");
         command
             .arg(format!(
@@ -684,7 +717,7 @@ fn generated_compose(port: u16) -> String {
          \x20   working_dir: /home/dynamodblocal\n\
          \x20   user: root\n\
          \x20   ports:\n\
-         \x20     - \"{port}:8000\"\n\
+         \x20     - \"127.0.0.1:{port}:8000\"\n\
          \x20   volumes:\n\
          \x20     - \"data:/home/dynamodblocal/data\"\n\
          \n\
@@ -1534,7 +1567,7 @@ mod tests {
     #[test]
     fn generated_compose_maps_the_port_and_names_the_container() {
         let text = generated_compose(8003);
-        assert!(text.contains("\"8003:8000\""));
+        assert!(text.contains("\"127.0.0.1:8003:8000\""));
         assert!(text.contains("container_name: dqlrs-dynamodb-local-8003"));
         assert!(text.contains("image: \"amazon/dynamodb-local:latest\""));
     }
@@ -1661,5 +1694,23 @@ mod tests {
         assert!(text.starts_with("PORT  RUNTIME  STATUS   DATA"), "{text}");
         assert!(text.contains("8000  java     running  data8000"), "{text}");
         assert!(table(&[], Style::new(false)).contains("dqlrs dynamo start"));
+    }
+
+    // Attack 13: the instance records, logs, and data folder are owner-only.
+    #[cfg(unix)]
+    #[test]
+    fn instance_files_and_data_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("ws/.dynamodb-local/data");
+        private_dir(&data).unwrap();
+        let log = tmp.path().join("8000.log");
+        std::fs::write(&log, "old").unwrap();
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(private_file(&log).unwrap());
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&data), 0o700);
+        assert_eq!(mode(&log), 0o600);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
     }
 }
