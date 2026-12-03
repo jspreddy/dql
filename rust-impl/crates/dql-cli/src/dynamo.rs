@@ -221,7 +221,7 @@ fn scan_java() -> Vec<JavaProcess> {
     if !cfg!(unix) {
         return Vec::new();
     }
-    match crate::process_guard::command("ps")
+    match crate::process_guard::system_command("ps")
         .args(["-ax", "-o", "pid=,command="])
         .output()
     {
@@ -289,7 +289,7 @@ fn scan_containers() -> Vec<Container> {
 
 fn pid_alive(pid: u32) -> bool {
     if cfg!(unix) {
-        crate::process_guard::command("kill")
+        crate::process_guard::system_command("kill")
             .args(["-0", &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -771,7 +771,7 @@ fn start_docker(
 
 /// `ps -ww -p <pid>` output, or `None` when `ps` itself cannot be run.
 fn unix_process_command(pid: u32) -> Option<String> {
-    let output = crate::process_guard::command("ps")
+    let output = crate::process_guard::system_command("ps")
         .args(["-ww", "-p", &pid.to_string(), "-o", "pid=,command="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -817,7 +817,7 @@ pub(crate) fn stop(server: &Server) -> color_eyre::Result<Stopped> {
                 }
             }
             let status = if cfg!(unix) {
-                crate::process_guard::command("kill")
+                crate::process_guard::system_command("kill")
                     .arg(pid.to_string())
                     .status()
             } else {
