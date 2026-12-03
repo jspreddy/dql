@@ -273,7 +273,9 @@ Same as the AWS CLI: `~/.aws/credentials` or `AWS_ACCESS_KEY_ID` /
 
 [aws-vault](https://github.com/ByteNess/aws-vault) keeps your AWS keys in the
 OS keychain instead of a plaintext file. It hands `dqlrs` short-lived session
-credentials through the environment:
+credentials through the environment. Agents you run cannot use keys that are
+not on disk or in their shell, so prefer it when an agent works beside `dqlrs`;
+`dqlrs web` lists any AWS credentials it finds that an agent could use:
 
 ```bash
 aws-vault add <profile>                      # once: store the keys
