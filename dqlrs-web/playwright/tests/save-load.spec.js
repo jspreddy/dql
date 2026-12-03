@@ -5,7 +5,8 @@ import { test, expect } from "../support/app.js";
 import { playwrightArtifact } from "../support/artifacts.js";
 import { openApp, openResultPane, pressMod, replaceEditor } from "../support/helpers.js";
 
-// Relative SAVE, LOAD, and local-table paths resolve against --dir (the workspace).
+// Relative SAVE, LOAD, and local-table paths resolve against --dir (the workspace), and must
+// stay inside it.
 // A path that starts with ./ resolves against the folder of the .dql file being run.
 // The process directory is a separate folder, so a file landing there is a bug.
 test.use({ isolateCwd: true });
@@ -100,42 +101,26 @@ test("saves JSON and CSV in the workspace and loads both back", async ({ page, a
   await expect(page.locator(".query-result").nth(-2).locator('[data-testid="result-note"]').filter({ hasText: "2 rows loaded" })).toHaveCount(1);
 });
 
-test("saves and loads an absolute path", async ({ page, app }) => {
+// Attack 06: an agent can write a .dql file the person runs, so in dqlrs web a script's files
+// stay inside the workspace. An absolute path, or one that climbs out with .., is refused.
+test("refuses SAVE and LOAD paths outside the workspace", async ({ page, app }, testInfo) => {
   const source = uniqueTable();
-  const loaded = uniqueTable();
   app.trackTable(source);
-  app.trackTable(loaded);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dqlrs-save-abs-"));
   const file = path.join(dir, "rows.json");
+  fs.writeFileSync(path.join(path.dirname(app.workspace), `${source}-outside.json`), "[]");
   try {
-    await runEditor(
-      page,
-      [
-        ...seed(source),
-        `SCAN * FROM ${source} SAVE '${file}';`,
-        `CREATE TABLE ${loaded} (id STRING HASH KEY);`,
-        `LOAD '${file}' INTO ${loaded};`,
-        `SCAN * FROM ${loaded};`,
-      ].join("\n"),
-    );
+    await runEditor(page, [...seed(source), `SCAN * FROM ${source} SAVE '${file}';`].join("\n"));
+    const refused = page.locator('[data-testid="result-note"].error').last();
+    await expect(refused).toContainText("outside the workspace");
+    expect(fs.existsSync(file)).toBe(false);
 
-    await expect(page.locator("#result-meta")).toBeEmpty();
-  await expect(page.locator(".result-card").last().locator(".result-card-meta")).toHaveText("2 rows");
-    await expect(page.locator("#result-table")).toContainText("alpha");
-    await expect(page.locator("#result-table")).toContainText("beta");
-    await expect(page.locator('[data-testid="result-note"].error')).toHaveCount(0);
-    expect(fs.existsSync(path.join(app.cwd, "rows.json"))).toBe(false);
-    expect(fs.existsSync(path.join(app.workspace, "rows.json"))).toBe(false);
-
-    const items = fs.readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(items).toEqual(
-      expect.arrayContaining([
-        { id: "a", name: "alpha", qty: 3 },
-        { id: "b", name: "beta", qty: 7 },
-      ]),
-    );
+    await runEditor(page, `LOAD '../${source}-outside.json' INTO ${source};`);
+    await expect(page.locator('[data-testid="result-note"].error').last()).toContainText("outside the workspace");
+    await page.screenshot({ path: playwrightArtifact(`save-outside-refused-${testInfo.project.name}.png`) });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join(path.dirname(app.workspace), `${source}-outside.json`), { force: true });
   }
 });
 

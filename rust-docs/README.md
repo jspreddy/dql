@@ -253,6 +253,8 @@ GRANT MCP READ ON TEMPTABLE late_orders;
 
 `REVOKE MCP READ ON TEMPTABLE late_orders` takes one grant back.
 `REVOKE MCP READ ALL` clears every grant. `SHOW MCP GRANTS` lists them.
+In `dqlrs web`, a run that contains `GRANT MCP READ` asks before anything runs
+and names the tables, because an agent can write a `GRANT` into a `.dql` file.
 Only temp tables can be granted. A grant is not saved. `DROP TEMPTABLE`
 removes it, and a new temp table of the same name is not granted.
 
@@ -355,6 +357,12 @@ Repo checkout alternative (Python + Rust kernels): [`../notebook/README.md`](../
 
 Legacy pickle (`.p` / `.pkl` / `.pickle`) is rejected; re-export from Python as
 JSON or CSV first if needed.
+
+In `dqlrs web`, `SAVE`, `LOAD`, and `CREATE LOCALTABLE` files must be inside the
+workspace (`--dir`). Absolute paths, `..` above the workspace, hidden folders
+such as `.cursor`, tool folders such as `node_modules`, and symlinks that lead
+out are refused, since an agent can write a `.dql` file you run. The REPL and
+`-c` take any path.
 
 ## Quick examples
 

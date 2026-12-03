@@ -26,6 +26,12 @@ test("grants a temp table, reads it over MCP, then revokes it", async ({ page, a
   );
   await pressMod(page, "A");
   await page.locator("#run").click();
+  // Attack 06: a run that grants asks first, naming the table. Nothing has run yet.
+  const confirm = page.locator("#confirm-pop");
+  await expect(confirm).toBeVisible();
+  await expect(page.locator("#confirm-pop-title")).toHaveText("Grant MCP read access");
+  await expect(confirm).toContainText(`grants MCP read access on ${temp}`);
+  await page.locator("#confirm-ok").click();
   const granted = page.locator("[data-testid='result-note']", { hasText: "Granted MCP read" });
   await expect(granted).toBeVisible();
   await expect(granted).toContainText(`temp table ${temp} (2 rows)`);
@@ -217,4 +223,30 @@ test("a request pings the mcp icon, and a click opens the grant panel", async ({
   const rows = JSON.parse(readBody.result.content[0].text);
   expect(rows.total).toBe(1);
   expect(rows.rows[0].email).toBe("ada@example.com");
+});
+
+// Attack 06: an agent can write a GRANT into a .dql file. Cancel runs nothing.
+test("a run that grants runs nothing when the person cancels", async ({ page, app }, testInfo) => {
+  await openApp(page, app);
+  const source = `pw${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  app.trackTable(source);
+  const temp = `${source}_notes`;
+  await replaceEditor(
+    page,
+    [
+      `CREATE TABLE ${source} (id STRING HASH KEY);`,
+      `CREATE TEMPTABLE ${temp} AS (SCAN * FROM ${source});`,
+      "",
+      `GRANT MCP READ ON TEMPTABLE ${temp};`,
+    ].join("\n"),
+  );
+  await pressMod(page, "A");
+  await page.locator("#run").click();
+  await expect(page.locator("#confirm-pop")).toBeVisible();
+  await page.screenshot({ path: playwrightArtifact(`grant-confirm-${testInfo.project.name}.png`) });
+  await page.locator("#confirm-cancel").click();
+  await expect(page.locator("[data-testid='result-note'].error").last()).toContainText("Not run");
+  await expect(page.locator("[data-testid='result-note']", { hasText: "Granted MCP read" })).toHaveCount(0);
+  // The first statement did not run either.
+  expect(app.command(`SHOW TABLES LIKE '${source}'`)).not.toContain(source);
 });
