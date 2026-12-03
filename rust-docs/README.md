@@ -338,6 +338,11 @@ Needs Python 3.10+ or [uv](https://docs.astral.sh/uv/). `--local` points cells
 at DynamoDB Local (`localhost:8000`) and sets dummy AWS keys if they are unset.
 Start Local yourself; this command does not bundle it.
 
+Saving a notebook drops cell outputs, so query results are not left in `.ipynb` files or their
+checkpoints; `--save-outputs` keeps them. Lab's terminals are off, because they would inherit
+the AWS credentials dqlrs was started with. Each start clears the `jupyter-config` folder and any
+`sitecustomize.py` in the venv, and the notebook folder is readable only by you.
+
 Repo checkout alternative (Python + Rust kernels): [`../notebook/README.md`](../notebook/README.md)
 `./notebook/start.sh`.
 

@@ -1,5 +1,13 @@
 # 12. Notebook: Jupyter tokens, kernel keys, mutable kernel code, and autosaved outputs
 
+> **Status: partly fixed** by [`12-fix`](../attack-fixes/12-fix-locked-down-notebook-runtime.md).
+> Routes 3 and 5 are closed: Lab's terminals are off, and saves and autosaves drop cell outputs
+> (`--save-outputs` keeps them). For route 4, each start empties `jupyter-config` and removes
+> `sitecustomize.py` and `usercustomize.py` from the venv, and the notebook folder and its runtime
+> folder are `0700`. **Still open:** routes 1 and 2. The server token and kernel keys are files
+> the person's OS user can read, and an agent running as that user can use them. Kernel code can
+> still be edited while Lab is running.
+
 **Severity:** High. **Found by:** both; mutable kernel code by Cursor. **Needs:** a shell as the
 person's OS user, or workspace read access for the autosaved outputs. **Under `aws-vault exec`:**
 worse. JupyterLab, its kernels, and its terminals inherit the credentials.
