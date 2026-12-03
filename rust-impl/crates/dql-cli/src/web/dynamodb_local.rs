@@ -768,7 +768,7 @@ mod tests {
     fn the_examples_compose_file_is_bundled_and_the_install_dir_is_ignored() {
         let compose = super::super::init::bundled_file("docker-compose.yml").expect("compose file");
         assert!(compose.contains("amazon/dynamodb-local"));
-        assert!(compose.contains("8000:8000"));
+        assert!(compose.contains("\"127.0.0.1:8000:8000\""));
         let ignore = super::super::init::bundled_file(".gitignore").expect(".gitignore");
         assert!(ignore.lines().any(|line| line.trim() == ".dynamodb-local/"));
     }
