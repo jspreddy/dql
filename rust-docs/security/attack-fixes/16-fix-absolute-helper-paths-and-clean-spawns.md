@@ -8,6 +8,25 @@ Stop `dqlrs` from executing attacker-planted helper binaries (`secret-tool`, `se
 `kill`, `tar`, `curl`, `git`) off user-writable `PATH` entries, stop passing `AWS_*` to any helper,
 and warn when `dqlrs` itself is running from a user-writable path under live AWS credentials.
 
+## Status: partly implemented
+
+`process_guard.rs` (`system_command`, `command`, `exe_writable`) and `web/environment.rs`
+(`binary_writable`), with tests in both. What shipped:
+
+- `secret-tool` and `security` already run from fixed paths (`03-fix`).
+- `ps`, `kill`, `tar`, and `curl` now run from `/usr/bin`, `/bin`, `/usr/sbin`, or `/sbin`.
+- Every clean child drops the `AWS_*` credentials (`14-fix`) and `LD_PRELOAD`,
+  `LD_LIBRARY_PATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `PYTHONPATH`, and
+  `PYTHONSTARTUP`.
+- Against live AWS, `dqlrs web` lists `binary_writable` when the running binary or its folder
+  passes `access(W_OK)` for a non-root user. It is printed at startup and shown in the MCP menu
+  with attack 04's findings.
+- **Not done.**
+  - `java`, `docker`, `git`, `uv`, and `python3` are still found through `PATH`. They get no
+    credentials, but a planted copy still runs.
+  - Replacing `ps` and `kill` with system calls.
+  - A `--system` install option in the installer.
+
 ## Proposed change
 
 ### 1. Resolve credential and OS helpers by fixed, root-owned paths
