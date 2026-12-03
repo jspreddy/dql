@@ -4439,7 +4439,8 @@ function siteAt(pos) {
       continue;
     }
     if (quote) {
-      if (ch === quote && src[i - 1] !== "\\") quote = null;
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
       continue;
     }
     if (ch === "-" && nxt === "-") {
