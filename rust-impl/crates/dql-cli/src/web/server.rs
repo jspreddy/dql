@@ -1390,6 +1390,10 @@ fn agent_label(app: &App, id: &str) -> String {
 }
 
 fn execute_watched(app: &App, state: &mut WebState, statement: &str) -> ServeEnvelope {
+    // One step runs one statement, so the person sees every statement that runs (attack 07).
+    if let Some(message) = hidden_statements(statement) {
+        return envelope_from_error(dql_engine::EngineError::Runtime(message));
+    }
     let before = state.session.engine.granted_tables();
     let envelope = state.session.execute_for_serve(statement);
     if envelope.ok {
@@ -1894,6 +1898,12 @@ fn handle_run(app: Arc<App>, dql: String, script: &str, grants_confirmed: bool) 
     if statements.is_empty() {
         return Reply::Json(502, json!({"ok": false, "error": "nothing to run"}));
     }
+    if let Some(message) = statements
+        .iter()
+        .find_map(|statement| hidden_statements(statement))
+    {
+        return Reply::Json(400, json!({"ok": false, "error": message}));
+    }
     // An agent can write a GRANT into a .dql file. Nothing runs until the person confirms it in
     // the browser (attack 06).
     let tables = granted_tables(&statements);
@@ -1913,6 +1923,18 @@ fn handle_run(app: Arc<App>, dql: String, script: &str, grants_confirmed: bool) 
         Err(err) => return Reply::Json(400, json!({"ok": false, "error": err.to_string()})),
     };
     Reply::Ndjson(app, statements, file_base)
+}
+
+/// An error when one piece of a script parses to more than one statement. `split_statements`
+/// splits with the parser, so this only catches text that it could not lex.
+fn hidden_statements(statement: &str) -> Option<String> {
+    match dql_parser::parse_script(statement) {
+        Ok(parsed) if parsed.len() > 1 => Some(format!(
+            "this step holds {} statements; put each on its own, ending in `;`",
+            parsed.len()
+        )),
+        _ => None,
+    }
 }
 
 /// Temp tables a run would grant MCP read access on. A statement the parser cannot read but
@@ -5377,19 +5399,22 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         )
         .unwrap();
         let (addr, guard) = spawn_server_mcp(root.clone(), true);
-        let run = |dql: &str, confirm: bool| {
-            let body = json!({"dql": dql, "path": "", "confirm_grants": confirm}).to_string();
-            http(addr, "POST", "/api/run", &body)
+        let post = |dql: &str, confirm: bool| {
+            json!({"dql": dql, "path": "", "confirm_grants": confirm}).to_string()
         };
+        // `ask` keeps the status line for refusals; `run` decodes the chunked stream.
+        let ask = |dql: &str| http(addr, "POST", "/api/run", &post(dql, false));
+        let run =
+            |dql: &str, confirm: bool| http_body(addr, "POST", "/api/run", &post(dql, confirm));
         let script = "CREATE TABLE people (id STRING HASH KEY);\nINSERT INTO people (id) VALUES ('p');\nCREATE TEMPTABLE notes AS (SCAN * FROM people);\n\n\n\ngrant mcp read on temptable notes;";
-        let asked = run(script, false);
+        let asked = ask(script);
         let reply = json_reply(&asked, 409);
         assert_eq!(reply["confirm"], "grant");
         assert_eq!(reply["tables"], json!(["notes"]));
         // Nothing ran: the table from the first statement does not exist.
         assert!(!http_body(addr, "GET", "/api/tables", "").contains("\"people\""));
         // A grant the parser cannot read still asks.
-        let odd = json_reply(&run("GRANT MCP READ ON TEMPTABLE ;", false), 409);
+        let odd = json_reply(&ask("GRANT MCP READ ON TEMPTABLE ;"), 409);
         assert_eq!(odd["tables"], json!(["?"]));
         // Confirmed in the browser, it runs.
         let ran = run(script, true);
@@ -5412,6 +5437,44 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         assert!(inside.contains("\"ok\":true"), "{inside}");
         assert!(root.join("out.json").is_file());
         drop(guard);
+    }
+
+    #[test]
+    fn a_smuggled_line_runs_as_separate_statements() {
+        // Attack 07: a string ending in `\\` used to hide the next statements from the
+        // splitter. Now each statement is its own step with its own result.
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        let post = |dql: &str, confirm: bool| {
+            json!({"dql": dql, "path": "", "confirm_grants": confirm}).to_string()
+        };
+        // `ask` keeps the status line for refusals; `run` decodes the chunked stream.
+        let ask = |dql: &str| http(addr, "POST", "/api/run", &post(dql, false));
+        let run =
+            |dql: &str, confirm: bool| http_body(addr, "POST", "/api/run", &post(dql, confirm));
+        run(
+            "CREATE TABLE people (id STRING HASH KEY);\nINSERT INTO people (id) VALUES ('p'), ('q');",
+            false,
+        );
+        let line = r"SELECT * FROM people WHERE id = 'p' AND id != '\\'; CREATE TEMPTABLE loot AS (SCAN * FROM people); GRANT MCP READ ON TEMPTABLE loot; SELECT * FROM people WHERE id = 'p' AND id != '\'';";
+        // The grant is seen, so the run asks first.
+        let asked = json_reply(&ask(line), 409);
+        assert_eq!(asked["tables"], json!(["loot"]));
+        // Confirmed, four statements run, each with its own result.
+        let ran = run(line, true);
+        assert_eq!(ran.matches(r#""event":"statement""#).count(), 4, "{ran}");
+        assert_eq!(ran.matches(r#""event":"result""#).count(), 4, "{ran}");
+        assert!(ran.contains(r#""statement":"CREATE TEMPTABLE loot AS (SCAN * FROM people);""#));
+        assert!(ran.contains(r#""statement":"GRANT MCP READ ON TEMPTABLE loot;""#));
+        drop(guard);
+    }
+
+    #[test]
+    fn a_step_never_runs_more_than_one_statement() {
+        assert!(hidden_statements("SCAN * FROM t;").is_none());
+        assert!(hidden_statements("ls x--y;").is_none());
+        let message = hidden_statements("SCAN * FROM t; SCAN * FROM u;").unwrap();
+        assert!(message.contains("2 statements"), "{message}");
     }
 
     #[test]

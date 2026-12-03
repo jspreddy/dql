@@ -113,60 +113,17 @@ pub struct TableList {
     pub cache: TableCacheHint,
 }
 
+/// The statements of a script, each ending in `;`, with the comments above it. Split by
+/// `dql_parser::split_spans`, so a piece never hides a second statement (attack 07).
 pub fn split_statements(text: &str) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut parts = Vec::new();
-    let mut buf = String::new();
-    let mut quote: Option<char> = None;
-    let mut i = 0;
-    while i < chars.len() {
-        let ch = chars[i];
-        let next = chars.get(i + 1).copied().unwrap_or('\0');
-        if quote.is_none() && ch == '-' && next == '-' {
-            buf.push(ch);
-            buf.push(next);
-            i += 2;
-            while i < chars.len() && chars[i] != '\n' {
-                buf.push(chars[i]);
-                i += 1;
-            }
-            continue;
-        }
-        if let Some(open) = quote {
-            buf.push(ch);
-            if ch == open && chars.get(i.wrapping_sub(1)).copied() != Some('\\') {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-            buf.push(ch);
-            i += 1;
-            continue;
-        }
-        if ch == ';' {
-            let statement = buf.trim().to_string();
-            buf.clear();
-            if has_code(&statement) {
-                parts.push(format!("{statement};"));
-            }
-            i += 1;
-            continue;
-        }
-        buf.push(ch);
-        i += 1;
-    }
-    let tail = buf.trim();
-    if has_code(tail) {
-        if tail.ends_with(';') {
-            parts.push(tail.to_string());
-        } else {
-            parts.push(format!("{tail};"));
-        }
-    }
-    parts
+    dql_parser::split_spans(text)
+        .into_iter()
+        .filter_map(|span| {
+            let piece = &text[span];
+            let body = piece.strip_suffix(';').unwrap_or(piece).trim();
+            has_code(body).then(|| format!("{body};"))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -789,6 +746,14 @@ mod tests {
         assert_eq!(
             split_statements("SHOW TABLES LIKE 'alpha%';\nls alpha* refresh=True"),
             ["SHOW TABLES LIKE 'alpha%';", "ls alpha* refresh=True;"]
+        );
+        // Attack 07: a string that ends in an escaped backslash closes at the next quote.
+        assert_eq!(
+            split_statements(r"SELECT * FROM t WHERE a != '\\'; GRANT MCP READ ON TEMPTABLE loot;"),
+            [
+                r"SELECT * FROM t WHERE a != '\\';",
+                "GRANT MCP READ ON TEMPTABLE loot;"
+            ]
         );
     }
 

@@ -2,6 +2,26 @@
 
 Addresses [`../attacks/07-statement-splitter-smuggling.md`](../attacks/07-statement-splitter-smuggling.md).
 
+## Status: implemented (sections 1 and 2 for the web runner)
+
+`dql-parser/src/lib.rs` (`split_spans`), `web/shape.rs`, `web/lint.rs`, `web/search.rs`,
+`web/server.rs`, and `dqlrs-web/static/` (`dql-tokens.js`, `statement-text.js`, `app.js`), with
+tests in `dql-parser`, `web/shape.rs`, `web/server.rs`, and
+`playwright/tests/components/statement-text.spec.js`. What shipped:
+
+- **One splitter.** `split_spans` splits at the lexer's own `;` tokens when the text lexes, so
+  a range never holds more or fewer statements than the parser sees. Text that does not lex falls
+  back to a scanner with the lexer's rules: a backslash in a string escapes the next character,
+  and names (which may hold `-`) are read whole. `split_statements`, lint's `statement_spans`,
+  and search's `query_statements` all use it.
+- **One statement per step.** `POST /api/run` refuses a script in which any piece parses to more
+  than one statement, and `execute_watched` checks again before each step.
+- **The browser.** `statementSpans`, `siteAt`, and `isSaveStatement` skip the character after a
+  backslash inside a string, and `statementSpans` reads names whole, like the parser.
+- **Not done.** `Engine::execute_one` for `--serve` and the notebook, and per-step `kinds` from
+  the server (section 3): with each statement in its own step, `changesSchema` and
+  `changed_tables` already see the real verb.
+
 ## Goal
 
 Make the text the person sees as one statement, the text the runner dispatches as one step, and

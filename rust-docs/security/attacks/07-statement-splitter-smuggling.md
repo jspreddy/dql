@@ -1,5 +1,13 @@
 # 07. Statement smuggling through the statement splitter
 
+> **Status: fixed in `dqlrs web`** by [`07-fix`](../attack-fixes/07-fix-parser-driven-splitting-and-one-statement-per-step.md).
+> The web runner, lint, search, and access requests split scripts with `dql_parser::split_spans`,
+> so a string that ends in `\\` closes where the parser closes it, and each statement is its own
+> step with its own result card. A step that still parses to more than one statement is refused
+> before anything runs. The browser's statement ranges and `SAVE` check read escapes the same way.
+> The smuggled `GRANT` also asks first (06). **Still open:** `--serve` and the notebook kernel
+> pass their text to `Engine::execute`, which runs every statement in it.
+
 **Severity:** High. **Found by:** Cursor. **Needs:** only the MCP file tools, and the person
 running the file. **Under `aws-vault exec`:** unchanged.
 
