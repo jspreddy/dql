@@ -1698,6 +1698,9 @@ fn envelope_error(envelope: &ServeEnvelope) -> String {
         .unwrap_or_else(|| "run failed".to_string())
 }
 
+/// The most rows one `request_access` can cover. Every row is classified and shown.
+const REQUEST_ROW_CAP: usize = 1000;
+
 fn run_access(app: &Arc<App>, body: &Value) -> Reply {
     let id = body
         .get("request")
@@ -1734,7 +1737,8 @@ fn run_access(app: &Arc<App>, body: &Value) -> Reply {
             );
         }
     }
-    let create = format!("CREATE TEMPTABLE {table} AS ({query})");
+    // The newline keeps a trailing `--` comment in the query from hiding the `)`.
+    let create = format!("CREATE TEMPTABLE {table} AS ({query}\n)");
     let envelope = execute_watched(app, &mut state, &create);
     if !envelope.ok {
         return Reply::Json(
@@ -1742,15 +1746,30 @@ fn run_access(app: &Arc<App>, body: &Value) -> Reply {
             json!({"ok": false, "error": envelope_error(&envelope)}),
         );
     }
+    // The person sees and the classifier scans every row a grant would cover (attack 09), so
+    // a result over the cap is refused rather than granted in part.
     let (page, total) = state
         .session
         .engine
-        .temp_table_page(&table, 0, 1000)
+        .temp_table_page(&table, 0, REQUEST_ROW_CAP + 1)
         .unwrap_or_else(|| (Vec::new(), 0));
+    if total > REQUEST_ROW_CAP {
+        let reason = format!(
+            "the result has {total} rows; one request can cover at most {REQUEST_ROW_CAP}. Ask for a narrower query."
+        );
+        let _ = app.access.refuse(id, &reason);
+        let _ = execute_watched(
+            app,
+            &mut state,
+            &format!("DROP TEMPTABLE IF EXISTS {table}"),
+        );
+        drop(state);
+        publish_requests(app);
+        return Reply::Json(422, json!({"ok": false, "error": reason}));
+    }
     let found = super::classify::classify(&page, total);
     let rows = page
         .iter()
-        .take(20)
         .map(dql_engine::json_util::item_to_json_value)
         .collect::<Vec<_>>();
     let classification = super::classify::to_json(&found);
@@ -3203,6 +3222,84 @@ mod tests {
             "http://evil.example",
         );
         assert!(foreign.contains("403"), "{foreign}");
+        drop(guard);
+    }
+
+    #[test]
+    fn request_access_covers_only_what_the_person_sees() {
+        // Attack 09: a grant may not cover rows past the preview or the classifier.
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        http(
+            addr,
+            "POST",
+            "/mcp",
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+        );
+        let values = (0..=REQUEST_ROW_CAP)
+            .map(|n| format!("('{n}')"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let setup = format!(
+            "CREATE TABLE people (id STRING HASH KEY); INSERT INTO people (id) VALUES {values};"
+        );
+        let created = http_body(addr, "POST", "/api/run", &json!({"dql": setup}).to_string());
+        assert!(created.contains("\"ok\":true"), "{created}");
+
+        let ask = |id: u32, query: &str| {
+            let body = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"request_access","arguments":{"query":query}}}).to_string();
+            thread::spawn(move || http(addr, "POST", "/mcp", &body))
+        };
+        let wait_listed = |id: &str| {
+            let started = Instant::now();
+            loop {
+                let body = http(addr, "GET", "/api/mcp-access", "");
+                if body.contains(&format!("\"id\":\"{id}\"")) {
+                    return;
+                }
+                assert!(started.elapsed() < Duration::from_secs(2), "{body}");
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        // Over the cap: refused, the temp table is gone, and the agent learns why.
+        let waiting = ask(2, "SCAN * FROM people");
+        wait_listed("r1");
+        let ran = json_reply(
+            &http(addr, "POST", "/api/mcp-access/run", r#"{"request":"r1"}"#),
+            422,
+        );
+        assert!(
+            ran["error"].as_str().unwrap().contains("1001 rows"),
+            "{ran}"
+        );
+        let answer = waiting.join().unwrap();
+        assert!(answer.contains(r#"\"status\": \"denied\""#), "{answer}");
+        assert!(answer.contains("Ask for a narrower query"), "{answer}");
+        assert!(!lock_state(&guard.app)
+            .session
+            .engine
+            .is_temp_table("mcp_r1"));
+
+        // Within the cap, every row is in the preview. A trailing comment does not break the query.
+        let _waiting = ask(
+            3,
+            "SCAN * FROM people WHERE begins_with(id, '99') -- the 99s",
+        );
+        wait_listed("r2");
+        let ran = json_reply(
+            &http(addr, "POST", "/api/mcp-access/run", r#"{"request":"r2"}"#),
+            200,
+        );
+        let request = ran["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|request| request["id"] == "r2")
+            .unwrap()
+            .clone();
+        assert_eq!(request["total"], 11, "{request}");
+        assert_eq!(request["rows"].as_array().unwrap().len(), 11);
         drop(guard);
     }
 
