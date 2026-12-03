@@ -7,6 +7,19 @@ Addresses [`../attacks/11-metadata-from-virtual-tables.md`](../attacks/11-metada
 MCP metadata tools report what a DynamoDB `DescribeTable` would: names, keys, and indexes. They
 never report attribute names inferred by reading rows the person has not granted.
 
+## Status: partly implemented (sections 1 and 2 for list and describe)
+
+`mcp.rs` (`list_tables`, `describe_one`), with a test in `mcp.rs`. What shipped:
+
+- `list_tables` drops temp tables with no live grant, and keeps only key attributes for local
+  tables.
+- `describe_tables` answers `"table <name> not found"` for an ungranted temp table, the same as
+  for a missing one. For a local table it returns the keys and indexes, `attributes` with only
+  the keys, and `"schema": "not shown for local tables"`.
+- **Not done.** The lint and search filters, serving local describes without `reload_local`,
+  and the `--mcp-describe-local-columns` flag. A table granted for another client's request
+  (`10-fix`) is still listed as granted, though only its owner can read it.
+
 ## Proposed change
 
 ### 1. Filter ungranted temp tables out of MCP listings, describes, and lint (`mcp.rs:172`, `:215`, `:222`, `web/lint.rs`)
