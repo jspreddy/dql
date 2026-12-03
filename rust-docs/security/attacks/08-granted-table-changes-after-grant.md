@@ -1,5 +1,11 @@
 # 08. A granted temp table can change after the grant
 
+> **Status: fixed** by [`08-fix`](../attack-fixes/08-fix-freeze-granted-temp-tables.md). A temp
+> table with a live MCP grant refuses `INSERT`, `UPDATE`, `DELETE`, and `LOAD … INTO` until the
+> grant is revoked, so the agent reads only the rows the person granted. The grant also records a
+> fingerprint of the rows and ends if they change by any other path. `SHOW MCP GRANTS` and
+> `list_granted_tables` show the row count at grant time.
+
 **Severity:** High. **Found by:** Claude; unseen-row copy via `SAVE` + `LOAD` by Cursor.
 **Needs:** a write to the granted table: an agent-written file the person runs (06, 07), the
 shared token (02), or the person by mistake. **Under `aws-vault exec`:** unchanged.
