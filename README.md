@@ -56,7 +56,8 @@ with `-H localhost -p 8000`. See [Credentials](#credentials).
   schemas, lint, and write `.dql` files. It cannot run queries. You can hand it
   specific temp tables with `GRANT MCP READ ON TEMPTABLE`. See
   [MCP grants](rust-docs/README.md#mcp-grants).
-- **Secure by default.** Table and result caches are sealed with AES-256-GCM,
+- **Secure by default.** Query results stay in memory unless you pass
+  `--persist-results`. Table caches (and persisted results) are sealed with AES-256-GCM,
   with the key in your OS keychain. Servers listen on loopback only and refuse
   requests addressed to any other host name. The browser signs in through a
   single-use link. The token in an agent's MCP config works only on `/mcp`, and

@@ -9,6 +9,9 @@ import { openApp, openResultPane, pressMod, replaceEditor } from "../support/hel
 // Everything dqlrs saves for a workspace is in <workspace>/.dqlrs-cache/<connection>/:
 // the table cache, local table definitions, and web query results.
 
+// Results are on disk only with --persist-results; these tests check them there.
+test.use({ persistResults: true });
+
 test.beforeEach(async ({ page, app }) => {
   await openApp(page, app);
 });

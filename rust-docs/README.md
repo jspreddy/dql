@@ -159,6 +159,12 @@ without a terminal `--yes` is required). Then it runs `git init`, copies
 `dqlrs-web/examples` (bundled into the binary without its ignored caches), and
 commits it as "Initialized dqlrs web examples".
 
+Query results (the History pane) stay in the server's memory and go when it
+exits, so no row you viewed is left on disk. `--persist-results` keeps them in
+`<workspace>/.dqlrs-cache/<connection>/results/`, sealed with the cache key,
+up to 50 per `.dql` file. Without it, startup removes results an earlier run
+left there. The table cache is kept either way.
+
 DynamoDB Local is not bundled. `--init-examples` starts it through
 [`dqlrs dynamo start`](#dynamodb-local-dqlrs-dynamo) on port 8000. With Java it
 downloads AWS's `dynamodb_local_latest.tar.gz` once into the shared folder,

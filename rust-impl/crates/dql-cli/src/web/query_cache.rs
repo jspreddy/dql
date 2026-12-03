@@ -1,10 +1,18 @@
-//! Web query results, per connection and per query file:
+//! Web query results, per connection and per query file.
+//!
+//! By default they live only in the server's memory ([`Memory`]) and go when it exits, so no row
+//! a person viewed is left on disk for another process to decrypt. See
+//! `rust-docs/security/attacks/05-result-cache-decryption.md`.
+//!
+//! With `dqlrs web --persist-results` they are files:
 //! `<workspace>/.dqlrs-cache/<sha256 of connection key>/results/<sha256 of the workspace-relative path>/`.
 //! Each `query_result_<unix-ms>.json` is one statement, sealed with AES-256-GCM.
 //! The plaintext JSON is `{ "query": "<one statement>", "result": { ... }, "success": bool }`.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +31,50 @@ const RESULTS_DIR: &str = "results";
 pub struct Store<'a> {
     pub workspace: &'a Path,
     pub connection_key: &'a str,
+    /// Where results live: this memory, or (`None`) sealed files in the workspace.
+    pub memory: Option<&'a Memory>,
+}
+
+/// Results held in memory, keyed by connection and query-file digests, then by timestamp.
+#[derive(Debug, Default)]
+pub struct Memory {
+    files: Mutex<HashMap<(String, String), BTreeMap<u128, StoredQuery>>>,
+}
+
+impl Memory {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<(String, String), BTreeMap<u128, StoredQuery>>> {
+        self.files.lock().unwrap_or_else(|err| err.into_inner())
+    }
+}
+
+/// Delete result files an earlier run left in the workspace, for every connection. Returns how
+/// many query files had results. The table cache next to them is kept.
+pub fn remove_saved(workspace: &Path) -> Result<usize, PathError> {
+    let root = workspace_cache::root(workspace);
+    let Ok(connections) = fs::read_dir(&root) else {
+        return Ok(0);
+    };
+    let mut removed = 0;
+    for connection in connections.flatten() {
+        let results = connection.path().join(RESULTS_DIR);
+        if !results.is_dir() {
+            continue;
+        }
+        removed += fs::read_dir(&results)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.path().is_dir())
+                    .count()
+            })
+            .unwrap_or(0);
+        fs::remove_dir_all(&results).map_err(|err| PathError(err.to_string()))?;
+    }
+    Ok(removed)
 }
 
 impl Store<'_> {
@@ -54,6 +106,22 @@ pub struct ListedQuery {
 }
 
 pub fn list(store: Store<'_>, relative: &str) -> Result<Vec<ListedQuery>, PathError> {
+    if let Some(memory) = store.memory {
+        let digest = path_digest(store, relative)?;
+        let connection = connection_digest(store.connection_key);
+        let files = memory.lock();
+        let entries = files.get(&(connection.clone(), digest.clone()));
+        return Ok(entries
+            .into_iter()
+            .flatten()
+            .map(|(stamp, entry)| ListedQuery {
+                id: format!("{connection}:{digest}:{stamp}"),
+                query: entry.query.clone(),
+                result: entry.result.clone(),
+                success: entry.success,
+            })
+            .collect());
+    }
     let dir = cache_dir(store, relative)?;
     let digest = dir
         .file_name()
@@ -99,6 +167,19 @@ pub fn load_by_id(store: Store<'_>, id: &str) -> Result<ListedQuery, PathError> 
     let stamp = stamp
         .parse::<u128>()
         .map_err(|_| PathError("query result is not loaded".to_string()))?;
+    if let Some(memory) = store.memory {
+        let files = memory.lock();
+        let entry = files
+            .get(&(connection.to_string(), digest.to_string()))
+            .and_then(|entries| entries.get(&stamp))
+            .ok_or_else(|| PathError("query result is not loaded".to_string()))?;
+        return Ok(ListedQuery {
+            id: id.to_string(),
+            query: entry.query.clone(),
+            result: entry.result.clone(),
+            success: entry.success,
+        });
+    }
     let path = store
         .base()
         .join(digest)
@@ -126,13 +207,30 @@ pub fn save(
     result: Value,
     success: bool,
 ) -> Result<StoredQuery, PathError> {
-    let dir = cache_dir(store, relative)?;
-    ensure_query_dirs(store, &dir)?;
     let stored = StoredQuery {
         query: query.to_string(),
         result,
         success,
     };
+    if let Some(memory) = store.memory {
+        let key = (
+            connection_digest(store.connection_key),
+            path_digest(store, relative)?,
+        );
+        let mut files = memory.lock();
+        let entries = files.entry(key).or_default();
+        let mut stamp = unix_ms();
+        while entries.contains_key(&stamp) {
+            stamp += 1;
+        }
+        entries.insert(stamp, stored.clone());
+        while entries.len() > MAX_RESULTS {
+            entries.pop_first();
+        }
+        return Ok(stored);
+    }
+    let dir = cache_dir(store, relative)?;
+    ensure_query_dirs(store, &dir)?;
     let body = serde_json::to_string(&stored).map_err(|err| PathError(err.to_string()))?;
     let mut stamp = unix_ms();
     let path = loop {
@@ -162,6 +260,14 @@ fn restrict_query_dirs(store: Store<'_>, dir: &Path) {
 }
 
 pub fn clear(store: Store<'_>, relative: &str) -> Result<(), PathError> {
+    if let Some(memory) = store.memory {
+        let key = (
+            connection_digest(store.connection_key),
+            path_digest(store, relative)?,
+        );
+        memory.lock().remove(&key);
+        return Ok(());
+    }
     let dir = cache_dir(store, relative)?;
     if dir.is_dir() {
         fs::remove_dir_all(&dir).map_err(|err| PathError(err.to_string()))?;
@@ -172,6 +278,13 @@ pub fn clear(store: Store<'_>, relative: &str) -> Result<(), PathError> {
 /// Drop every saved result for this connection in this workspace. Returns how many query
 /// files had results. Other connections' results are kept.
 pub fn clear_all(store: Store<'_>) -> Result<usize, PathError> {
+    if let Some(memory) = store.memory {
+        let connection = connection_digest(store.connection_key);
+        let mut files = memory.lock();
+        let before = files.len();
+        files.retain(|(owner, _), _| *owner != connection);
+        return Ok(before - files.len());
+    }
     let base = store.base();
     if !base.is_dir() {
         return Ok(0);
@@ -231,9 +344,12 @@ fn collect_files(node: &files::Node, paths: &mut Vec<String>) {
 }
 
 fn cache_dir(store: Store<'_>, relative: &str) -> Result<PathBuf, PathError> {
+    Ok(store.base().join(path_digest(store, relative)?))
+}
+
+fn path_digest(store: Store<'_>, relative: &str) -> Result<String, PathError> {
     let relative = files::normalized_dql(store.workspace, relative)?;
-    let digest = Sha256::digest(relative.as_bytes());
-    Ok(store.base().join(hex_encode(&digest)))
+    Ok(hex_encode(&Sha256::digest(relative.as_bytes())))
 }
 
 fn connection_digest(connection_key: &str) -> String {
@@ -305,6 +421,7 @@ mod tests {
         Store {
             workspace,
             connection_key: KEY,
+            memory: None,
         }
     }
 
@@ -525,6 +642,7 @@ mod tests {
         let aws = Store {
             workspace: root.path(),
             connection_key: "aws|us-east-1|arn:aws:iam::123456789012:user/me",
+            memory: None,
         };
         save(
             local,
@@ -612,5 +730,76 @@ mod tests {
 
     fn hides(bytes: &[u8], secret: &[u8]) -> bool {
         !bytes.windows(secret.len()).any(|window| window == secret)
+    }
+
+    #[test]
+    fn results_in_memory_never_touch_the_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("notes.dql"), "").unwrap();
+        let memory = Memory::new();
+        let local = Store {
+            memory: Some(&memory),
+            ..store(root.path())
+        };
+        let other = Store {
+            connection_key: "memory",
+            ..local
+        };
+        for index in 0..(MAX_RESULTS + 3) {
+            save(
+                local,
+                "notes.dql",
+                &format!("SCAN * FROM t{index};"),
+                json!({"rows": [{"secret": index}]}),
+                true,
+            )
+            .unwrap();
+        }
+        save(other, "notes.dql", "SCAN * FROM other;", json!({}), true).unwrap();
+        assert!(
+            !root.path().join(workspace_cache::DIR).exists(),
+            "memory results wrote to the workspace"
+        );
+        let listed = list(local, "notes.dql").unwrap();
+        assert_eq!(listed.len(), MAX_RESULTS);
+        assert_eq!(listed[0].query, "SCAN * FROM t3;");
+        assert_eq!(
+            listed.last().unwrap().query,
+            format!("SCAN * FROM t{};", MAX_RESULTS + 2)
+        );
+        let again = load_by_id(local, &listed[0].id).unwrap();
+        assert_eq!(again.result, json!({"rows": [{"secret": 3}]}));
+        // Another connection's id does not open this connection's result.
+        assert!(load_by_id(other, &listed[0].id).is_err());
+        assert_eq!(list(other, "notes.dql").unwrap().len(), 1);
+
+        clear(local, "notes.dql").unwrap();
+        assert!(list(local, "notes.dql").unwrap().is_empty());
+        assert_eq!(clear_all(other).unwrap(), 1);
+        assert!(list(other, "notes.dql").unwrap().is_empty());
+    }
+
+    #[test]
+    fn saved_results_from_an_earlier_run_are_removed_and_the_table_cache_kept() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("notes.dql"), "").unwrap();
+        let disk = store(root.path());
+        save(
+            disk,
+            "notes.dql",
+            "SCAN * FROM t;",
+            json!({"rows": []}),
+            true,
+        )
+        .unwrap();
+        let tables = workspace_cache::connection_dir(root.path(), KEY).join("tables");
+        fs::create_dir_all(&tables).unwrap();
+        assert_eq!(remove_saved(root.path()).unwrap(), 1);
+        assert!(list(disk, "notes.dql").unwrap().is_empty());
+        assert!(!disk.base().exists());
+        assert!(tables.is_dir());
+        assert_eq!(remove_saved(root.path()).unwrap(), 0);
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(remove_saved(empty.path()).unwrap(), 0);
     }
 }
