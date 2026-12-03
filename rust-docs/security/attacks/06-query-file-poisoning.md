@@ -1,5 +1,14 @@
 # 06. Query-file poisoning: agent-written `.dql` files the person runs
 
+> **Status: partly fixed** by [`06-fix`](../attack-fixes/06-fix-panel-only-grants-confined-paths-and-revisions.md).
+> In `dqlrs web`, a run that contains `GRANT MCP READ` stops before anything runs and the
+> browser asks, naming the tables; only the browser session can confirm. `SAVE`, `LOAD`, and
+> `CREATE LOCALTABLE` paths must stay inside `--dir`: absolute paths, `..` above it, hidden and
+> tool folders, and symlinks out of it are refused. **Still open:** destructive statements run
+> without a prompt, the Run folder dialog shows no statements, file revisions are not pinned
+> between review and run, agent edits are not marked, and the REPL, `-c`, and notebook keep
+> accepting `GRANT` and any path. Refilling an already-granted table is 08.
+
 **Severity:** High. **Found by:** both; Run folder and the revision race by Cursor. **Needs:** only
 the MCP file tools, which agents are allowed, and the person pressing Run. **Under `aws-vault
 exec`:** unchanged; the person's `dqlrs` runs the file with the person's credentials.
