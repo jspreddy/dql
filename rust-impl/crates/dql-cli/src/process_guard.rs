@@ -23,6 +23,16 @@ pub const AWS_SECRET_VARS: &[&str] = &[
     "AWS_VAULT_PASS_PASSWORD",
 ];
 
+/// Variables that make a child load code it did not ask for (attack 16).
+const LOADER_VARS: &[&str] = &[
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+];
+
 /// Make this process non-dumpable and turn core dumps off. On Linux, `/proc/<pid>/environ`,
 /// `mem`, and `fd` then belong to root, and the same user cannot attach a debugger. Call it once,
 /// at startup.
@@ -57,10 +67,55 @@ pub fn dumpable() -> Option<bool> {
 /// notebook's setup steps.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
-    for name in AWS_SECRET_VARS {
+    for name in AWS_SECRET_VARS.iter().chain(LOADER_VARS) {
         command.env_remove(name);
     }
     command
+}
+
+/// A clean command for a base system tool (`ps`, `kill`, `tar`, `curl`), run from `/usr/bin` or
+/// `/bin` rather than whatever `PATH` finds first, so a planted copy is not run (attack 16).
+pub fn system_command(name: &str) -> Command {
+    command(system_path(name))
+}
+
+fn system_path(name: &str) -> std::path::PathBuf {
+    #[cfg(unix)]
+    for dir in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+        let path = std::path::Path::new(dir).join(name);
+        if path.is_file() {
+            return path;
+        }
+    }
+    std::path::PathBuf::from(name)
+}
+
+/// Whether the running `dqlrs`, or the folder it is in, can be changed by this non-root user.
+/// Anything running as the user could then replace it before the next `aws-vault exec`.
+pub fn exe_writable() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: geteuid takes no arguments.
+        if unsafe { libc::geteuid() } == 0 {
+            return false;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let writable = |path: &std::path::Path| {
+            use std::os::unix::ffi::OsStrExt;
+            let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+                return false;
+            };
+            // SAFETY: access reads a NUL-terminated path.
+            unsafe { libc::access(c_path.as_ptr(), libc::W_OK) == 0 }
+        };
+        writable(&exe) || exe.parent().is_some_and(writable)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -78,6 +133,7 @@ mod tests {
         for name in AWS_SECRET_VARS {
             assert!(removed.iter().any(|seen| seen == name), "{name}");
         }
+        assert!(removed.iter().any(|seen| seen == "LD_PRELOAD"));
         assert!(!removed.iter().any(|seen| seen == "AWS_REGION"));
     }
 
@@ -98,6 +154,21 @@ mod tests {
         assert_eq!(limit.rlim_cur, 0);
         // The process can still read its own /proc entries.
         assert!(std::env::current_exe().is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn system_tools_come_from_system_folders() {
+        let ps = system_path("ps");
+        assert!(
+            ps.starts_with("/usr/bin") || ps.starts_with("/bin"),
+            "{}",
+            ps.display()
+        );
+        assert_eq!(
+            system_path("no-such-tool-dqlrs"),
+            std::path::PathBuf::from("no-such-tool-dqlrs")
+        );
     }
 
     #[cfg(unix)]

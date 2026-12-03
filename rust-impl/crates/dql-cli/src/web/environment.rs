@@ -169,6 +169,8 @@ pub struct CredentialPlaces {
     pub ecs_server: bool,
     /// Seconds until `AWS_CREDENTIAL_EXPIRATION`, when it is set and readable.
     pub expires_in: Option<i64>,
+    /// The running `dqlrs`, or its folder, is writable by this non-root user (attack 16).
+    pub exe_writable: bool,
 }
 
 impl CredentialPlaces {
@@ -204,6 +206,7 @@ impl CredentialPlaces {
             expires_in: nonempty("AWS_CREDENTIAL_EXPIRATION")
                 .and_then(|text| unix_seconds(&text))
                 .map(|at| at - now),
+            exe_writable: crate::process_guard::exe_writable(),
         }
     }
 }
@@ -258,6 +261,12 @@ pub fn credential_exposure(places: &CredentialPlaces) -> Vec<Exposure> {
         found.push(Exposure {
             kind: "long_session",
             detail: "This aws-vault session lasts more than an hour; anything that reads it can use it that long. Use a shorter --duration.".to_string(),
+        });
+    }
+    if places.exe_writable {
+        found.push(Exposure {
+            kind: "binary_writable",
+            detail: "This dqlrs, or the folder it is in, can be changed by your user, so a program you run could replace it before the next aws-vault exec. Install dqlrs in a root-owned folder such as /usr/local/bin and call it by full path.".to_string(),
         });
     }
     if let Some(config) = &places.config_file {
@@ -366,6 +375,7 @@ mod tests {
             vault_passphrase: false,
             ecs_server: false,
             expires_in: None,
+            exe_writable: false,
         }
     }
 
@@ -516,6 +526,9 @@ mod tests {
         let mut long = vaulted.clone();
         long.expires_in = Some(8 * 3600);
         assert_eq!(kinds(&long), ["long_session"]);
+        let mut replaceable = vaulted.clone();
+        replaceable.exe_writable = true;
+        assert_eq!(kinds(&replaceable), ["binary_writable"]);
         let mut passphrase = vaulted.clone();
         passphrase.vault_passphrase = true;
         assert_eq!(kinds(&passphrase), ["vault_passphrase"]);
