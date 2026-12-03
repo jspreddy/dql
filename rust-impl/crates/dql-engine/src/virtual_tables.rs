@@ -77,6 +77,10 @@ struct VirtualTable {
 struct Grant {
     generation: u64,
     granted_at: String,
+    /// Rows and fingerprint when granted. A granted table refuses writes; the fingerprint
+    /// catches a write path that skips that check (attack 08).
+    rows: usize,
+    fingerprint: Option<u64>,
 }
 
 /// One column of a granted temp table.
@@ -379,6 +383,8 @@ impl VirtualCatalog {
                 Grant {
                     generation,
                     granted_at: rfc3339_now(),
+                    rows,
+                    fingerprint: self.memory.table_fingerprint(name),
                 },
             );
         }
@@ -487,11 +493,12 @@ impl VirtualCatalog {
         };
         self.tables.get(name).is_some_and(|table| {
             table.kind == TableKind::Temp && table.generation == grant.generation
-        })
+        }) && self.memory.table_fingerprint(name) == grant.fingerprint
     }
 
     fn grant_info(&self, name: &str) -> Option<GrantInfo> {
-        let granted_at = self.grants.get(name)?.granted_at.clone();
+        let grant = self.grants.get(name)?;
+        let granted_at = grant.granted_at.clone();
         let table = self.tables.get(name)?;
         let query = table
             .query_text
@@ -521,7 +528,7 @@ impl VirtualCatalog {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let rows = self.item_count(name);
+        let rows = grant.rows;
         Some(GrantInfo {
             name: name.to_string(),
             rows,
@@ -610,6 +617,12 @@ impl VirtualCatalog {
         if self.kind(table) == Some(TableKind::Local) {
             return Err(EngineError::Runtime(format!(
                 "local table '{table}' is read from its file"
+            )));
+        }
+        // What the person granted is what the agent reads (attack 08).
+        if self.grant_live(table) {
+            return Err(EngineError::Runtime(format!(
+                "Temp table '{table}' is granted to MCP and cannot change. REVOKE MCP READ ON TEMPTABLE {table} first."
             )));
         }
         Ok(())

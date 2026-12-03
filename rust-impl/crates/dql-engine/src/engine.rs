@@ -4003,6 +4003,55 @@ mod tests {
     }
 
     #[test]
+    fn a_granted_temp_table_cannot_change() {
+        // Attack 08: rows written after the grant must not reach the agent.
+        let dir = std::env::temp_dir().join(format!("dqlrs-frozen-grant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stage = dir.join("stage.json");
+        let mut engine = Engine::new(MemoryBackend::new());
+        engine
+            .execute(&format!(
+                "CREATE TABLE src (id STRING HASH KEY);
+                 INSERT INTO src (id) VALUES ('public'), ('secret');
+                 CREATE TEMPTABLE t AS (SELECT * FROM src WHERE id = 'public');
+                 GRANT MCP READ ON TEMPTABLE t;
+                 SELECT * FROM src WHERE id = 'secret' SAVE '{}';",
+                stage.display()
+            ))
+            .unwrap();
+        for write in [
+            "INSERT INTO t (id) VALUES ('added-after-grant')".to_string(),
+            "UPDATE t SET note = 'x' WHERE id = 'public'".to_string(),
+            "DELETE FROM t WHERE id = 'public'".to_string(),
+            format!("LOAD '{}' INTO t", stage.display()),
+        ] {
+            let err = engine.execute(&write).unwrap_err().to_string();
+            assert!(err.contains("granted to MCP"), "{write}: {err}");
+            assert!(
+                err.contains("REVOKE MCP READ ON TEMPTABLE t"),
+                "{write}: {err}"
+            );
+        }
+        let page = engine.read_granted_table("t", 10, 0, None).unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(
+            page.rows[0].get("id"),
+            Some(&Value::String("public".to_string()))
+        );
+
+        // After a revoke the table is the person's to change again, and a new grant covers
+        // what it holds then.
+        engine.execute("REVOKE MCP READ ON TEMPTABLE t").unwrap();
+        engine
+            .execute("INSERT INTO t (id) VALUES ('added')")
+            .unwrap();
+        let regranted = status(engine.execute("GRANT MCP READ ON TEMPTABLE t").unwrap());
+        assert!(regranted.contains("(2 rows)"), "{regranted}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn mcp_grants_follow_the_temp_table_not_the_name() {
         let dir = std::env::temp_dir().join(format!("dqlrs-mcp-grants-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

@@ -2,7 +2,22 @@
 
 Addresses [`../attacks/08-granted-table-changes-after-grant.md`](../attacks/08-granted-table-changes-after-grant.md).
 
-## Goal
+## Status: implemented
+
+`dql-engine/src/virtual_tables.rs` and `dql-engine/src/memory.rs`, with a test in
+`dql-engine/src/engine.rs`. What shipped:
+
+- **Writes are refused.** `ensure_mutable` refuses every write to a temp table with a live grant,
+  with "Temp table '<name>' is granted to MCP and cannot change. REVOKE MCP READ ON TEMPTABLE
+  <name> first." This covers `INSERT`, `LOAD … INTO`, `UPDATE`, and `DELETE`.
+- **What was granted is recorded.** A grant stores the row count and a fingerprint of the rows,
+  in order. A grant is live only while the fingerprint matches, so a write path that skips the
+  check ends the grant instead of leaking rows. The fingerprint is a process-local hash, not a
+  cryptographic digest: it guards against bugs in dqlrs, not against code that edits memory.
+- **The row count shown is the one granted.** `SHOW MCP GRANTS` and `list_granted_tables` report
+  it; since the table cannot change, it is also the current count.
+
+
 
 What the person granted is exactly what the agent can read. No `INSERT`, `LOAD … INTO`, `UPDATE`,
 or `DELETE` may change a granted temp table without the grant ending.

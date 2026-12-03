@@ -44,6 +44,18 @@ impl MemoryBackend {
             .collect();
         Some((rows, total))
     }
+
+    /// A fingerprint of a table's rows, in order. `None` when the table is absent. Used to
+    /// notice a granted temp table that changed by any path (attack 08).
+    pub fn table_fingerprint(&self, table: &str) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let table = self.tables.get(table)?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for item in &table.items {
+            format!("{item:?}").hash(&mut hasher);
+        }
+        Some(hasher.finish())
+    }
 }
 
 impl DynamoBackend for MemoryBackend {
