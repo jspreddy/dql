@@ -2,7 +2,28 @@
 
 Addresses [`../attacks/09-grant-preview-and-classifier-gaps.md`](../attacks/09-grant-preview-and-classifier-gaps.md).
 
-## Goal
+## Status: implemented (sections 1 and 3, part of 2)
+
+`web/server.rs` (`run_access`, `REQUEST_ROW_CAP`), `web/access.rs` (`refuse`),
+`web/classify.rs`, and the grant panel in `dqlrs-web/static/app.js`, with tests in
+`web/server.rs`, `web/classify.rs`, and `playwright/tests/mcp-grants.spec.js`. What shipped:
+
+- **A cap.** A result over 1,000 rows is refused: the temp table is dropped, the panel shows the
+  reason, and the agent's `request_access` answer is `denied` with `reason` ("Ask for a narrower
+  query"). Nothing past the cap can be granted.
+- **Every row classified and shown.** The classifier scans the whole table, and the panel gets
+  every row in a scrolling box with "All N rows the grant covers".
+- **A trailing comment.** `CREATE TEMPTABLE … AS (<query>\n)` keeps a `--` comment from hiding
+  the `)`.
+- **Binary and encoded values.** Binary values are checked as UTF-8 text and, when the text is
+  base64, as the decoded text. Strings that are base64 are decoded and checked too. Binary
+  attributes and long key-like strings are listed as "Check by eye", and the panel shows the note
+  as a warning.
+- **Not done.** Grant is not disabled until the person scrolls to the end (section 2), and the
+  query is still passed as text rather than built from the parsed statement. `07-fix` already
+  checks that it is one `SELECT` or `SCAN`.
+
+
 
 The rows the classifier scanned, the rows the person can see, and the rows the agent can read are
 the same set, and nothing in that set skips classification.
