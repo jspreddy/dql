@@ -3,7 +3,6 @@
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 include!(concat!(env!("OUT_DIR"), "/embedded_notebook.rs"));
 
@@ -188,7 +187,7 @@ pub fn install_kernel_into_site_packages(python: &Path, data_dir: &Path) -> colo
          \x20       pathlib.Path(sysconfig.get_path(key), name).unlink(missing_ok=True)\n\
          print(dest)\n"
     );
-    let output = Command::new(python)
+    let output = crate::process_guard::command(python)
         .args(["-c", &code])
         .output()
         .map_err(|err| color_eyre::eyre::eyre!("python copy kernel: {err}"))?;
@@ -204,6 +203,7 @@ pub fn install_kernel_into_site_packages(python: &Path, data_dir: &Path) -> colo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use tempfile::TempDir;
 
     #[test]

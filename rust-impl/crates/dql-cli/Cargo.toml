@@ -41,6 +41,9 @@ shell-words.workspace = true
 strip-ansi-escapes = "0.2.1"
 zeroize = "1.9"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

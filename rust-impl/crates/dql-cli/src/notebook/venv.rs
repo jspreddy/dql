@@ -2,7 +2,6 @@
 
 use color_eyre::eyre::{bail, eyre, WrapErr};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub fn python_bin(data_dir: &Path) -> PathBuf {
     data_dir.join("venv/bin/python")
@@ -37,7 +36,7 @@ pub fn ensure_jupyter(data_dir: &Path) -> color_eyre::Result<PathBuf> {
 }
 
 fn jupyter_import_ok(python: &Path) -> bool {
-    Command::new(python)
+    crate::process_guard::command(python)
         .args(["-c", "import jupyterlab, ipykernel, jupyter_client"])
         .status()
         .map(|status| status.success())
@@ -48,7 +47,7 @@ fn fs_create_venv(data_dir: &Path) -> color_eyre::Result<()> {
     std::fs::create_dir_all(data_dir)?;
     let venv = data_dir.join("venv");
     if let Some(uv) = find_on_path("uv") {
-        let mut cmd = Command::new(uv);
+        let mut cmd = crate::process_guard::command(uv);
         cmd.args([
             "venv",
             "--no-project",
@@ -77,7 +76,7 @@ fn fs_create_venv(data_dir: &Path) -> color_eyre::Result<()> {
              or install Python 3.11 and retry."
         )
     })?;
-    let status = Command::new(&python)
+    let status = crate::process_guard::command(&python)
         .args(["-m", "venv"])
         .arg(&venv)
         .status()
@@ -93,7 +92,7 @@ fn fs_create_venv(data_dir: &Path) -> color_eyre::Result<()> {
 
 fn install_packages(python: &Path) -> color_eyre::Result<()> {
     if let Some(uv) = find_on_path("uv") {
-        let status = Command::new(uv)
+        let status = crate::process_guard::command(uv)
             .args(["pip", "install", "--python"])
             .arg(python)
             .args(["jupyterlab>=4.6.4,<5", "ipykernel>=6.29"])
@@ -116,7 +115,7 @@ fn install_packages(python: &Path) -> color_eyre::Result<()> {
             ))
         );
     }
-    let status = Command::new(python)
+    let status = crate::process_guard::command(python)
         .args([
             "-m",
             "pip",
@@ -154,7 +153,7 @@ fn find_python() -> Option<PathBuf> {
 }
 
 fn python_supported(python: &Path) -> bool {
-    Command::new(python)
+    crate::process_guard::command(python)
         .args([
             "-c",
             "import sys; raise SystemExit(0 if sys.version_info[:2] >= (3, 10) else 1)",
