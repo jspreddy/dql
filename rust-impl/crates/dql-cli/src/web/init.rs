@@ -7,7 +7,6 @@
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use color_eyre::eyre::{bail, eyre, WrapErr};
 use include_dir::{include_dir, Dir};
@@ -139,7 +138,7 @@ pub(crate) struct GitInfo {
 /// git must run, and it must know the author and committer (user.name and user.email, or the
 /// GIT_* variables), so the commit cannot fail halfway.
 pub(crate) fn check_git() -> color_eyre::Result<GitInfo> {
-    let version = match Command::new("git").arg("--version").output() {
+    let version = match crate::process_guard::command("git").arg("--version").output() {
         Ok(output) if output.status.success() => {
             let text = String::from_utf8_lossy(&output.stdout);
             text.trim().replacen("git version", "git", 1)
@@ -148,7 +147,7 @@ pub(crate) fn check_git() -> color_eyre::Result<GitInfo> {
     };
     let mut identity = String::new();
     for ident in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
-        let output = Command::new("git")
+        let output = crate::process_guard::command("git")
             .args(["var", ident])
             .output()
             .wrap_err("run git var")?;
@@ -223,7 +222,7 @@ pub(crate) fn initialize(dir: &Path, progress: &Progress) -> color_eyre::Result<
     progress.step("Committing", |_| {
         git(dir, &["add", "-A"])?;
         git(dir, &["commit", "-q", "-m", COMMIT_MESSAGE])?;
-        let head = Command::new("git")
+        let head = crate::process_guard::command("git")
             .arg("-C")
             .arg(dir)
             .args(["rev-parse", "--short", "HEAD"])
@@ -306,7 +305,7 @@ pub(crate) fn example_file_count() -> usize {
 }
 
 fn git(dir: &Path, args: &[&str]) -> color_eyre::Result<()> {
-    let status = Command::new("git")
+    let status = crate::process_guard::command("git")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -325,6 +324,7 @@ fn git(dir: &Path, args: &[&str]) -> color_eyre::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("dqlrs-init-{name}-{}", std::process::id()));

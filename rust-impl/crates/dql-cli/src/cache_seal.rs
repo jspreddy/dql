@@ -590,7 +590,7 @@ fn secret_tool() -> Option<PathBuf> {
 
 fn secret_tool_command() -> Result<Command, String> {
     secret_tool()
-        .map(Command::new)
+        .map(crate::process_guard::command)
         .ok_or_else(|| "secret-tool is not installed in a system folder".to_string())
 }
 
@@ -656,7 +656,7 @@ fn keychain_unavailable(err: &str) -> bool {
 }
 
 fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String> {
-    let mut cmd = Command::new(SECURITY_TOOL);
+    let mut cmd = crate::process_guard::command(SECURITY_TOOL);
     cmd.args([
         "find-generic-password",
         "-s",
@@ -683,7 +683,7 @@ fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, S
 
 fn keychain_store(service: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), String> {
     let hex = Zeroizing::new(encode_hex(key));
-    let mut cmd = Command::new(SECURITY_TOOL);
+    let mut cmd = crate::process_guard::command(SECURITY_TOOL);
     cmd.args([
         "add-generic-password",
         "-U",
@@ -704,7 +704,7 @@ fn keychain_store(service: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), 
 }
 
 fn keychain_delete(service: &str) -> Result<(), String> {
-    let mut cmd = Command::new(SECURITY_TOOL);
+    let mut cmd = crate::process_guard::command(SECURITY_TOOL);
     cmd.args([
         "delete-generic-password",
         "-s",

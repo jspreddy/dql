@@ -1,5 +1,14 @@
 # 14. AWS credentials in the `dqlrs` process environment
 
+> **Status: partly fixed** by [`14-fix`](../attack-fixes/14-fix-non-dumpable-process-and-scrubbed-env.md).
+> On Linux, `dqlrs` makes itself non-dumpable at startup, so `/proc/<pid>/environ` and `mem`
+> belong to root and the same user cannot attach a debugger. Core dumps are off on Unix. Children
+> that do not call AWS (DynamoDB Local, Docker, git, the key-store tools, the editor, and the
+> notebook's setup steps) start without `AWS_*` credentials, so a Java server left running no
+> longer holds them. **Still open:** JupyterLab and its kernels inherit the credentials, and
+> `dqlrs` keeps them in its own environment. macOS has no equivalent here: `PT_DENY_ATTACH` was
+> left out until its effect on `ps -E` is checked.
+
 **Severity:** Critical on Linux. **Found by:** both; reproduced by Claude. **Needs:** a shell as the
 person's OS user, while an `aws-vault exec`'d `dqlrs` runs. **Under `aws-vault exec`:** this is
 where the credentials are.
