@@ -1,5 +1,13 @@
 # 15. The agent runs `aws-vault` itself
 
+> **Status: mitigated, not fixable in `dqlrs`** by
+> [`15-fix`](../attack-fixes/15-fix-preflight-vault-warnings-and-session-checks.md). Against live
+> AWS, `dqlrs web` prints, and the MCP menu shows, the settings under which `aws-vault` answers
+> an agent too: an aws-vault passphrase in the environment, `--ec2-server`, a session longer than
+> an hour, and `credential_process` in `~/.aws/config`. Children of `dqlrs` do not get the
+> passphrase variables. Whether `aws-vault` asks the person is still up to its backend and
+> profile settings, listed below.
+
 **Severity:** Critical when `aws-vault` answers without a person; blocked when every use needs one.
 **Found by:** both. **Needs:** a shell as the person's OS user. **Under `aws-vault exec`:** this is
 the `aws-vault` side of the same setup.

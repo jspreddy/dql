@@ -18,6 +18,9 @@ pub const AWS_SECRET_VARS: &[&str] = &[
     "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
     "AWS_CONTAINER_AUTHORIZATION_TOKEN",
     "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+    // aws-vault's passphrases unlock the vault itself (attack 15).
+    "AWS_VAULT_FILE_PASSPHRASE",
+    "AWS_VAULT_PASS_PASSWORD",
 ];
 
 /// Make this process non-dumpable and turn core dumps off. On Linux, `/proc/<pid>/environ`,
