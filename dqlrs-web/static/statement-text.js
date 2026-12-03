@@ -9,8 +9,8 @@ export function statementCode(statement) {
 export function isSaveStatement(statement) {
   const text = String(statement || "")
     .replace(/--[^\n]*/g, " ")
-    .replace(/'(?:[^']|\\')*'/g, " '' ")
-    .replace(/"(?:[^"]|\\")*"/g, ' "" ');
+    .replace(/'(?:[^'\\]|\\.)*'/g, " '' ")
+    .replace(/"(?:[^"\\]|\\.)*"/g, ' "" ');
   return /\bsave\s+(?:''|""|[^\s=;]+)/i.test(text);
 }
 

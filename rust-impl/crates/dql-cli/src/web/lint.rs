@@ -1155,79 +1155,23 @@ fn utf16_index(text: &str, byte: usize) -> usize {
     text[..byte].chars().map(char::len_utf16).sum()
 }
 
+/// Split by `dql_parser::split_spans`, so lint sees the statements the runner runs (attack 07).
 fn statement_spans(text: &str) -> Vec<Span> {
     let mut spans = Vec::new();
-    let mut buf_start_utf16 = 0usize;
-    let mut buf_start_byte = 0usize;
-    let mut utf16 = 0usize;
-    let mut quote: Option<char> = None;
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let mut index = 0usize;
-    while index < chars.len() {
-        let (char_byte, ch) = chars[index];
-        let next = chars.get(index + 1).map(|(_, ch)| *ch);
-        if quote.is_none() && ch == '-' && next == Some('-') {
-            utf16 += ch.len_utf16();
-            index += 1;
-            if let Some((_, next_ch)) = chars.get(index) {
-                utf16 += next_ch.len_utf16();
-            }
-            index += 1;
-            while index < chars.len() && chars[index].1 != '\n' {
-                utf16 += chars[index].1.len_utf16();
-                index += 1;
-            }
-            continue;
-        }
-        if let Some(open) = quote {
-            utf16 += ch.len_utf16();
-            if ch == open {
-                let escaped = index > 0 && chars[index - 1].1 == '\\';
-                if !escaped {
-                    quote = None;
-                }
-            }
-            index += 1;
-            continue;
-        }
-        if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-            utf16 += ch.len_utf16();
-            index += 1;
-            continue;
-        }
-        if ch == ';' {
-            let end_utf16 = utf16 + ch.len_utf16();
-            let end_byte = char_byte + ch.len_utf8();
-            push_span(
-                text,
-                &mut spans,
-                buf_start_byte,
-                end_byte,
-                buf_start_utf16,
-                end_utf16,
-                true,
-            );
-            buf_start_utf16 = end_utf16;
-            buf_start_byte = end_byte;
-            utf16 = end_utf16;
-            index += 1;
-            continue;
-        }
-        utf16 += ch.len_utf16();
-        index += 1;
+    for range in dql_parser::split_spans(text) {
+        let closed = text[range.clone()].ends_with(';');
+        let from_utf16 = utf16_index(text, range.start);
+        let to_utf16 = utf16_index(text, range.end);
+        push_span(
+            text,
+            &mut spans,
+            range.start,
+            range.end,
+            from_utf16,
+            to_utf16,
+            closed,
+        );
     }
-    let end_byte = text.len();
-    let end_utf16 = utf16_len(text);
-    push_span(
-        text,
-        &mut spans,
-        buf_start_byte,
-        end_byte,
-        buf_start_utf16,
-        end_utf16,
-        false,
-    );
     spans
 }
 
