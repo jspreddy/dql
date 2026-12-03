@@ -1,5 +1,13 @@
 # 09. The grant panel shows 20 rows and classifies 1,000; the grant covers all
 
+> **Status: fixed for rows past the preview; classification improved** by
+> [`09-fix`](../attack-fixes/09-fix-grant-only-what-was-classified-and-shown.md). One
+> `request_access` covers at most 1,000 rows. A larger result is refused with the reason, and
+> its temp table is dropped. The classifier scans every row, and the panel shows every row,
+> scrolling. Binary values are read as text and as base64, base64 in strings is decoded, and
+> binary attributes and long key-like strings are named for a look by eye. **Still open:**
+> classification is heuristic, and Grant does not wait until the person has scrolled to the end.
+
 **Severity:** High. **Found by:** Cursor. **Needs:** only MCP (`request_access`,
 `read_granted_table`) and a person who grants what the panel shows. **Under `aws-vault exec`:**
 unchanged.
