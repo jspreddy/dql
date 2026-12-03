@@ -8,6 +8,21 @@ Keep `dqlrs`-managed DynamoDB Local off LAN interfaces, keep its SQLite database
 records out of the workspace and unreadable to other users, and prevent dummy `AWS_ACCESS_KEY_ID`
 values from reaching the person's local tables.
 
+## Status: partly implemented
+
+`dynamo.rs` (`generated_compose`, `write_record`, `start_java`, `private_dir`, `private_file`)
+and `dqlrs-web/examples/docker-compose.yml`, with tests in `dynamo.rs` and
+`web/dynamodb_local.rs`. What shipped:
+
+- `"127.0.0.1:<port>:8000"` in the compose file `dqlrs dynamo start --docker` writes and in the
+  bundled examples' compose file.
+- `instances/` is `0700`. `<port>.json` is written with `write_private` (`0600`), and `<port>.log`
+  is created `0600`.
+- The Java `-dbPath` folder is created or tightened to `0700`.
+- `SKIP_DIRS` already names `.dynamodb-local` (fixed with `02-fix`).
+- **Not done.** Moving `-dbPath` out of the workspace or defaulting to `-inMemory`. DynamoDB
+  Local's lack of authentication is outside dqlrs; keeping agents off the port needs isolation.
+
 ## Proposed change
 
 ### 1. Bind Docker ports to `127.0.0.1` (`dynamo.rs:686`, `dqlrs-web/examples/docker-compose.yml:13`)
