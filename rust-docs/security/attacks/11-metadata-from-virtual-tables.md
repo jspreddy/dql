@@ -1,5 +1,12 @@
 # 11. Virtual-table metadata comes from the rows
 
+> **Status: fixed for listings and describes** by
+> [`11-fix`](../attack-fixes/11-fix-hide-ungranted-virtual-tables-from-mcp.md). MCP's
+> `list_tables` leaves out ungranted temp tables, and `describe_tables` answers "not found" for
+> them. Local tables show their keys only: no row-derived attributes and no schema. **Still
+> open:** `lint_query` and `global_search` on `/mcp` still see temp and local tables, and a
+> describe of a local table still reloads its file.
+
 **Severity:** Low. **Found by:** Cursor. **Needs:** only MCP (`list_tables`,
 `describe_tables`). **Under `aws-vault exec`:** unchanged.
 
