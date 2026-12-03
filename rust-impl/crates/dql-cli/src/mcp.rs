@@ -215,7 +215,20 @@ fn global_search(
 fn list_tables(session: &mut Session, arguments: &Value) -> Result<Value, ToolError> {
     let pattern = optional_str(arguments, "pattern").unwrap_or("");
     let refresh = optional_bool(arguments, "refresh");
-    let listed = web_table_list(session, pattern, refresh, false).map_err(ToolError::new)?;
+    let mut listed = web_table_list(session, pattern, refresh, false).map_err(ToolError::new)?;
+    // Attack 11: the person's ungranted temp tables are their scratch work, and local tables'
+    // columns come from the file's rows. Agents see neither.
+    listed
+        .tables
+        .retain(|table| table.kind != "temp" || table.granted);
+    for table in &mut listed.tables {
+        if table.kind == "local" {
+            let keys: Vec<&str> = table.keys.iter().map(|key| key.name.as_str()).collect();
+            table
+                .attributes
+                .retain(|attribute| keys.contains(&attribute.name.as_str()));
+        }
+    }
     serde_json::to_value(listed).map_err(|err| ToolError::new(err.to_string()))
 }
 
@@ -233,6 +246,11 @@ fn describe_tables(session: &mut Session, arguments: &Value) -> Result<Value, To
 }
 
 fn describe_one(session: &mut Session, name: &str, refresh: bool) -> Value {
+    // An ungranted temp table reads as missing, so names cannot be probed (attack 11).
+    if session.engine.is_temp_table(name) && !session.engine.temp_table_granted(name) {
+        return json!({ "name": name, "error": format!("table {name} not found") });
+    }
+    let local = session.engine.table_kind_name(name) == "local";
     match session.engine.describe(name, refresh) {
         Ok(Some(meta)) => {
             let from_cache = session.engine.last_read_from_cache();
@@ -256,12 +274,28 @@ fn describe_one(session: &mut Session, name: &str, refresh: bool) -> Value {
                     })
                 }))
                 .collect::<Vec<_>>();
+            // A local table's columns come from its file's rows; agents get its keys only.
+            let attributes = meta
+                .attrs
+                .keys()
+                .filter(|attribute| {
+                    !local
+                        || **attribute == meta.hash_key
+                        || Some(attribute.as_str()) == meta.range_key.as_deref()
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let schema = if local {
+                json!("not shown for local tables")
+            } else {
+                json!(meta.schema_dql())
+            };
             let mut described = json!({
                 "name": meta.name,
-                "schema": meta.schema_dql(),
+                "schema": schema,
                 "hashKey": meta.hash_key,
                 "rangeKey": meta.range_key,
-                "attributes": meta.attrs.keys().cloned().collect::<Vec<_>>(),
+                "attributes": attributes,
                 "indexes": indexes,
                 "status": status_name(meta.status),
                 "fromCache": from_cache,
@@ -1372,6 +1406,60 @@ DROP TABLE other;
         assert!(text.contains("\"8000\""));
         assert!(text.contains("\"us-west-1\""));
         assert!(!text.contains("DQL_BACKEND"));
+    }
+
+    #[test]
+    fn ungranted_temp_tables_and_local_columns_stay_hidden() {
+        // Attack 11: scratch tables and local-file columns come from data nobody granted.
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("people.csv");
+        std::fs::write(&csv, "id,csv_hidden_col\na,secret\n").unwrap();
+        let mut server = server(dir.path());
+        init(&mut server);
+        server
+            .session
+            .engine
+            .execute_script(&format!(
+                "CREATE TABLE orders (id STRING HASH KEY, status STRING);
+                 INSERT INTO orders (id, status) VALUES ('1', 'late');
+                 CREATE TEMPTABLE scratch_for_acme AS (SCAN * FROM orders);
+                 CREATE TEMPTABLE shared AS (SCAN * FROM orders);
+                 GRANT MCP READ ON TEMPTABLE shared;
+                 CREATE LOCALTABLE people AS '{}';",
+                csv.display()
+            ))
+            .unwrap();
+        let listed = tool_body(&rpc(
+            &mut server,
+            2,
+            "tools/call",
+            json!({"name": "list_tables", "arguments": {}}),
+        ))
+        .to_string();
+        assert!(!listed.contains("scratch_for_acme"), "{listed}");
+        assert!(listed.contains("shared"), "{listed}");
+        assert!(listed.contains("people"), "{listed}");
+        assert!(!listed.contains("csv_hidden_col"), "{listed}");
+
+        let described = tool_body(&rpc(
+            &mut server,
+            3,
+            "tools/call",
+            json!({"name": "describe_tables", "arguments": {"tables": ["scratch_for_acme", "people", "shared"]}}),
+        ));
+        let tables = described["tables"].as_array().unwrap();
+        assert_eq!(tables[0]["error"], "table scratch_for_acme not found");
+        assert_eq!(tables[1]["schema"], "not shown for local tables");
+        assert!(
+            !tables[1].to_string().contains("csv_hidden_col"),
+            "{}",
+            tables[1]
+        );
+        assert!(
+            tables[2]["attributes"].to_string().contains("status"),
+            "{}",
+            tables[2]
+        );
     }
 
     #[test]
