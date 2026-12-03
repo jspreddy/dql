@@ -834,7 +834,7 @@ impl<B: DynamoBackend> Engine<B> {
     ) -> Result<StatementResult, EngineError> {
         self.record("create_table", name);
         let taken = self.table_exists(name)?;
-        let path = self.file_base.resolve(path);
+        let path = self.file_base.resolve(path).map_err(EngineError::Runtime)?;
         let message = self
             .virtual_tables
             .create_local(name, &path, if_not_exists, taken)?;
@@ -1344,7 +1344,10 @@ impl<B: DynamoBackend> Engine<B> {
             return Ok(());
         };
         validate_save_path(
-            &self.file_base.resolve(filename),
+            &self
+                .file_base
+                .resolve(filename)
+                .map_err(EngineError::Runtime)?,
             options.save_create_parents,
         )
         .map_err(EngineError::Runtime)
@@ -1364,7 +1367,10 @@ impl<B: DynamoBackend> Engine<B> {
             ));
         };
         let count = save_items(
-            &self.file_base.resolve(filename),
+            &self
+                .file_base
+                .resolve(filename)
+                .map_err(EngineError::Runtime)?,
             &items,
             options.save_create_parents,
         )
@@ -1562,7 +1568,7 @@ impl<B: DynamoBackend> Engine<B> {
 
     fn load(&mut self, file: &str, table: &str) -> Result<StatementResult, EngineError> {
         self.record("batch_write_item", table);
-        let path = self.file_base.resolve(file);
+        let path = self.file_base.resolve(file).map_err(EngineError::Runtime)?;
         let items =
             load_items_from_file(&path).map_err(|err| EngineError::Runtime(err.to_string()))?;
         let response = self.write_items(table, items)?;

@@ -4910,12 +4910,7 @@ async function runDocuments(documents, hooks = {}) {
       const results = [];
       active = { doc, results };
       hooks.fileStart?.(doc);
-      const response = await fetchServer("/api/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // The server resolves ./ paths in SAVE, LOAD, and local tables against this file's folder.
-        body: JSON.stringify({ dql: doc.text, path: doc.path || "" }),
-      });
+      const response = await postRun(doc);
       await readNdjson(response, (event) => {
         if (event.event === "error") throw new Error(event.error || "failed");
         if (event.event === "statement") {
@@ -6918,6 +6913,30 @@ async function retryServer() {
   } finally {
     serverRetry.disabled = false;
   }
+}
+
+// POST /api/run. A run that grants MCP read access stops before anything runs (409) until the
+// person confirms the tables here; agents cannot confirm, since /api/* is browser-only. An agent
+// can write a GRANT into a .dql file; the person still decides (attack 06).
+async function postRun(doc) {
+  const send = (confirmGrants) => fetchServer("/api/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    // The server resolves ./ paths in SAVE, LOAD, and local tables against this file's folder.
+    body: JSON.stringify({ dql: doc.text, path: doc.path || "", confirm_grants: confirmGrants }),
+  });
+  const response = await send(false);
+  if (response.status !== 409) return response;
+  const payload = await response.json().catch(() => ({}));
+  if (payload.confirm !== "grant") throw new Error(payload.error || "run refused");
+  const tables = (payload.tables || []).join(", ");
+  const where = doc.path ? ` in ${doc.path}` : "";
+  const confirmed = await confirmAction(
+    `This run${where} grants MCP read access on ${tables}. Agents can then read every row of ${payload.tables?.length === 1 ? "that table" : "those tables"}. Check who wrote the GRANT before you run it.`,
+    { title: "Grant MCP read access", okLabel: "Run and grant", danger: true },
+  );
+  if (!confirmed) throw new Error(`Not run: it grants MCP read access on ${tables}, and the grant was not confirmed.`);
+  return send(true);
 }
 
 async function fetchServer(url, options) {

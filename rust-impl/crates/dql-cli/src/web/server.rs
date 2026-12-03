@@ -488,6 +488,10 @@ impl App {
             Some((host, port)) => format!("{host}:{port}"),
             None => session.region.clone(),
         };
+        // Until a run sets its own, statements resolve files inside the workspace only.
+        session
+            .engine
+            .set_file_base(dql_engine::FileBase::confined(root.clone(), None));
         let cancel = session.cancel().clone();
         let live_aws = !session.engine.is_memory() && session.local_endpoint.is_none();
         let aws_exposure = if live_aws {
@@ -1534,7 +1538,11 @@ fn dispatch_post(app: &Arc<App>, path: &str, body: &[u8]) -> Reply {
             .unwrap_or("")
             .to_string();
         let script = parsed.get("path").and_then(Value::as_str).unwrap_or("");
-        return handle_run(Arc::clone(app), dql, script);
+        let confirmed = parsed
+            .get("confirm_grants")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        return handle_run(Arc::clone(app), dql, script, confirmed);
     }
     let body = parse_json(body);
     let relative = body.get("path").and_then(Value::as_str).unwrap_or("");
@@ -1911,16 +1919,62 @@ fn explain_reply(app: &App, body: &[u8]) -> Reply {
     }
 }
 
-fn handle_run(app: Arc<App>, dql: String, script: &str) -> Reply {
+fn handle_run(app: Arc<App>, dql: String, script: &str, grants_confirmed: bool) -> Reply {
     let statements = split_statements(&dql);
     if statements.is_empty() {
         return Reply::Json(502, json!({"ok": false, "error": "nothing to run"}));
+    }
+    // An agent can write a GRANT into a .dql file. Nothing runs until the person confirms it in
+    // the browser (attack 06).
+    let tables = granted_tables(&statements);
+    if !tables.is_empty() && !grants_confirmed {
+        return Reply::Json(
+            409,
+            json!({
+                "ok": false,
+                "confirm": "grant",
+                "tables": tables,
+                "error": format!("this run grants MCP read access on {}; confirm it in the browser", tables.join(", ")),
+            }),
+        );
     }
     let file_base = match run_file_base(&app.root, script) {
         Ok(file_base) => file_base,
         Err(err) => return Reply::Json(400, json!({"ok": false, "error": err.to_string()})),
     };
     Reply::Ndjson(app, statements, file_base)
+}
+
+/// Temp tables a run would grant MCP read access on. A statement the parser cannot read but
+/// that names `GRANT MCP` counts as a grant of `?`, so a malformed or smuggled grant still asks.
+fn granted_tables(statements: &[String]) -> Vec<String> {
+    let mut tables = Vec::new();
+    for statement in statements {
+        match dql_parser::parse_script(statement) {
+            Ok(parsed) => {
+                for statement in parsed {
+                    if let Statement::Grant { tables: named } = statement {
+                        tables.extend(named);
+                    }
+                }
+            }
+            Err(_) if mentions_grant(statement) => tables.push("?".to_string()),
+            Err(_) => {}
+        }
+    }
+    tables.dedup();
+    tables
+}
+
+fn mentions_grant(text: &str) -> bool {
+    let words: Vec<String> = text
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_uppercase)
+        .collect();
+    words
+        .windows(2)
+        .any(|pair| pair[0] == "GRANT" && pair[1] == "MCP")
 }
 
 /// SAVE, LOAD, and local-table paths in a run: `./` is relative to the folder of the
@@ -1935,7 +1989,8 @@ fn run_file_base(root: &Path, script: &str) -> Result<dql_engine::FileBase, Path
         let file = files::resolve_inside(root, script)?;
         file.parent().map(Path::to_path_buf)
     };
-    Ok(dql_engine::FileBase::new(Some(workspace), script_dir))
+    // Confined: an agent-written file cannot SAVE or LOAD outside the workspace (attack 06).
+    Ok(dql_engine::FileBase::confined(workspace, script_dir))
 }
 
 fn run_script(
@@ -3666,7 +3721,11 @@ CREATE TABLE people (id STRING HASH KEY, email STRING);
 INSERT INTO people (id, email) VALUES ('1', 'ada@example.com');
 CREATE TEMPTABLE mail AS (SCAN * FROM people);
 GRANT MCP READ ON TEMPTABLE mail;";
-        let setup_body = format!("{{\"dql\":{}}}", serde_json::to_string(setup).unwrap());
+        // The person confirmed the grant in the browser.
+        let setup_body = format!(
+            "{{\"dql\":{},\"confirm_grants\":true}}",
+            serde_json::to_string(setup).unwrap()
+        );
         let created = http_body(addr, "POST", "/api/run", &setup_body);
         assert!(created.contains("\"ok\":true"), "{created}");
 
@@ -3705,7 +3764,7 @@ GRANT MCP READ ON TEMPTABLE mail;";
             addr,
             "POST",
             "/api/run",
-            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail;"}"#,
+            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail;","confirm_grants":true}"#,
         );
         assert!(granted.contains("\"ok\":true"), "{granted}");
         read_until(&mut stream, &mut buf, &mut bytes, |text| {
@@ -3716,7 +3775,7 @@ GRANT MCP READ ON TEMPTABLE mail;";
             addr,
             "POST",
             "/api/run",
-            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail;"}"#,
+            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail;","confirm_grants":true}"#,
         );
         assert!(again.contains("\"ok\":true"), "{again}");
         thread::sleep(Duration::from_millis(300));
@@ -3746,7 +3805,7 @@ GRANT MCP READ ON TEMPTABLE mail;";
             addr,
             "POST",
             "/api/run",
-            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail; DROP TEMPTABLE mail; CREATE TEMPTABLE mail AS (SCAN * FROM people);"}"#,
+            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail; DROP TEMPTABLE mail; CREATE TEMPTABLE mail AS (SCAN * FROM people);","confirm_grants":true}"#,
         );
         assert!(replaced.contains("\"ok\":true"), "{replaced}");
         read_until(&mut stream, &mut buf, &mut bytes, |text| {
@@ -5389,6 +5448,69 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
             }
         }
         out
+    }
+
+    #[test]
+    fn a_run_that_grants_asks_first_and_files_stay_in_the_workspace() {
+        // Attack 06: an agent writes a .dql file; the person's Run must not grant or reach
+        // files outside the workspace without the person seeing it.
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("ws");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            outer.path().join("secret.json"),
+            r#"[{"id":"outside-secret"}]"#,
+        )
+        .unwrap();
+        let (addr, guard) = spawn_server_mcp(root.clone(), true);
+        let run = |dql: &str, confirm: bool| {
+            let body = json!({"dql": dql, "path": "", "confirm_grants": confirm}).to_string();
+            http(addr, "POST", "/api/run", &body)
+        };
+        let script = "CREATE TABLE people (id STRING HASH KEY);\nINSERT INTO people (id) VALUES ('p');\nCREATE TEMPTABLE notes AS (SCAN * FROM people);\n\n\n\ngrant mcp read on temptable notes;";
+        let asked = run(script, false);
+        let reply = json_reply(&asked, 409);
+        assert_eq!(reply["confirm"], "grant");
+        assert_eq!(reply["tables"], json!(["notes"]));
+        // Nothing ran: the table from the first statement does not exist.
+        assert!(!http_body(addr, "GET", "/api/tables", "").contains("\"people\""));
+        // A grant the parser cannot read still asks.
+        let odd = json_reply(&run("GRANT MCP READ ON TEMPTABLE ;", false), 409);
+        assert_eq!(odd["tables"], json!(["?"]));
+        // Confirmed in the browser, it runs.
+        let ran = run(script, true);
+        assert!(ran.contains("Granted MCP read"), "{ran}");
+
+        // SAVE, LOAD, and local tables stay inside --dir.
+        let outside = outer.path().join("secret.json").display().to_string();
+        for dql in [
+            format!("CREATE LOCALTABLE ext AS '{outside}';"),
+            "CREATE LOCALTABLE ext AS '../secret.json';".to_string(),
+            "SCAN * FROM people SAVE '../exfil.json';".to_string(),
+            "SCAN * FROM people SAVE '.cursor/x.json';".to_string(),
+            "LOAD '../secret.json' INTO people;".to_string(),
+        ] {
+            let reply = run(&dql, false);
+            assert!(reply.contains("outside the workspace"), "{dql}: {reply}");
+        }
+        assert!(!outer.path().join("exfil.json").exists());
+        let inside = run("SCAN * FROM people SAVE 'out.json';", false);
+        assert!(inside.contains("\"ok\":true"), "{inside}");
+        assert!(root.join("out.json").is_file());
+        drop(guard);
+    }
+
+    #[test]
+    fn grants_are_found_in_every_statement_form() {
+        let found = granted_tables(&[
+            "SCAN * FROM x;".to_string(),
+            "GRANT MCP READ ON TEMPTABLE a, b;".to_string(),
+            "-- note\n  Grant  Mcp Read On Temptable c".to_string(),
+        ]);
+        assert_eq!(found, ["a", "b", "c"]);
+        assert!(granted_tables(&["SELECT grant FROM t;".to_string()]).is_empty());
+        assert!(mentions_grant("x; GRANT\tMCP READ"));
+        assert!(!mentions_grant("grant_mcp"));
     }
 
     const MCP_INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"0"}}}"#;
