@@ -8,6 +8,25 @@ Prevent same-UID processes from reading `AWS_*` secrets out of `/proc/<pid>/envi
 memory, `ps eww`, or any child process (`less`, `$EDITOR`, `git`, `java`, `docker`, `jupyter`,
 `security`, `secret-tool`) spawned by `dqlrs`.
 
+## Status: partly implemented (section 1 on Linux, section 3)
+
+`process_guard.rs` (`harden`, `command`), called from `lib.rs` `run`, with tests in
+`process_guard.rs`. What shipped:
+
+- `harden()` runs first in `run()`: `prctl(PR_SET_DUMPABLE, 0)` on Linux and
+  `setrlimit(RLIMIT_CORE, 0)` on Unix. The process can still read its own `/proc` entries.
+- `process_guard::command(program)` is a `Command` without `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`,
+  `AWS_CREDENTIAL_EXPIRATION`, or the `AWS_CONTAINER_*` credential variables. Every child in
+  `dynamo.rs`, `web/dynamodb_local.rs`, `web/init.rs`, `cache_seal.rs`, `repl/app.rs`, and the
+  notebook's setup and shutdown steps uses it.
+- **Not done.**
+  - `jupyter lab` keeps the credentials, because its kernels run `dqlrs --serve` against AWS.
+  - The shell meta command keeps them, because it runs what the person typed.
+  - The pager in `dql-output` keeps them.
+  - Moving the credentials out of `environ` into memory (section 2).
+  - `PT_DENY_ATTACH` on macOS.
+
 ## Proposed change
 
 ### 1. Harden process dumpability immediately in `main()` (`dql-cli/src/main.rs`)

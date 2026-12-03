@@ -7,6 +7,7 @@ pub mod error;
 pub mod help;
 pub mod history;
 mod local_tables;
+pub mod process_guard;
 pub mod mcp;
 pub mod meta;
 pub mod notebook;
@@ -59,6 +60,8 @@ const KNOWN_FLAGS: &[&str] = &[
 ];
 
 pub fn run() -> color_eyre::Result<()> {
+    // Before anything reads credentials or starts a thread (attack 14).
+    process_guard::harden();
     let mut argv: Vec<String> = std::env::args().collect();
     if notebook::is_notebook_invocation(&argv) {
         return notebook::run(&argv);
