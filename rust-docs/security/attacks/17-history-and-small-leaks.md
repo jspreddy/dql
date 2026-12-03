@@ -1,5 +1,11 @@
 # 17. Smaller leaks: REPL history and the keychain secret in `argv`
 
+> **Status: partly fixed** by [`17-fix`](../attack-fixes/17-fix-sealed-private-history-and-keychain-ffi.md).
+> The REPL history folder is `0700` and its file `0600`, and older ones are tightened on the next
+> write, so other users cannot read it. The macOS keychain item is written with `security -i`,
+> which reads the command from stdin, so the secret never appears in `ps`. **Still open:** the
+> history is plaintext, so programs running as the person can still read it.
+
 **Severity:** Low. **Found by:** both; `argv` by Claude, file modes by Cursor. **Under `aws-vault
 exec`:** unchanged.
 
