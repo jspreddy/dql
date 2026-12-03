@@ -219,10 +219,9 @@ pub fn save(
         );
         let mut files = memory.lock();
         let entries = files.entry(key).or_default();
-        let mut stamp = unix_ms();
-        while entries.contains_key(&stamp) {
-            stamp += 1;
-        }
+        // Later than every stamp held, so the order is the order saved even if the clock steps.
+        let next = entries.keys().next_back().map_or(0, |last| last + 1);
+        let stamp = unix_ms().max(next);
         entries.insert(stamp, stored.clone());
         while entries.len() > MAX_RESULTS {
             entries.pop_first();
