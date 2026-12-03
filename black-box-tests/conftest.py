@@ -198,8 +198,11 @@ def spawn_env(home: Path) -> dict[str, str]:
     config = home / ".config"
     config.mkdir(parents=True, exist_ok=True)
     (home / ".dql").mkdir(parents=True, exist_ok=True)
-    # Isolated HOME has no login keychain. A file key keeps `security` from
-    # opening the "keychain cannot be found" dialog.
+    # The cache key lives in the isolated HOME's file store. An isolated HOME has no login
+    # keychain, so macOS uses this file and `security` never opens its "keychain cannot be found"
+    # dialog. Without a session bus, Linux uses it too instead of the desktop secret service.
+    # Release builds ignore DQLRS_CACHE_KEY_FILE; debug builds read the same file through it.
+    env.pop("DBUS_SESSION_BUS_ADDRESS", None)
     key_dir = config / "dqlrs"
     key_dir.mkdir(parents=True, exist_ok=True)
     key_path = key_dir / "cache.key"

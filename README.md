@@ -60,7 +60,7 @@ with `-H localhost -p 8000`. See [Credentials](#credentials).
   with the key in your OS keychain. Servers listen on loopback only and refuse
   requests addressed to any other host name. The browser signs in through a
   single-use link. The token in an agent's MCP config works only on `/mcp`, and
-  TCP `--serve` uses a new token each time it starts.
+  `dqlrs` keeps only its hash. TCP `--serve` uses a new token each time it starts.
 
 ## Screenshots
 

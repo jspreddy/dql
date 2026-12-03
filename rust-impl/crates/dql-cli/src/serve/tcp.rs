@@ -260,7 +260,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
 
-        let token = crate::api_token::load().unwrap();
+        let token = crate::api_token::ephemeral();
         let server_token = token.clone();
         let handle = thread::spawn(move || {
             let mut session = crate::session::Session::new_memory_headless("us-west-1");
@@ -304,7 +304,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
 
-        let token = crate::api_token::load().unwrap();
+        let token = crate::api_token::ephemeral();
         let server_token = token.clone();
         let handle = thread::spawn(move || {
             let mut session = crate::session::Session::new_memory_headless("us-west-1");
