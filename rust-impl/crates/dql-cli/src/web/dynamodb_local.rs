@@ -148,7 +148,10 @@ pub(crate) fn detect(progress: &Progress) -> Detected {
 }
 
 pub(crate) fn detect_java() -> JavaState {
-    let output = match crate::process_guard::command("java").arg("-version").output() {
+    let output = match crate::process_guard::command("java")
+        .arg("-version")
+        .output()
+    {
         Ok(output) if output.status.success() => output,
         _ => return JavaState::Missing,
     };
@@ -180,7 +183,10 @@ pub(crate) fn parse_java_version(text: &str) -> Option<(String, u32)> {
 }
 
 pub(crate) fn detect_docker() -> DockerState {
-    let version = match crate::process_guard::command("docker").arg("--version").output() {
+    let version = match crate::process_guard::command("docker")
+        .arg("--version")
+        .output()
+    {
         Ok(output) if output.status.success() => {
             parse_docker_version(&String::from_utf8_lossy(&output.stdout))
         }
@@ -525,7 +531,10 @@ pub(crate) fn wait_until_up(
 }
 
 fn content_length(url: &str) -> Option<u64> {
-    let output = crate::process_guard::command("curl").args(["-fsSIL", url]).output().ok()?;
+    let output = crate::process_guard::command("curl")
+        .args(["-fsSIL", url])
+        .output()
+        .ok()?;
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| {

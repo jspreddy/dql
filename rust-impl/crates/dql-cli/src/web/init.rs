@@ -138,7 +138,10 @@ pub(crate) struct GitInfo {
 /// git must run, and it must know the author and committer (user.name and user.email, or the
 /// GIT_* variables), so the commit cannot fail halfway.
 pub(crate) fn check_git() -> color_eyre::Result<GitInfo> {
-    let version = match crate::process_guard::command("git").arg("--version").output() {
+    let version = match crate::process_guard::command("git")
+        .arg("--version")
+        .output()
+    {
         Ok(output) if output.status.success() => {
             let text = String::from_utf8_lossy(&output.stdout);
             text.trim().replacen("git version", "git", 1)

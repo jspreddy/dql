@@ -10,6 +10,21 @@ depends primarily on [`15-setup`](15-setup-mfa-no-session-and-gui-prompts.md) an
 detect silent-vending configurations at startup (especially when `--mcp` is enabled) and warn or
 refuse to start before an agent can exploit them.
 
+## Status: partly implemented (section 2 as warnings)
+
+`web/environment.rs` (`credential_exposure`, `CredentialPlaces`) and `process_guard.rs`, with
+tests in `web/environment.rs`. The findings join attack 04's list: one `AWS` line each at
+`dqlrs web` startup, and the amber note in the MCP menu. What shipped:
+
+- `vault_passphrase`: `AWS_VAULT_FILE_PASSPHRASE` or `AWS_VAULT_PASS_PASSWORD` is set.
+- `ec2_server`: `AWS_VAULT` is set but neither keys nor `AWS_CONTAINER_CREDENTIALS_FULL_URI`
+  are, which is what `aws-vault exec --ec2-server` leaves.
+- `long_session`: `AWS_CREDENTIAL_EXPIRATION` is more than an hour away.
+- `credential_process`: `~/.aws/config` (or `AWS_CONFIG_FILE`) sets it. Only key names are read.
+- The two passphrase variables are removed from child processes along with `AWS_*` (`14-fix`).
+- **Not done.** Refusing `--mcp` under `--ec2-server`, `AWS_EC2_METADATA_DISABLED`, the header
+  pill with the time left, and `--strict-env`.
+
 ## Proposed change
 
 ### 1. Detect and refuse `--ec2-server` (`web/environment.rs`, `dql-cli/src/lib.rs`)
