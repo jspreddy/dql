@@ -682,25 +682,31 @@ fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, S
 }
 
 fn keychain_store(service: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), String> {
+    // `security -i` reads the command from stdin, so the secret is never in a process's
+    // arguments, where `ps` shows it to every user (attack 17).
     let hex = Zeroizing::new(encode_hex(key));
+    let line = Zeroizing::new(keychain_store_line(service, &hex));
     let mut cmd = crate::process_guard::command(SECURITY_TOOL);
-    cmd.args([
-        "add-generic-password",
-        "-U",
-        "-s",
-        service,
-        "-a",
-        KEYCHAIN_ACCOUNT,
-        "-w",
-        &hex,
-    ]);
-    let output = run_command(&mut cmd, None, noun)?;
-    if output.status.success() {
+    cmd.arg("-i");
+    let output = run_command(&mut cmd, Some(line.as_bytes()), noun)?;
+    let err = String::from_utf8_lossy(&output.stderr);
+    // `security -i` can exit 0 when the command in it failed; its errors go to stderr.
+    if output.status.success() && err.trim().is_empty() {
         Ok(())
     } else {
-        let err = String::from_utf8_lossy(&output.stderr);
         Err(format!("keychain store failed: {}", err.trim()))
     }
+}
+
+/// One `security -i` command line that stores `hex` under `service`.
+fn keychain_store_line(service: &str, hex: &str) -> String {
+    let quote = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    format!(
+        "add-generic-password -U -s {} -a {} -w {}\n",
+        quote(service),
+        quote(KEYCHAIN_ACCOUNT),
+        quote(hex)
+    )
 }
 
 fn keychain_delete(service: &str) -> Result<(), String> {
@@ -1099,6 +1105,19 @@ mod tests {
         assert_eq!(
             dpapi_key_path_from(None, "api-token"),
             PathBuf::from(".").join("dqlrs").join("api-token")
+        );
+    }
+
+    #[test]
+    fn the_keychain_secret_goes_on_stdin_not_in_arguments() {
+        let line = keychain_store_line("dqlrs-cache", "ab12");
+        assert_eq!(
+            line,
+            "add-generic-password -U -s \"dqlrs-cache\" -a \"dqlrs\" -w \"ab12\"\n"
+        );
+        assert_eq!(
+            keychain_store_line("a\"b", "x"),
+            "add-generic-password -U -s \"a\\\"b\" -a \"dqlrs\" -w \"x\"\n"
         );
     }
 

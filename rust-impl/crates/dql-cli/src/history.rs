@@ -39,11 +39,22 @@ impl HistoryManager {
         self.history_dir().join(Self::HISTORY_FILE_NAME)
     }
 
+    /// The history holds literal values from queries, so the folder is `0700` and the file
+    /// `0600`, and older ones are tightened (attack 17).
     fn prep_history_file(&self) -> io::Result<PathBuf> {
         let dir = self.history_dir();
         fs::create_dir_all(&dir)?;
+        set_mode(&dir, 0o700)?;
         let file = self.history_file();
-        OpenOptions::new().create(true).append(true).open(&file)?;
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(&file)?;
+        set_mode(&file, 0o600)?;
         Ok(file)
     }
 
@@ -200,6 +211,17 @@ impl HistoryManager {
     }
 }
 
+#[cfg(unix)]
+fn set_mode(path: &std::path::Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_path: &std::path::Path, _mode: u32) -> io::Result<()> {
+    Ok(())
+}
+
 fn default_history_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         return PathBuf::from(home).join(".dql");
@@ -308,6 +330,30 @@ mod tests {
         let mut history = HistoryManager::new().with_dir(dir.path().to_path_buf());
         history.try_to_write_history();
         assert!(history.history_file().is_file());
+    }
+
+    // Attack 17: history holds literal values from queries; only its owner may read it.
+    #[cfg(unix)]
+    #[test]
+    fn history_is_private_and_older_files_are_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let home = dir.path().join(".dql");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(HistoryManager::HISTORY_FILE_NAME), "old\n").unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(
+            home.join(HistoryManager::HISTORY_FILE_NAME),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        let mut history = HistoryManager::new().with_dir(home.clone());
+        history.add_entry("SELECT * FROM users WHERE email = 'x@example.com'");
+        history.try_to_write_history();
+        let mode =
+            |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&home), 0o700);
+        assert_eq!(mode(&history.history_file()), 0o600);
     }
 
     #[test]
