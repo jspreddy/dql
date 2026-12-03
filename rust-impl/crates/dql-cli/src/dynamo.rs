@@ -850,7 +850,9 @@ pub(crate) fn stop(server: &Server) -> color_eyre::Result<Stopped> {
                 }
             }
             let status = if cfg!(unix) {
-                crate::process_guard::command("kill").arg(pid.to_string()).status()
+                crate::process_guard::command("kill")
+                    .arg(pid.to_string())
+                    .status()
             } else {
                 crate::process_guard::command("taskkill")
                     .args(["/PID", &pid.to_string(), "/F"])
