@@ -1736,9 +1736,25 @@ async function loadMcpInfo() {
     document.querySelector("#mcp-pop-url").textContent = info.url || "";
     mcpConfig = info.config || null;
     paintMcpConfig();
+    paintMcpExposure(info.exposure || [], info.exposure_hint || "");
   } catch (error) {
     reportError(error);
   }
+}
+
+// AWS credentials that agents can use without dqlrs. The server only finds them; it cannot stop
+// an agent from using them, so the menu says so where MCP is turned on.
+function paintMcpExposure(exposure, hint) {
+  const box = document.querySelector("#mcp-pop-exposure");
+  const list = document.querySelector("#mcp-pop-exposure-list");
+  list.replaceChildren(...exposure.map((item) => {
+    const row = document.createElement("li");
+    row.textContent = item.detail;
+    row.dataset.kind = item.kind;
+    return row;
+  }));
+  document.querySelector("#mcp-pop-exposure-hint").textContent = hint;
+  box.hidden = exposure.length === 0;
 }
 
 mcpPop.addEventListener("toggle", (event) => {

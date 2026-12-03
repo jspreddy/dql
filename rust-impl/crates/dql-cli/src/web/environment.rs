@@ -3,6 +3,12 @@
 //! Local DynamoDB shows `host:port`. A live session shows the aws-vault
 //! profile and region, and keeps the access key masked. Secrets and session
 //! tokens are never read.
+//!
+//! [`credential_exposure`] lists AWS credentials that any program of this user can use without
+//! dqlrs, an agent's shell included. It checks only whether they are there and never keeps a
+//! value. See `rust-docs/security/attacks/04-agent-runs-dqlrs-or-the-aws-sdk.md`.
+
+use std::path::{Path, PathBuf};
 
 use dql_engine::CallerIdentity;
 use serde::Serialize;
@@ -138,6 +144,113 @@ fn mask_access_key(key: &str) -> String {
     format!("{prefix}…{suffix}")
 }
 
+/// An AWS credential source outside dqlrs that an agent can use too.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Exposure {
+    pub kind: &'static str,
+    pub detail: String,
+}
+
+/// Where the AWS SDK looks for credentials, and what the environment says.
+#[derive(Debug, Clone)]
+pub struct CredentialPlaces {
+    pub home: Option<PathBuf>,
+    pub credentials_file: Option<PathBuf>,
+    pub sso_cache: Option<PathBuf>,
+    /// `AWS_ACCESS_KEY_ID` is set.
+    pub env_keys: bool,
+    /// `AWS_VAULT` is set: aws-vault started this process.
+    pub vault: bool,
+}
+
+impl CredentialPlaces {
+    pub fn from_env() -> Self {
+        let home = nonempty("HOME")
+            .or_else(|| nonempty("USERPROFILE"))
+            .map(PathBuf::from);
+        let credentials_file = nonempty("AWS_SHARED_CREDENTIALS_FILE")
+            .map(PathBuf::from)
+            .or_else(|| {
+                home.as_ref()
+                    .map(|home| home.join(".aws").join("credentials"))
+            });
+        let sso_cache = home
+            .as_ref()
+            .map(|home| home.join(".aws").join("sso").join("cache"));
+        Self {
+            home,
+            credentials_file,
+            sso_cache,
+            env_keys: nonempty("AWS_ACCESS_KEY_ID").is_some(),
+            vault: nonempty("AWS_VAULT").is_some(),
+        }
+    }
+}
+
+/// The message shown with a non-empty exposure list.
+pub const EXPOSURE_HINT: &str = "Agents and other programs you run can use these AWS credentials directly, without dqlrs, its grants, or the MCP switch. Keep the keys in aws-vault and start dqlrs with `aws-vault exec`; see Credentials in the README.";
+
+/// AWS credentials any program of this user can use without dqlrs. Only for a live AWS session:
+/// memory and DynamoDB Local need none.
+pub fn credential_exposure(places: &CredentialPlaces) -> Vec<Exposure> {
+    let mut found = Vec::new();
+    if let Some(file) = &places.credentials_file {
+        if holds_access_keys(file) {
+            found.push(Exposure {
+                kind: "credentials_file",
+                detail: format!("{} holds AWS access keys.", shown(file, places)),
+            });
+        }
+    }
+    if let Some(cache) = &places.sso_cache {
+        if has_json(cache) {
+            found.push(Exposure {
+                kind: "sso_cache",
+                detail: format!("AWS SSO sessions are cached in {}.", shown(cache, places)),
+            });
+        }
+    }
+    if places.env_keys && !places.vault {
+        found.push(Exposure {
+            kind: "environment",
+            detail: "AWS keys are in this shell's environment without aws-vault, so programs started from it get them too.".to_string(),
+        });
+    }
+    found
+}
+
+/// Whether a credentials file names an access key. Only the key names are read.
+fn holds_access_keys(file: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return false;
+    };
+    text.lines().any(|line| {
+        line.split_once('=').is_some_and(|(key, value)| {
+            key.trim().eq_ignore_ascii_case("aws_access_key_id") && !value.trim().is_empty()
+        })
+    })
+}
+
+fn has_json(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+    })
+}
+
+/// `~/…` for a path under the home folder.
+fn shown(path: &Path, places: &CredentialPlaces) -> String {
+    match places
+        .home
+        .as_ref()
+        .and_then(|home| path.strip_prefix(home).ok())
+    {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 fn nonempty(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
@@ -148,6 +261,60 @@ fn nonempty(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn places(home: &Path) -> CredentialPlaces {
+        CredentialPlaces {
+            home: Some(home.to_path_buf()),
+            credentials_file: Some(home.join(".aws").join("credentials")),
+            sso_cache: Some(home.join(".aws").join("sso").join("cache")),
+            env_keys: false,
+            vault: false,
+        }
+    }
+
+    #[test]
+    fn nothing_is_exposed_without_keys_files_or_sso_sessions() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(credential_exposure(&places(home.path())).is_empty());
+        // A config with only a region, and an empty cache folder, are not credentials.
+        std::fs::create_dir_all(home.path().join(".aws/sso/cache")).unwrap();
+        std::fs::write(
+            home.path().join(".aws/credentials"),
+            "[default]\nregion = us-east-1\naws_access_key_id =\n",
+        )
+        .unwrap();
+        assert!(credential_exposure(&places(home.path())).is_empty());
+        // aws-vault put the keys in the environment: they are this process's alone.
+        let mut vaulted = places(home.path());
+        vaulted.env_keys = true;
+        vaulted.vault = true;
+        assert!(credential_exposure(&vaulted).is_empty());
+    }
+
+    #[test]
+    fn keys_files_sso_sessions_and_bare_environment_keys_are_exposed() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".aws/sso/cache")).unwrap();
+        std::fs::write(
+            home.path().join(".aws/credentials"),
+            "[work]\n AWS_ACCESS_KEY_ID = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = wJalrXUtnFEMI\n",
+        )
+        .unwrap();
+        std::fs::write(home.path().join(".aws/sso/cache/abc.json"), "{}").unwrap();
+        let mut places = places(home.path());
+        places.env_keys = true;
+        let found = credential_exposure(&places);
+        let kinds: Vec<_> = found.iter().map(|item| item.kind).collect();
+        assert_eq!(kinds, ["credentials_file", "sso_cache", "environment"]);
+        assert_eq!(found[0].detail, "~/.aws/credentials holds AWS access keys.");
+        assert_eq!(
+            found[1].detail,
+            "AWS SSO sessions are cached in ~/.aws/sso/cache."
+        );
+        // No value from the file is repeated.
+        let text = serde_json::to_string(&found).unwrap();
+        assert!(!text.contains("AKIA") && !text.contains("wJalr"), "{text}");
+    }
 
     fn facts() -> EnvFacts {
         EnvFacts {

@@ -804,6 +804,19 @@ input, textarea, select { background: var(--paper); }
 .mcp-copy[data-copied="yes"] { border-color: var(--ok-border); color: var(--ok-ink); }
 .mcp-copy[hidden] { display: none; }
 
+/* AWS credentials that agents can use without dqlrs (attack 04). */
+.mcp-pop-exposure {
+  padding: 8px 10px;
+  border: 1px solid var(--amber-border);
+  border-radius: 6px;
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  line-height: 1.45;
+}
+
+.mcp-pop-exposure[hidden] { display: none; }
+.mcp-pop-exposure ul { margin: 0 0 4px; padding-left: 16px; font-weight: 650; }
+
 /* No config to show: dqlrs keeps only the token's hash. */
 .mcp-pop-hidden {
   padding: 8px 10px;

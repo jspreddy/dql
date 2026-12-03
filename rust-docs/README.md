@@ -227,7 +227,10 @@ this server's token in it. That token works only on `/mcp`: it cannot call the
 web API, run a query, approve an access request, or turn MCP back on. `dqlrs`
 stores only the token's hash, so the menu shows the config only in the process
 that made the token. After a restart, agents already set up keep working;
-**New config** makes a new token and the old one stops working. The file
+**New config** makes a new token and the old one stops working. Against live
+AWS, the menu (and the startup output) also lists AWS credentials an agent could
+use without `dqlrs`, such as keys in `~/.aws/credentials`; start `dqlrs` with
+`aws-vault exec` and keep no keys on disk. The file
 view and the MCP file tools also leave out hidden folders such as `.cursor` and
 `.claude`. `--mcp` only sets where MCP starts. Off, `/mcp`
 answers 404 and open agent streams close. Grants and pending access requests

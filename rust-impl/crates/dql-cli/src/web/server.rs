@@ -78,6 +78,8 @@ pub(crate) struct App {
     mcp_url: std::sync::OnceLock<String>,
     /// The token in agents' MCP configs. Only its hash is stored; see `api_token`.
     mcp_token: crate::api_token::McpToken,
+    /// AWS credentials an agent can use without dqlrs (attack 04). Empty off live AWS.
+    aws_exposure: Vec<super::environment::Exposure>,
     /// The single-use launch link and the browser sessions it opened.
     sessions: super::browser_session::Sessions,
 }
@@ -187,12 +189,30 @@ pub fn serve(
         );
         println!("{}", style.row("endpoint", WIDTH, &app.endpoint));
     }
+    for line in exposure_lines(&app.aws_exposure) {
+        println!("{}", style.warn(&line));
+    }
     let _ = io::stdout().flush();
     if interactive {
         relaunch_on_enter(Arc::clone(&app), bound);
     }
     accept(app, listener, Arc::new(AtomicBool::new(false)));
     Ok(())
+}
+
+/// Startup lines for AWS credentials that agents can use without dqlrs.
+fn exposure_lines(exposure: &[super::environment::Exposure]) -> Vec<String> {
+    if exposure.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![String::new()];
+    lines.extend(
+        exposure
+            .iter()
+            .map(|item| format!("AWS        {}", item.detail)),
+    );
+    lines.push(format!("           {}", super::environment::EXPOSURE_HINT));
+    lines
 }
 
 /// A fresh single-use launch link for this server.
@@ -441,6 +461,14 @@ impl App {
             None => session.region.clone(),
         };
         let cancel = session.cancel().clone();
+        let live_aws = !session.engine.is_memory() && session.local_endpoint.is_none();
+        let aws_exposure = if live_aws {
+            super::environment::credential_exposure(
+                &super::environment::CredentialPlaces::from_env(),
+            )
+        } else {
+            Vec::new()
+        };
         Self {
             root,
             endpoint,
@@ -462,6 +490,7 @@ impl App {
             mcp: AtomicBool::new(mcp),
             mcp_url: std::sync::OnceLock::new(),
             mcp_token,
+            aws_exposure,
             sessions: super::browser_session::Sessions::new(),
         }
     }
@@ -748,6 +777,8 @@ fn mcp_info(app: &App) -> Value {
         "enabled": app.mcp_enabled(),
         "url": url,
         "config": config,
+        "exposure": app.aws_exposure,
+        "exposure_hint": (!app.aws_exposure.is_empty()).then_some(super::environment::EXPOSURE_HINT),
     })
 }
 
@@ -5234,6 +5265,44 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         let (reopened, _) = crate::api_token::McpToken::open_at(hash, none).unwrap();
         assert!(reopened.verify(&new) && !reopened.verify(&old));
         drop(guard);
+    }
+
+    #[test]
+    fn the_mcp_menu_and_startup_name_aws_credentials_agents_can_use() {
+        // Attack 04: an agent can use the person's AWS credentials without dqlrs. The server
+        // cannot stop that; it says so where the person turns MCP on.
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            Session::new_memory_headless("memory"),
+            root.path().to_path_buf(),
+            true,
+            crate::api_token::McpToken::in_memory("token"),
+        );
+        assert!(
+            app.aws_exposure.is_empty(),
+            "memory needs no AWS credentials"
+        );
+        let info = mcp_info(&app);
+        assert_eq!(info["exposure"], json!([]));
+        assert!(info["exposure_hint"].is_null());
+        assert!(exposure_lines(&app.aws_exposure).is_empty());
+
+        app.aws_exposure = vec![super::super::environment::Exposure {
+            kind: "credentials_file",
+            detail: "~/.aws/credentials holds AWS access keys.".into(),
+        }];
+        let info = mcp_info(&app);
+        assert_eq!(info["exposure"][0]["kind"], "credentials_file");
+        assert!(info["exposure_hint"]
+            .as_str()
+            .unwrap()
+            .contains("aws-vault exec"));
+        let lines = exposure_lines(&app.aws_exposure).join("\n");
+        assert!(
+            lines.contains("AWS        ~/.aws/credentials holds AWS access keys."),
+            "{lines}"
+        );
+        assert!(lines.contains("without dqlrs"), "{lines}");
     }
 
     const MCP_INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"0"}}}"#;
