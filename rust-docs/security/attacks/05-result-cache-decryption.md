@@ -1,5 +1,12 @@
 # 05. Cached query results, decrypted
 
+> **Status: fixed by default** by [`05-fix`](../attack-fixes/05-fix-memory-only-results-by-default.md).
+> `dqlrs web` keeps query results in memory and writes none to disk, and it removes result files
+> an earlier run left in the workspace. Routes (1) and (3) find nothing. Route (2) needs a browser
+> session ([`01-fix`](../attack-fixes/01-fix-one-time-bootstrap-and-host-check.md),
+> [`02-fix`](../attack-fixes/02-fix-role-scoped-credentials-and-dot-paths.md)). With the opt-in
+> `--persist-results`, results are sealed files as below and the cache key (03) still opens them.
+
 **Severity:** High. **Found by:** both; the connection-folder limit by Cursor. **Needs:** a shell
 as the person's OS user. **Under `aws-vault exec`:** unchanged through the key or the running
 server; the second-server route is limited to memory and DynamoDB Local connections.

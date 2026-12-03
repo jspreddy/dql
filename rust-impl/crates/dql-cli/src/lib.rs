@@ -49,6 +49,7 @@ const KNOWN_FLAGS: &[&str] = &[
     "--listen",
     "--dir",
     "--load-tables",
+    "--persist-results",
     "--init-examples",
     "--local",
     "--yes",
@@ -127,6 +128,9 @@ pub fn run() -> color_eyre::Result<()> {
     }
     if args.load_tables && !args.web {
         bail!("--load-tables requires `dqlrs web`");
+    }
+    if args.persist_results && !args.web {
+        bail!("--persist-results requires `dqlrs web`");
     }
     if args.init_examples && !args.web {
         bail!("--init-examples requires `dqlrs web`");
@@ -224,7 +228,14 @@ pub fn run() -> color_eyre::Result<()> {
         // The workspace is --dir or the current directory; Session resolves it once.
         let session = Session::new_for_serve(&args).wrap_err("failed to start session")?;
         let dir = session.workspace.clone();
-        web::run(session, dir, listen, args.mcp, args.load_tables)?;
+        web::run(
+            session,
+            dir,
+            listen,
+            args.mcp,
+            args.load_tables,
+            args.persist_results,
+        )?;
         return Ok(());
     }
 

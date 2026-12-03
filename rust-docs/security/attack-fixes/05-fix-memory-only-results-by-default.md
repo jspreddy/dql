@@ -2,6 +2,25 @@
 
 Addresses [`../attacks/05-result-cache-decryption.md`](../attacks/05-result-cache-decryption.md).
 
+## Status: implemented (section 1)
+
+`web/query_cache.rs`, `web/server.rs`, `args.rs`, `lib.rs`, with tests in `web/query_cache.rs`,
+`web/server.rs`, and `dqlrs-web/playwright/tests/results-memory.spec.js`. What shipped, and where
+it differs from the proposal below:
+
+- **Results live in memory by default.** `query_cache::Memory` holds them per connection and
+  query file, 50 per file, with the same ids and routes as the files did, so History, the
+  Structure tab, and the clear actions work unchanged. A page reload still shows them; they go
+  when the server exits.
+- **`dqlrs web --persist-results`** keeps the sealed files in
+  `<workspace>/.dqlrs-cache/<connection>/results/`, as before.
+- **Leftover results are removed.** A start without `--persist-results` deletes every
+  connection's `results/` folder in the workspace and says how many files had results. The table
+  cache and local table definitions stay.
+- **Not done (section 2):** persisted results stay in the workspace rather than `~/.cache`, and
+  sealing still uses no associated data, so a persisted file can be copied between connection
+  folders. Both matter only with `--persist-results`.
+
 ## Goal
 
 Stop writing row payloads that the person viewed in `dqlrs web` onto disk by default, so neither

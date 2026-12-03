@@ -157,6 +157,8 @@ export const test = base.extend({
   mcp: [false, { option: true }],
   // An MCP token from an earlier start: the server finds only its hash and cannot show the config.
   storedMcpToken: [null, { option: true }],
+  // `--persist-results`: keep query results on disk. Off, the server holds them in memory.
+  persistResults: [false, { option: true }],
   artifactShots: [async ({ page }, use) => {
     const restore = installScreenshotGate(page);
     try {
@@ -179,7 +181,7 @@ export const test = base.extend({
     }
     await use();
   }, { auto: true }],
-  app: async ({ isolateCwd, workspaceSource, mcp, storedMcpToken, context }, use) => {
+  app: async ({ isolateCwd, workspaceSource, mcp, storedMcpToken, persistResults, context }, use) => {
     // The server reports paths under its canonical root, and macOS links /var to /private/var.
     const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dqlrs-web-")));
     copyWorkspace(workspaceSource, workspace);
@@ -199,6 +201,7 @@ export const test = base.extend({
     const chunks = [];
     const args = ["web", "--dir", workspace, "--listen", `127.0.0.1:${port}`, "-H", "localhost", "-p", "8000", "-r", "us-west-1"];
     if (mcp) args.push("--mcp");
+    if (persistResults) args.push("--persist-results");
     const child = spawn(
       binary,
       args,

@@ -85,6 +85,12 @@ pub struct CliArgs {
     pub load_tables: bool,
 
     #[arg(
+        long = "persist-results",
+        help = "With `web`, keep query results on disk (sealed) across restarts, not only in memory"
+    )]
+    pub persist_results: bool,
+
+    #[arg(
         long = "init-examples",
         help = "With `web`, after a confirm: git init an empty folder, copy the examples in, commit"
     )]
@@ -183,6 +189,8 @@ pub fn help_text() -> String {
         "      --dir <DIR>          With web or --mcp, folder of .dql files (default: current directory)",
         "      --load-tables        With web, load every table definition (with progress)",
         "                           before the server starts",
+        "      --persist-results    With web, keep query results on disk, sealed with the cache",
+        "                           key, across restarts. Off, results stay in memory only",
         "      --init-examples      With web, after a confirm: git init an empty folder, copy the",
         "                           examples in, and commit them",
         "      --local              With web, start DynamoDB Local on --port (default 8000), or use",
@@ -386,6 +394,9 @@ mod tests {
         assert!(args.web);
         assert!(args.load_tables);
         assert!(help_text().contains("--load-tables"));
+        assert!(help_text().contains("--persist-results"));
+        assert!(!args.persist_results);
+        assert!(parse(&["dqlrs", "web", "--persist-results"]).persist_results);
         // Attack 04: the help says which surfaces are for people.
         assert!(help_text().contains("They are for people. Agents get --mcp"));
         assert!(help_text().contains("aws-vault exec"));

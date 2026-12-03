@@ -34,7 +34,8 @@ pub fn run(
     listen: SocketAddr,
     mcp: bool,
     load_tables: bool,
+    persist_results: bool,
 ) -> color_eyre::Result<()> {
-    server::serve(session, root, listen, mcp, load_tables)
+    server::serve(session, root, listen, mcp, load_tables, persist_results)
         .map_err(|err| color_eyre::eyre::eyre!("{err}"))
 }

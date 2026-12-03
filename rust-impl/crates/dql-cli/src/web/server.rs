@@ -78,6 +78,9 @@ pub(crate) struct App {
     mcp_url: std::sync::OnceLock<String>,
     /// The token in agents' MCP configs. Only its hash is stored; see `api_token`.
     mcp_token: crate::api_token::McpToken,
+    /// Query results, unless `--persist-results` keeps them on disk (attack 05).
+    result_memory: query_cache::Memory,
+    persist_results: bool,
     /// AWS credentials an agent can use without dqlrs (attack 04). Empty off live AWS.
     aws_exposure: Vec<super::environment::Exposure>,
     /// The single-use launch link and the browser sessions it opened.
@@ -119,11 +122,29 @@ pub fn serve(
     listen: SocketAddr,
     mcp: bool,
     load_tables: bool,
+    persist_results: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     fs::create_dir_all(&root)?;
     let root = root.canonicalize()?;
     let (token, _) = crate::api_token::McpToken::open()?;
-    let app = Arc::new(App::new(session, root, mcp, token));
+    let app = Arc::new(App::new(session, root, mcp, token).persisting_results(persist_results));
+    if !persist_results {
+        // Results from a run with --persist-results, or from before results stayed in memory.
+        match query_cache::remove_saved(&app.root) {
+            Ok(0) => {}
+            Ok(count) => println!(
+                "{}",
+                crate::style::Style::stdout().dim(&format!(
+                    "removed saved query results for {count} file(s); --persist-results keeps them on disk"
+                ))
+            ),
+            Err(err) => eprintln!(
+                "{}",
+                crate::style::Style::stderr()
+                    .warn(&format!("could not remove saved query results: {}", err.0))
+            ),
+        }
+    }
     super::events::start(&app);
     // Bind first so a busy port fails before a long table load. Connections wait in the
     // backlog until `accept` runs.
@@ -438,7 +459,14 @@ impl App {
         query_cache::Store {
             workspace: &self.root,
             connection_key,
+            memory: (!self.persist_results).then_some(&self.result_memory),
         }
+    }
+
+    /// Keep query results on disk (`--persist-results`) instead of in memory.
+    fn persisting_results(mut self, persist: bool) -> Self {
+        self.persist_results = persist;
+        self
     }
 
     fn new(
@@ -491,6 +519,8 @@ impl App {
             mcp_url: std::sync::OnceLock::new(),
             mcp_token,
             aws_exposure,
+            result_memory: query_cache::Memory::new(),
+            persist_results: false,
             sessions: super::browser_session::Sessions::new(),
         }
     }
@@ -4210,10 +4240,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         assert_eq!(definition[1]["role"], "range");
 
         // The test server runs Session::new_memory_headless("memory"): key memory|memory.
-        let results = super::query_cache::Store {
-            workspace: root.path(),
-            connection_key: "memory|memory",
-        };
+        let results = guard.app.results("memory|memory");
         let saved = super::query_cache::save(
             results,
             "notes.dql",
@@ -5303,6 +5330,65 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
             "{lines}"
         );
         assert!(lines.contains("without dqlrs"), "{lines}");
+    }
+
+    #[test]
+    fn query_results_stay_in_memory_unless_persisted() {
+        // Attack 05: a row the person viewed is not left on disk, sealed or not.
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("notes.dql"), "SCAN * FROM t;\n").unwrap();
+        let (addr, guard) = spawn_server(root.path().to_path_buf());
+        let body = r#"{"path":"notes.dql","query":"SCAN * FROM t;","success":true,"result":{"items":[{"secret":"planted-row"}]}}"#;
+        let saved = http(addr, "POST", "/api/query-results", body);
+        assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
+        let listed = http_body(addr, "GET", "/api/query-results?path=notes.dql", "");
+        assert!(listed.contains("planted-row"), "{listed}");
+        let cache = root.path().join(crate::workspace_cache::DIR);
+        let on_disk = walk(&cache);
+        assert!(
+            on_disk.iter().all(|path| !path.contains("results")),
+            "{on_disk:?}"
+        );
+        drop(guard);
+
+        // With --persist-results the same result is a sealed file in the workspace.
+        let app = App::new(
+            Session::new_memory_headless("memory"),
+            root.path().to_path_buf(),
+            false,
+            crate::api_token::McpToken::in_memory("token"),
+        )
+        .persisting_results(true);
+        let store = app.results("memory|memory");
+        query_cache::save(
+            store,
+            "notes.dql",
+            "SCAN * FROM t;",
+            json!({"x": "planted-row"}),
+            true,
+        )
+        .unwrap();
+        let files: Vec<_> = walk(&cache)
+            .into_iter()
+            .filter(|path| path.contains("query_result_"))
+            .collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        let bytes = fs::read(&files[0]).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("planted-row"));
+    }
+
+    fn walk(dir: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                out.push(path.display().to_string());
+                if path.is_dir() {
+                    out.extend(walk(&path));
+                }
+            }
+        }
+        out
     }
 
     const MCP_INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"0"}}}"#;

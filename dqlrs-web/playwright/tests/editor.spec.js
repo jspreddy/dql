@@ -575,6 +575,11 @@ test("runs every dql file in a folder from the context menu", async ({ page, app
   await expect(page.locator(".query-result").filter({ hasText: "from-b" })).toHaveCount(0);
 });
 
+// These check the sealed files, so the server keeps results on disk (--persist-results).
+// By default results stay in memory: tests/results-memory.spec.js.
+test.describe("with --persist-results", () => {
+  test.use({ persistResults: true });
+
 test("clears stored results for each file under a right-clicked folder", async ({ page, app }, testInfo) => {
   const name = uniqueTable();
   const kept = `${name}_keep`;
@@ -722,6 +727,7 @@ test("keeps results with the query file and clears them", async ({ page, app }) 
   await page.locator("#menu-clear-results").click();
   await expect(page.locator(".query-result")).toHaveCount(0);
   expect(cachedResults(app.workspace)).toHaveLength(0);
+});
 });
 
 test("opens a hovered result row as highlighted JSON", async ({ page, app }) => {
