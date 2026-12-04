@@ -31,10 +31,40 @@ proposal below:
 - **`secret-tool` runs from `/usr/bin`, `/bin`, or `/run/current-system/sw/bin`**, and `security`
   from `/usr/bin/security`. A program earlier on `PATH` is never asked for a key.
 
-Not done: the cache key is still readable by any process of the user. Presence gating (the
-Security framework with `kSecAccessControlUserPresence`, Windows Hello, polkit) needs platform
-work that cannot be tested on Linux CI, and the keychain store still passes the hex key in
-`security`'s arguments (`17`). Memory-only results are [`05-fix`](05-fix-memory-only-results-by-default.md).
+- **The system stores ask the person before the cache key is read or written.** `presence.rs`
+  and `locked_collection.rs`, with the cache key held once per process (a refusal is kept too, so
+  a dismissed prompt is not asked again for every cache read):
+  - **macOS:** LocalAuthentication's `deviceOwnerAuthentication` (Touch ID, an Apple Watch, or the
+    login password) before the key is touched. The key is in the login keychain item
+    `dqlrs-cache-key-protected`, written by dqlrs through the Security framework, so its access
+    list trusts only dqlrs. Another program, `/usr/bin/security` included, gets the keychain's own
+    password prompt. The older `dqlrs-cache-key` item, which `/usr/bin/security` could read with
+    no prompt, is moved on the first confirmed start and deleted.
+  - **Windows:** Windows Hello (`UserConsentVerifier`, face, fingerprint or PIN) before the DPAPI
+    blob is read or written. A machine without Hello set up runs without caches.
+  - **Linux desktop:** the key is in a Secret Service collection labelled `dqlrs` with its own
+    password. dqlrs unlocks it (the keyring asks for that password), reads or writes the key, and
+    locks it again. The older item in the login collection is moved on the first unlock and
+    deleted. gnome-keyring's unlock prompt offers "Automatically unlock this keyring whenever I'm
+    logged in", ticked by default; ticked, later unlocks ask nothing. dqlrs runs the unlock prompt
+    itself and refuses one that completes in under 300 ms, which only a saved password does, and
+    says how to remove the saved password.
+  - **No desktop:** an SSH session (`SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY`), or Linux with no
+    `DISPLAY` or `WAYLAND_DISPLAY`, cannot answer a prompt, so dqlrs runs without caches. A
+    timeout, a cancelled prompt, or a store error does the same; nothing falls back to a file key
+    when a system store exists. Machines with no system store (WSL, Linux without `secret-tool` or
+    a session bus) keep the `0600` file key, which is not protected from the same user.
+  - **Tests:** the Linux store has two tests against a real gnome-keyring on a virtual display,
+    with xdotool typing into its prompts (`scripts/keyring-test.sh`). The macOS and Windows code
+    compiles for `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` but has not been run on
+    those systems.
+
+What the prompts do not stop: a program running as the person can still read the key from a
+dqlrs process that has it, or wait for the person to confirm a prompt that a dqlrs it started
+raised. The LocalAuthentication and Windows Hello checks run inside dqlrs; they are not
+cryptographic bindings, which on macOS need a signed binary with a keychain entitlement. Running
+agents as another user ([`03-isolation`](03-isolation-separate-uid-and-keyring-bus.md)) still
+closes this. Memory-only results are [`05-fix`](05-fix-memory-only-results-by-default.md).
 
 ## Goal
 

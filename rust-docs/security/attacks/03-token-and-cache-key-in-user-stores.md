@@ -4,11 +4,13 @@
 > The MCP token is no longer in any store: `dqlrs` keeps only its SHA-256 hash, and the MCP
 > menu's "New config" makes a new token and retires the old one. Release builds ignore
 > `DQLRS_CACHE_KEY_FILE`, and `DQLRS_API_TOKEN_FILE` is gone. `secret-tool` and `security` run
-> from system folders, not `PATH`. **Still open:** the cache key is readable by any process of the
-> user, as in the table below. Gating it on presence (Touch ID, Windows Hello, polkit) and keeping
-> results in memory ([`05-fix`](../attack-fixes/05-fix-memory-only-results-by-default.md)) are not
-> done. Running agents as another user ([`03-isolation`](../attack-fixes/03-isolation-separate-uid-and-keyring-bus.md))
-> closes it today.
+> from system folders, not `PATH`. The cache key now needs the person: Touch ID or the login
+> password on macOS (in a keychain item only dqlrs can read silently), Windows Hello on Windows,
+> and the password of a locked `dqlrs` keyring collection on a Linux desktop. A session that
+> cannot answer runs without caches. **Still open:** the file key on machines with no system store
+> (WSL, headless Linux), and a same-user program reading the key from a running dqlrs. Running
+> agents as another user ([`03-isolation`](../attack-fixes/03-isolation-separate-uid-and-keyring-bus.md))
+> closes both.
 
 **Severity:** Critical. **Found by:** both; key-path overrides by Cursor. **Needs:** a shell, or
 any file or command tool, as the person's OS user. **Under `aws-vault exec`:** unchanged.
