@@ -137,7 +137,8 @@ fn unlock(path: &OwnedObjectPath) -> Result<Unlock, String> {
             .await
             .ok_or_else(|| "the keyring prompt went away".to_string())?;
         let elapsed = started.elapsed();
-        let (dismissed, _result): (bool, OwnedVariant) = signal.body().deserialize().map_err(zbus)?;
+        let (dismissed, _result): (bool, OwnedVariant) =
+            signal.body().deserialize().map_err(zbus)?;
         if dismissed {
             Err("the keyring unlock was dismissed".to_string())
         } else if elapsed < FASTEST_ANSWER {
