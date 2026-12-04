@@ -10,17 +10,15 @@ command line (`argv`).
 
 ## Status: partly implemented
 
-`history.rs` (`prep_history_file`) and `cache_seal.rs` (`keychain_store`,
-`keychain_store_line`), with tests in both. What shipped:
+`history.rs` (`prep_history_file`) and `cache_seal.rs` (`mac_keychain`), with tests in
+`history.rs`. What shipped:
 
 - The history folder is set to `0700` and the file to `0600` on every write. An existing `0755`
   folder or `0644` file is tightened.
-- `keychain_store` runs `security -i` and writes `add-generic-password -U -s … -a … -w …` to its
-  stdin, so the secret is not in any process's arguments. An error on stderr counts as a failure,
-  because `security -i` can exit 0 when its command failed. This was written on Linux and has not
-  been run on macOS.
-- **Not done.** Sealing the history with the cache key, keeping history in memory by default,
-  and Security.framework calls instead of the `security` CLI.
+- **Security framework writes.** The cache key's keychain item is now written by dqlrs through
+  the Security framework ([`03-fix`](03-fix-ephemeral-tokens-and-presence-gated-key.md)), so no
+  `security` process sees it. `security` still reads and deletes the older item once.
+- **Not done.** Sealing the history with the cache key, and keeping history in memory by default.
 
 ## Proposed change
 
