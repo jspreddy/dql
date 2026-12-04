@@ -7,9 +7,12 @@ pub mod error;
 pub mod help;
 pub mod history;
 mod local_tables;
+#[cfg(target_os = "linux")]
+mod locked_collection;
 pub mod mcp;
 pub mod meta;
 pub mod notebook;
+mod presence;
 pub mod process_guard;
 pub mod repl;
 pub mod serve;

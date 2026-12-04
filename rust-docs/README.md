@@ -159,6 +159,22 @@ without a terminal `--yes` is required). Then it runs `git init`, copies
 `dqlrs-web/examples` (bundled into the binary without its ignored caches), and
 commits it as "Initialized dqlrs web examples".
 
+The cache key lives in the system's secret store, and each `dqlrs` process asks
+you once before using it:
+
+| System | Store | Prompt |
+| --- | --- | --- |
+| macOS | Login keychain, item `dqlrs-cache-key-protected` | Touch ID or the login password |
+| Windows | DPAPI, under `%LOCALAPPDATA%\dqlrs` | Windows Hello (face, fingerprint or PIN) |
+| Linux desktop | A keyring collection named `dqlrs`, locked between uses | The collection's password |
+| WSL, headless Linux | `~/.config/dqlrs/cache.key`, `0600` | None |
+
+When the Linux keyring asks to unlock `dqlrs`, leave "Automatically unlock this
+keyring whenever I'm logged in" unticked. If it is ticked, the keyring opens
+without asking and `dqlrs` refuses to use it until the saved password is
+removed in Passwords and Keys. Over SSH, with no desktop, or when the prompt is
+cancelled, `dqlrs` runs without its caches.
+
 DynamoDB Local is not bundled. `--init-examples` starts it through
 [`dqlrs dynamo start`](#dynamodb-local-dqlrs-dynamo) on port 8000. With Java it
 downloads AWS's `dynamodb_local_latest.tar.gz` once into the shared folder,
