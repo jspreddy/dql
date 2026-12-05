@@ -2,6 +2,29 @@
 
 Addresses [`../attacks/01-page-serves-the-token.md`](../attacks/01-page-serves-the-token.md).
 
+## Status: implemented
+
+`web/browser_session.rs` and `web/server.rs`, with tests in both and in
+`dqlrs-web/playwright/tests/session.spec.js`. What shipped, and where it differs from the proposal
+below:
+
+- **`Host` check on every request** (`421`), before any route. Any loopback name is accepted, with
+  or without a port: a rebinding page always sends its own hostname, so the port adds nothing.
+- **No token in the page and none on stderr.** Startup prints `http://127.0.0.1:<port>/?launch=<code>`.
+  The code works once, within **5 minutes** (not 60 seconds: the person often opens the browser
+  later). Opening it answers `303` to `/` with `Set-Cookie: dqlrs_session_<port>=…; HttpOnly;
+  SameSite=Strict; Path=/`. The cookie name carries the port, because browsers share cookies
+  across ports on one host. A used, wrong, or expired code gets a `403` page that says to press
+  Enter.
+- **Enter in the terminal prints a new link** and retires the old one. No `SIGUSR1` handler.
+- **`/api/*`:** a session cookie authorizes `GET`; any other method also needs `X-Dqlrs-Csrf` from
+  `GET /api/session`. A request with `Sec-Fetch-Site: cross-site`, or an `Origin` that is not this
+  exact server (scheme, loopback host, and port), gets `403`. A page on another loopback port is
+  same-site for cookies, which is why `Origin` must match the port.
+- **Not yet:** `/api/*` still accepts the bearer token as well, because MCP clients and other tools
+  hold it, and the MCP config printed with `--mcp` still shows it. Making that token `/mcp`-only is
+  [`02-fix`](02-fix-role-scoped-credentials-and-dot-paths.md).
+
 ## Goal
 
 Stop `GET /` and startup `stderr` from handing a reusable bearer token to any local HTTP client,

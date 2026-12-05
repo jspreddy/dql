@@ -78,6 +78,18 @@ async function waitForServer(baseURL, child, log) {
   throw new Error(`server did not start\n${log()}`);
 }
 
+// The single-use launch link `dqlrs web` prints. Opening it is how a browser gets a session.
+async function waitForLaunchURL(child, log) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const match = log().match(/http:\/\/[^\s]+\/\?launch=[0-9a-f]+/);
+    if (match) return match[0];
+    if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode}\n${log()}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`server printed no launch link\n${log()}`);
+}
+
 function stopChild(child) {
   return new Promise((resolve) => {
     if (child.exitCode !== null) {
@@ -162,7 +174,7 @@ export const test = base.extend({
     }
     await use();
   }, { auto: true }],
-  app: async ({ isolateCwd, workspaceSource, mcp }, use) => {
+  app: async ({ isolateCwd, workspaceSource, mcp, context }, use) => {
     // The server reports paths under its canonical root, and macOS links /var to /private/var.
     const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dqlrs-web-")));
     copyWorkspace(workspaceSource, workspace);
@@ -195,9 +207,18 @@ export const test = base.extend({
     const baseURL = `http://127.0.0.1:${port}`;
     const tables = [];
     try {
-      await waitForServer(baseURL, child, () => Buffer.concat(chunks).toString("utf8"));
+      const log = () => Buffer.concat(chunks).toString("utf8");
+      await waitForServer(baseURL, child, log);
+      // Redeem the launch link through the context, so every page in it has the session cookie.
+      const launchURL = await waitForLaunchURL(child, log);
+      const launched = await context.request.get(launchURL, { maxRedirects: 0 });
+      if (launched.status() !== 303) {
+        throw new Error(`launch link answered ${launched.status()}\n${log()}`);
+      }
       await use({
         baseURL,
+        // Already redeemed by the time a test runs: opening it again is refused.
+        launchURL,
         workspace,
         cwd,
         binary,
