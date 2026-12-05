@@ -1,6 +1,6 @@
 import { test, expect } from "../support/app.js";
 import { playwrightArtifact } from "../support/artifacts.js";
-import { openApp } from "../support/helpers.js";
+import { mcpToken, openApp } from "../support/helpers.js";
 
 // The MCP pill next to the endpoint shows whether /mcp answers. It opens a menu with the on/off
 // switch, what MCP does, the address, and the Cursor or Claude config to copy. The server
@@ -14,7 +14,7 @@ const INITIALIZE = {
 };
 
 async function mcpStatus(page, app) {
-  const token = await page.locator('meta[name="dqlrs-token"]').getAttribute("content");
+  const token = await mcpToken(page, app);
   const response = await page.request.post(`${app.baseURL}/mcp`, {
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json, text/event-stream" },
     data: INITIALIZE,
@@ -25,7 +25,7 @@ async function mcpStatus(page, app) {
 test("the MCP pill opens a menu that turns MCP on and off in every tab and copies the config", async ({ page, app, context }, testInfo) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: app.baseURL });
   await openApp(page, app);
-  const token = await page.locator('meta[name="dqlrs-token"]').getAttribute("content");
+  const token = await mcpToken(page, app);
   const pill = page.locator("#mcp-toggle");
   const menu = page.locator("#mcp-pop");
   const toggle = page.locator("#mcp-switch");

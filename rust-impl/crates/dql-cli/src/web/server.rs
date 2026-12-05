@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -77,6 +77,8 @@ pub(crate) struct App {
     /// `http://<bound address>/mcp`, set once the listener is bound.
     mcp_url: std::sync::OnceLock<String>,
     token: String,
+    /// The single-use launch link and the browser sessions it opened.
+    sessions: super::browser_session::Sessions,
 }
 
 struct Incoming {
@@ -88,6 +90,10 @@ struct Incoming {
     mcp_session: Option<String>,
     accept: Option<String>,
     authorization: Option<String>,
+    host: Option<String>,
+    cookie: Option<String>,
+    sec_fetch_site: Option<String>,
+    csrf: Option<String>,
     keep_alive: bool,
     overflow: bool,
 }
@@ -100,6 +106,8 @@ enum Reply {
     Ndjson(Arc<App>, Vec<String>, dql_engine::FileBase),
     Events(Arc<App>, String),
     McpEvents(Arc<App>, String),
+    /// `303 See Other` to a path on this server, with an optional `Set-Cookie` value.
+    Redirect(String, Option<String>),
 }
 
 pub fn serve(
@@ -119,6 +127,7 @@ pub fn serve(
     let listener = TcpListener::bind(listen)?;
     let bound = listener.local_addr().unwrap_or(listen);
     let _ = app.mcp_url.set(format!("http://{bound}/mcp"));
+    app.sessions.set_port(bound.port());
     let loaded = if load_tables {
         Some(load_tables_with_progress(&app, &Progress::stdout()))
     } else {
@@ -127,11 +136,11 @@ pub fn serve(
     // Colors only in a terminal; piped, this is the same plain text as before.
     let style = crate::style::Style::stdout();
     const WIDTH: usize = 11;
-    println!(
-        "{}  {}",
-        style.title("DQLRS Web"),
-        style.url(&format!("http://{bound}"))
-    );
+    // The only way in for the browser: a single-use link. The page itself carries no secret.
+    let launch = launch_url(&app, bound);
+    println!("{}  {}", style.title("DQLRS Web"), style.url(&launch));
+    let interactive = io::stdin().is_terminal();
+    println!("{}", style.dim(&launch_hint(interactive)));
     if let Some(count) = loaded {
         println!(
             "{}",
@@ -174,15 +183,49 @@ pub fn serve(
         println!("{}", style.row("endpoint", WIDTH, &app.endpoint));
     }
     let _ = io::stdout().flush();
-    let err_style = crate::style::Style::stderr();
-    eprintln!(
-        "{}{}",
-        err_style.label("dqlrs token "),
-        err_style.dim(&app.token)
-    );
-    let _ = io::stderr().flush();
+    if interactive {
+        relaunch_on_enter(Arc::clone(&app), bound);
+    }
     accept(app, listener, Arc::new(AtomicBool::new(false)));
     Ok(())
+}
+
+/// A fresh single-use launch link for this server.
+fn launch_url(app: &App, bound: SocketAddr) -> String {
+    format!("http://{bound}/?launch={}", app.sessions.mint_launch())
+}
+
+fn launch_hint(interactive: bool) -> String {
+    let minutes = super::browser_session::LAUNCH_TTL.as_secs() / 60;
+    if interactive {
+        format!("           Open this link once, within {minutes} minutes. Press Enter here for a new one.")
+    } else {
+        format!("           Open this link once, within {minutes} minutes.")
+    }
+}
+
+/// Each Enter on the terminal prints a new launch link, for another browser or after the
+/// first link expired. The old link stops working.
+fn relaunch_on_enter(app: Arc<App>, bound: SocketAddr) {
+    thread::spawn(move || {
+        let style = crate::style::Style::stdout();
+        let stdin = io::stdin();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match stdin.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    println!(
+                        "{}  {}",
+                        style.title("New link"),
+                        style.url(&launch_url(&app, bound))
+                    );
+                    let _ = io::stdout().flush();
+                }
+            }
+        }
+    });
 }
 
 /// Load every table definition before the server starts, with a progress bar, and return
@@ -409,6 +452,7 @@ impl App {
             mcp: AtomicBool::new(mcp),
             mcp_url: std::sync::OnceLock::new(),
             token,
+            sessions: super::browser_session::Sessions::new(),
         }
     }
 }
@@ -489,6 +533,10 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
     let mut mcp_session = None;
     let mut accept = None;
     let mut authorization = None;
+    let mut host = None;
+    let mut cookie: Option<String> = None;
+    let mut sec_fetch_site = None;
+    let mut csrf = None;
     let mut length_invalid = false;
     for line in lines {
         if line.is_empty() {
@@ -512,6 +560,19 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
             accept = Some(value.trim().to_string());
         } else if name.eq_ignore_ascii_case("authorization") {
             authorization = Some(value.trim().to_string());
+        } else if name.eq_ignore_ascii_case("host") {
+            host = Some(value.trim().to_string());
+        } else if name.eq_ignore_ascii_case("cookie") {
+            // Browsers send one Cookie header; join any extras the way HTTP/2 splits them.
+            let value = value.trim();
+            cookie = Some(match cookie.take() {
+                Some(previous) => format!("{previous}; {value}"),
+                None => value.to_string(),
+            });
+        } else if name.eq_ignore_ascii_case("sec-fetch-site") {
+            sec_fetch_site = Some(value.trim().to_ascii_lowercase());
+        } else if name.eq_ignore_ascii_case("x-dqlrs-csrf") {
+            csrf = Some(value.trim().to_string());
         }
     }
     let keep_alive = if connection.contains("close") {
@@ -531,6 +592,10 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
             mcp_session,
             accept,
             authorization: authorization.clone(),
+            host: host.clone(),
+            cookie: cookie.clone(),
+            sec_fetch_site: sec_fetch_site.clone(),
+            csrf: csrf.clone(),
             keep_alive: false,
             overflow: true,
         }));
@@ -546,6 +611,10 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
             mcp_session,
             accept,
             authorization: authorization.clone(),
+            host: host.clone(),
+            cookie: cookie.clone(),
+            sec_fetch_site: sec_fetch_site.clone(),
+            csrf: csrf.clone(),
             keep_alive: false,
             overflow: true,
         }));
@@ -563,6 +632,10 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
         mcp_session,
         accept,
         authorization,
+        host,
+        cookie,
+        sec_fetch_site,
+        csrf,
         keep_alive,
         overflow: false,
     }))
@@ -730,6 +803,14 @@ fn identity_reply(app: &App) -> Value {
 }
 
 fn dispatch(app: &Arc<App>, request: &Incoming) -> Reply {
+    // A DNS-rebinding page reaches this port under its own hostname. Refuse any Host that
+    // does not name this machine, before any route, the page included.
+    if !super::browser_session::allowed_host(request.host.as_deref()) {
+        return Reply::Json(
+            421,
+            json!({"ok": false, "error": "Host must be localhost or a loopback address"}),
+        );
+    }
     if request.path == "/mcp" || request.path == "/mcp/" {
         if !app.mcp_enabled() {
             return Reply::Json(404, json!({"ok": false, "error": "not found"}));
@@ -740,12 +821,24 @@ fn dispatch(app: &Arc<App>, request: &Incoming) -> Reply {
         return dispatch_mcp(app, request);
     }
     let path = request.path.as_str();
-    if (path == "/api" || path.starts_with("/api/")) && !authorized(app, request) {
-        return unauthorized_reply(false);
+    if path == "/api" || path.starts_with("/api/") {
+        if cross_site(app, request) {
+            return Reply::Json(
+                403,
+                json!({"ok": false, "error": "cross-site request refused"}),
+            );
+        }
+        if !authorized(app, request) {
+            return unauthorized_reply(false);
+        }
     }
     let query = request.query.as_str();
+    if request.method == "GET" && path == "/" && query_has(query, "launch") {
+        return launch_reply(app, &query_value(query, "launch"));
+    }
     match request.method.as_str() {
         "GET" if path == "/api/events" => events_reply(app, query),
+        "GET" if path == "/api/session" => session_reply(app, request),
         "GET" => dispatch_get(app, path, query),
         "POST" => dispatch_post(app, path, &request.body),
         "PUT" => dispatch_put(app, path, &request.body),
@@ -761,7 +854,28 @@ fn events_reply(app: &Arc<App>, query: &str) -> Reply {
     Reply::Events(Arc::clone(app), id)
 }
 
+/// `/mcp` takes only the bearer token. `/api/*` also takes a browser session cookie; a
+/// cookie request that is not a `GET` must carry the session's CSRF token as well.
 fn authorized(app: &App, request: &Incoming) -> bool {
+    if bearer_authorized(app, request) {
+        return true;
+    }
+    if request.path == "/mcp" || request.path == "/mcp/" {
+        return false;
+    }
+    let Some(session) = browser_session(app, request) else {
+        return false;
+    };
+    if matches!(request.method.as_str(), "GET" | "HEAD") {
+        return true;
+    }
+    request
+        .csrf
+        .as_deref()
+        .is_some_and(|presented| crate::api_token::matches(&session.csrf, presented))
+}
+
+fn bearer_authorized(app: &App, request: &Incoming) -> bool {
     let Some(header) = request.authorization.as_deref() else {
         return false;
     };
@@ -769,6 +883,66 @@ fn authorized(app: &App, request: &Incoming) -> bool {
         return false;
     };
     crate::api_token::matches(&app.token, presented)
+}
+
+fn browser_session(
+    app: &App,
+    request: &Incoming,
+) -> Option<super::browser_session::BrowserSession> {
+    let secret = app
+        .sessions
+        .secret_from_cookie_header(request.cookie.as_deref()?)?;
+    app.sessions.find(&secret)
+}
+
+/// A browser request from another site, or from a page on another origin. `SameSite=Strict`
+/// already keeps the cookie off cross-site requests; a page on another loopback port is
+/// same-site, so `Origin` must be this exact server.
+fn cross_site(app: &App, request: &Incoming) -> bool {
+    if request.sec_fetch_site.as_deref() == Some("cross-site") {
+        return true;
+    }
+    match request.origin.as_deref() {
+        Some(origin) => !app.sessions.is_own_origin(origin),
+        None => false,
+    }
+}
+
+/// `GET /?launch=<code>`: trade the printed launch code for a session cookie, then send the
+/// browser to `/` so the code leaves the address bar and the history.
+fn launch_reply(app: &App, code: &str) -> Reply {
+    match app.sessions.redeem(code) {
+        Ok(session) => Reply::Redirect("/".to_string(), Some(app.sessions.set_cookie(&session))),
+        Err(err) => {
+            let why = match err {
+                super::browser_session::RedeemError::Expired => "This launch link has expired.",
+                super::browser_session::RedeemError::Unknown => {
+                    "This launch link was already used, or it is not this server's."
+                }
+            };
+            let page = format!(
+                "<!doctype html><meta charset=\"utf-8\"><title>dqlrs web</title>\
+                 <body style=\"font-family: sans-serif; max-width: 40em; margin: 4em auto\">\
+                 <h1>dqlrs web</h1><p>{why}</p><p>Press Enter in the terminal where \
+                 <code>dqlrs web</code> runs to print a new link, then open it.</p></body>"
+            );
+            Reply::Bytes(403, "text/html; charset=utf-8", page.into_bytes())
+        }
+    }
+}
+
+/// The page's CSRF token. A bearer client has no session, and needs none.
+fn session_reply(app: &App, request: &Incoming) -> Reply {
+    let csrf = browser_session(app, request)
+        .map(|session| session.csrf)
+        .unwrap_or_default();
+    Reply::Json(200, json!({"ok": true, "csrf": csrf}))
+}
+
+fn query_has(query: &str, key: &str) -> bool {
+    query
+        .split('&')
+        .any(|pair| pair.split_once('=').map_or(pair, |(name, _)| name) == key)
 }
 
 fn bearer_token(header: &str) -> Option<&str> {
@@ -891,7 +1065,7 @@ fn dispatch_get(app: &App, path: &str, query: &str) -> Reply {
                 Err(message) => Reply::Json(502, json!({"ok": false, "error": message})),
             }
         }
-        _ => serve_static(app, path),
+        _ => serve_static(path),
     }
 }
 
@@ -2246,36 +2420,14 @@ impl WebState {
     }
 }
 
-fn serve_static(app: &App, path: &str) -> Reply {
+fn serve_static(path: &str) -> Reply {
     let Some(relative) = static_relative(path) else {
         return Reply::Json(404, json!({"ok": false, "error": "not found"}));
     };
     match load_static(&relative) {
-        Some((bytes, content_type)) => {
-            let bytes = if relative == "index.html" {
-                inject_page_token(&bytes, &app.token)
-            } else {
-                bytes
-            };
-            Reply::Bytes(200, content_type, bytes)
-        }
+        Some((bytes, content_type)) => Reply::Bytes(200, content_type, bytes),
         None => Reply::Json(404, json!({"ok": false, "error": "not found"})),
     }
-}
-
-fn inject_page_token(html: &[u8], token: &str) -> Vec<u8> {
-    let Ok(text) = std::str::from_utf8(html) else {
-        return html.to_vec();
-    };
-    let tag = format!(r#"<meta name="dqlrs-token" content="{token}">"#);
-    let Some(index) = text.find("</head>") else {
-        return (tag + text).into_bytes();
-    };
-    let mut out = String::with_capacity(text.len() + tag.len());
-    out.push_str(&text[..index]);
-    out.push_str(&tag);
-    out.push_str(&text[index..]);
-    out.into_bytes()
 }
 
 fn load_static(relative: &str) -> Option<(Vec<u8>, &'static str)> {
@@ -2387,6 +2539,18 @@ fn write_reply(stream: &mut TcpStream, reply: Reply, keep_alive: bool) -> io::Re
         Reply::McpEvents(app, client_id) => {
             write_mcp_events(stream, app, &client_id)?;
             Ok(false)
+        }
+        Reply::Redirect(location, cookie) => {
+            let connection = if keep_alive { "keep-alive" } else { "close" };
+            let cookie = cookie
+                .map(|value| format!("Set-Cookie: {value}\r\n"))
+                .unwrap_or_default();
+            let header = format!(
+                "HTTP/1.1 303 See Other\r\nLocation: {location}\r\n{cookie}Content-Length: 0\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: {connection}\r\n\r\n"
+            );
+            stream.write_all(header.as_bytes())?;
+            stream.flush()?;
+            Ok(keep_alive)
         }
     }
 }
@@ -2585,12 +2749,14 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         202 => "Accepted",
+        303 => "See Other",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        421 => "Misdirected Request",
         502 => "Bad Gateway",
         _ => "Error",
     }
@@ -2753,11 +2919,11 @@ mod tests {
         let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
         let token = server_token(addr);
 
-        let page = http(addr, "GET", "/", "");
-        assert!(
-            page.contains(&format!(r#"name="dqlrs-token" content="{token}""#)),
-            "{page}"
-        );
+        // The page carries no secret: a client that fetches it learns nothing.
+        let page = http_anon(addr, "GET", "/", "");
+        assert!(page.contains("HTTP/1.1 200"), "{page}");
+        assert!(!page.contains(&token), "{page}");
+        assert!(!page.contains("dqlrs-token"), "{page}");
         let script = http_anon(addr, "GET", "/app.js", "");
         assert!(script.contains("HTTP/1.1 200"), "{script}");
         assert!(!script.contains(&token), "{script}");
@@ -3771,6 +3937,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         stop: Arc<AtomicBool>,
         addr: SocketAddr,
         thread: Option<thread::JoinHandle<()>>,
+        app: Arc<App>,
     }
 
     impl Drop for ServerGuard {
@@ -4516,6 +4683,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
     /// test below covers it.
     const API_ROUTES: &[(&str, &str)] = &[
         ("GET", "/api/events?id=client-0001"),
+        ("GET", "/api/session"),
         ("GET", "/api/config"),
         ("GET", "/api/mcp-access"),
         ("GET", "/api/mcp"),
@@ -4886,6 +5054,175 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         drop(guard);
     }
 
+    /// A raw request with any headers; the full response.
+    fn raw(addr: SocketAddr, request: &str) -> String {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut buf = Vec::new();
+        let _ = stream.read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    fn header_value<'a>(response: &'a str, name: &str) -> Option<&'a str> {
+        let head = response.split("\r\n\r\n").next().unwrap_or("");
+        head.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
+
+    /// Open the launch link; the `name=value` cookie pair the server set.
+    fn launch_cookie(addr: SocketAddr, code: &str) -> String {
+        let response = raw(
+            addr,
+            &format!(
+                "GET /?launch={code} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\n\r\n",
+                addr.port()
+            ),
+        );
+        assert!(response.starts_with("HTTP/1.1 303"), "{response}");
+        assert_eq!(header_value(&response, "Location"), Some("/"), "{response}");
+        let cookie = header_value(&response, "Set-Cookie").expect("Set-Cookie");
+        assert!(
+            cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"),
+            "{cookie}"
+        );
+        cookie.split(';').next().unwrap().to_string()
+    }
+
+    fn mint_launch(guard: &ServerGuard) -> String {
+        guard.app.sessions.mint_launch()
+    }
+
+    #[test]
+    fn a_host_that_is_not_this_machine_is_refused_everywhere() {
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        let token = server_token(addr);
+        for path in ["/", "/app.js", "/api/config", "/mcp"] {
+            let response = raw(
+                addr,
+                &format!(
+                    "GET {path} HTTP/1.0\r\nHost: attacker.example:{}\r\nAuthorization: Bearer {token}\r\n\r\n",
+                    addr.port()
+                ),
+            );
+            assert!(response.starts_with("HTTP/1.1 421"), "{path}: {response}");
+            assert!(!response.contains(&token), "{path}: {response}");
+        }
+        let missing = raw(addr, "GET / HTTP/1.0\r\n\r\n");
+        assert!(missing.starts_with("HTTP/1.1 421"), "{missing}");
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            let ok = raw(
+                addr,
+                &format!("GET / HTTP/1.0\r\nHost: {host}:{}\r\n\r\n", addr.port()),
+            );
+            assert!(ok.starts_with("HTTP/1.1 200"), "{host}: {ok}");
+        }
+        drop(guard);
+    }
+
+    #[test]
+    fn the_launch_link_opens_one_browser_session() {
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server(root.path().to_path_buf());
+        let port = addr.port();
+        let code = mint_launch(&guard);
+        let cookie = launch_cookie(addr, &code);
+        assert!(
+            cookie.starts_with(&format!("dqlrs_session_{port}=")),
+            "{cookie}"
+        );
+
+        // The code works once.
+        let again = raw(
+            addr,
+            &format!("GET /?launch={code} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+        );
+        assert!(again.starts_with("HTTP/1.1 403"), "{again}");
+        assert!(again.contains("already used"), "{again}");
+        assert!(header_value(&again, "Set-Cookie").is_none(), "{again}");
+        let wrong = raw(
+            addr,
+            &format!("GET /?launch=nope HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+        );
+        assert!(wrong.starts_with("HTTP/1.1 403"), "{wrong}");
+
+        // The cookie reads, and fetches the CSRF token.
+        let config = raw(
+            addr,
+            &format!(
+                "GET /api/config HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n"
+            ),
+        );
+        assert!(config.starts_with("HTTP/1.1 200"), "{config}");
+        let session = raw(
+            addr,
+            &format!(
+                "GET /api/session HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n"
+            ),
+        );
+        let csrf = json_reply(&session, 200)["csrf"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(csrf.len(), 64, "{session}");
+
+        // A write needs the CSRF token too.
+        let body = r#"{"path":"made.dql"}"#;
+        let post = |extra: &str| {
+            raw(
+                addr,
+                &format!(
+                    "POST /api/file HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+        };
+        assert!(post("").starts_with("HTTP/1.1 401"));
+        assert!(post("X-Dqlrs-Csrf: wrong\r\n").starts_with("HTTP/1.1 401"));
+        assert!(!root.path().join("made.dql").exists());
+        let made = post(&format!(
+            "X-Dqlrs-Csrf: {csrf}\r\nOrigin: http://127.0.0.1:{port}\r\n"
+        ));
+        assert!(made.starts_with("HTTP/1.1 200"), "{made}");
+        assert!(root.path().join("made.dql").is_file());
+
+        // The cookie is not an MCP credential, and a made-up cookie is nothing.
+        let mcp = raw(addr, &format!("GET /api/config HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: dqlrs_session_{port}=forged\r\n\r\n"));
+        assert!(mcp.starts_with("HTTP/1.1 401"), "{mcp}");
+        drop(guard);
+    }
+
+    #[test]
+    fn api_requests_from_another_origin_or_site_are_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server(root.path().to_path_buf());
+        let port = addr.port();
+        let cookie = launch_cookie(addr, &mint_launch(&guard));
+        // A page on another loopback port is same-site, so the cookie would be sent.
+        for extra in [
+            format!("Origin: http://127.0.0.1:{}\r\n", port.wrapping_add(1)),
+            "Origin: http://attacker.example\r\n".to_string(),
+            "Sec-Fetch-Site: cross-site\r\n".to_string(),
+        ] {
+            let response = raw(
+                addr,
+                &format!("GET /api/config HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n{extra}\r\n"),
+            );
+            assert!(response.starts_with("HTTP/1.1 403"), "{extra}: {response}");
+        }
+        let same = raw(
+            addr,
+            &format!("GET /api/config HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nOrigin: http://127.0.0.1:{port}\r\nSec-Fetch-Site: same-origin\r\n\r\n"),
+        );
+        assert!(same.starts_with("HTTP/1.1 200"), "{same}");
+        drop(guard);
+    }
+
     fn spawn_server(root: PathBuf) -> (SocketAddr, ServerGuard) {
         spawn_server_mcp(root, false)
     }
@@ -4902,19 +5239,22 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let _ = app.mcp_url.set(format!("http://{addr}/mcp"));
+        app.sessions.set_port(addr.port());
         test_tokens()
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .insert(addr, token);
         let stop = Arc::new(AtomicBool::new(false));
         let stop_thread = Arc::clone(&stop);
-        let thread = thread::spawn(move || accept(app, listener, stop_thread));
+        let server_app = Arc::clone(&app);
+        let thread = thread::spawn(move || accept(server_app, listener, stop_thread));
         (
             addr,
             ServerGuard {
                 stop,
                 addr,
                 thread: Some(thread),
+                app,
             },
         )
     }
