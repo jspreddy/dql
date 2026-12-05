@@ -59,7 +59,8 @@ with `-H localhost -p 8000`. See [Credentials](#credentials).
 - **Secure by default.** Table and result caches are sealed with AES-256-GCM,
   with the key in your OS keychain. Servers listen on loopback only and refuse
   requests addressed to any other host name. The browser signs in through a
-  single-use link, and a per-user token guards MCP and TCP `--serve`.
+  single-use link. The token in an agent's MCP config works only on `/mcp`, and
+  TCP `--serve` uses a new token each time it starts.
 
 ## Screenshots
 

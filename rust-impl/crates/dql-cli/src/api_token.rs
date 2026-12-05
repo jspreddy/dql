@@ -27,6 +27,15 @@ pub fn load() -> io::Result<String> {
     Ok(token)
 }
 
+/// A fresh 64-hex-character token that lives only in this process. TCP `--serve --bind` uses
+/// one per listener, so a token printed for it is worthless once the process exits and never
+/// opens the web API or `/mcp`.
+pub fn ephemeral() -> String {
+    let mut bytes = Zeroizing::new([0u8; 32]);
+    getrandom::getrandom(&mut *bytes).expect("operating system random number generator");
+    hex_encode(&*bytes)
+}
+
 pub fn stderr_line(token: &str) -> String {
     format!("dqlrs token {token}")
 }
@@ -66,6 +75,15 @@ mod tests {
         assert!(token.chars().all(|ch| ch.is_ascii_hexdigit()));
         assert_eq!(load().unwrap(), token);
         assert!(stderr_line(&token).starts_with("dqlrs token "));
+    }
+
+    #[test]
+    fn ephemeral_tokens_are_fresh_and_not_the_stored_token() {
+        let one = ephemeral();
+        let two = ephemeral();
+        assert_eq!(one.len(), 64);
+        assert_ne!(one, two);
+        assert_ne!(one, load().unwrap());
     }
 
     #[test]
