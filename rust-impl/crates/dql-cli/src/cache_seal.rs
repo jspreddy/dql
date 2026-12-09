@@ -4,8 +4,10 @@
 //! 16-byte tag. Byte `0x7b` (`{`) is plaintext JSON from before sealing and is
 //! rewritten in place. Authentication failure is a cache miss.
 //!
-//! The 32-byte key is per OS user. It is not the API token and it does not live
-//! next to the cache files. The API token is a second item in these same stores.
+//! The 32-byte key is per OS user and it does not live next to the cache files.
+//!
+//! Older versions kept the MCP token as a second raw item in these stores. `api_token` now keeps
+//! only its hash; [`LegacyApiToken`] reads the old item once so it can be hashed, then deletes it.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -32,6 +34,8 @@ const KEYCHAIN_ACCOUNT: &str = "dqlrs";
 
 struct SecretId {
     noun: &'static str,
+    /// Debug and test builds only: a file path that overrides the store.
+    #[cfg_attr(not(any(test, debug_assertions)), allow(dead_code))]
     env_var: &'static str,
     file_name: &'static str,
     kind: &'static str,
@@ -50,15 +54,25 @@ const CACHE_SECRET: SecretId = SecretId {
     lost: "Losing it makes cached table definitions and query history unreadable.",
 };
 
-const API_TOKEN_SECRET: SecretId = SecretId {
+/// Where older versions kept the raw MCP token. Read once to hash it, then deleted.
+const LEGACY_API_TOKEN: LegacyId = LegacyId {
     noun: "api token",
-    env_var: "DQLRS_API_TOKEN_FILE",
     file_name: "api-token",
     kind: "api-token",
     keychain_service: "dqlrs-api-token",
-    label: "dqlrs api token",
-    lost: "It is reused the next time dqlrs starts. Losing it means API and MCP clients need the replacement.",
 };
+
+struct LegacyId {
+    noun: &'static str,
+    file_name: &'static str,
+    kind: &'static str,
+    keychain_service: &'static str,
+}
+
+/// `secret-tool` and `security` are run from these system folders only, never from `PATH`, so a
+/// program earlier on `PATH` cannot answer for them.
+const SECRET_TOOL_DIRS: &[&str] = &["/usr/bin", "/bin", "/run/current-system/sw/bin"];
+const SECURITY_TOOL: &str = "/usr/bin/security";
 
 static KEY: Mutex<Option<[u8; KEY_LEN]>> = Mutex::new(None);
 static KEY_ERROR_LOGGED: AtomicBool = AtomicBool::new(false);
@@ -99,12 +113,10 @@ pub(crate) fn cache_key() -> Result<[u8; KEY_LEN], String> {
     }
 }
 
-/// Raw API token bytes. Same stores as the cache key, different item.
-pub(crate) fn load_api_token() -> Result<[u8; KEY_LEN], String> {
-    load_platform_key(&API_TOKEN_SECRET)
-}
-
 fn load_platform_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+    // Debug and test builds only. A release build never takes a key path from its environment,
+    // which anything that starts dqlrs could set.
+    #[cfg(any(test, debug_assertions))]
     if let Some(path) = std::env::var_os(secret.env_var) {
         if !path.is_empty() {
             return load_or_create_file(Path::new(&path), secret);
@@ -122,14 +134,129 @@ fn test_key_path(file_name: &str) -> PathBuf {
         .join(file_name)
 }
 
-fn load_os_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    let store = select_store(
+/// A file in the dqlrs config folder: `$XDG_CONFIG_HOME/dqlrs` or `~/.config/dqlrs`, or
+/// `%LOCALAPPDATA%\dqlrs` on Windows. Tests use a folder of their own.
+pub(crate) fn config_file(file_name: &str) -> PathBuf {
+    if cfg!(test) {
+        return test_key_path(file_name);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        dpapi_key_path(file_name)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        default_key_file(file_name)
+    }
+}
+
+fn os_store() -> Store {
+    select_store(
         current_os(),
         is_wsl(),
         std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some(),
-        command_on_path("secret-tool"),
-    );
-    match store {
+        secret_tool().is_some(),
+    )
+}
+
+/// The MCP token as older versions stored it: a raw item in the cache key's store.
+pub(crate) struct LegacyApiToken {
+    token: Zeroizing<String>,
+    place: LegacyPlace,
+}
+
+enum LegacyPlace {
+    File(PathBuf),
+    SecretService,
+    Keychain,
+}
+
+impl LegacyApiToken {
+    /// The old token, if a store still holds it. Nothing is created. A store that fails to
+    /// answer is reported and skipped; the caller then makes a new token.
+    pub(crate) fn find() -> Option<Self> {
+        if cfg!(test) {
+            return None;
+        }
+        let found = match os_store() {
+            Store::SecretService => secret_lookup(LEGACY_API_TOKEN.kind, LEGACY_API_TOKEN.noun)
+                .map(|key| key.map(|key| (key, LegacyPlace::SecretService))),
+            Store::Keychain => {
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                if login_keychain_present(home.as_deref()) {
+                    keychain_lookup(LEGACY_API_TOKEN.keychain_service, LEGACY_API_TOKEN.noun)
+                        .map(|key| key.map(|key| (key, LegacyPlace::Keychain)))
+                } else {
+                    Ok(None)
+                }
+            }
+            Store::Dpapi => legacy_dpapi(),
+            Store::File => Ok(None),
+        };
+        let found = match found {
+            Ok(Some(found)) => Some(found),
+            Ok(None) => None,
+            Err(err) => {
+                eprintln!(
+                    "{}",
+                    crate::style::Style::stderr().warn(&format!(
+                        "dqlrs MCP token: could not read the old token ({err}); making a new one"
+                    ))
+                );
+                None
+            }
+        };
+        // Every store fell back to this file when it could not be used.
+        let found = found.or_else(|| {
+            let path = default_key_file(LEGACY_API_TOKEN.file_name);
+            legacy_file(&path).map(|key| (key, LegacyPlace::File(path)))
+        });
+        found.map(|(key, place)| Self {
+            token: Zeroizing::new(encode_hex(&key)),
+            place,
+        })
+    }
+}
+
+impl crate::api_token::Legacy for LegacyApiToken {
+    fn token(&self) -> &str {
+        &self.token
+    }
+
+    fn forget(self) -> Result<(), String> {
+        match self.place {
+            LegacyPlace::File(path) => fs::remove_file(&path).map_err(|err| err.to_string()),
+            LegacyPlace::SecretService => secret_clear(LEGACY_API_TOKEN.kind),
+            LegacyPlace::Keychain => keychain_delete(LEGACY_API_TOKEN.keychain_service),
+        }
+    }
+}
+
+/// A raw 32-byte file, as the file store wrote it. Anything else is left alone.
+fn legacy_file(path: &Path) -> Option<[u8; KEY_LEN]> {
+    let bytes = Zeroizing::new(fs::read(path).ok()?);
+    key_from_exact(&bytes, "", LEGACY_API_TOKEN.noun).ok()
+}
+
+#[cfg(target_os = "windows")]
+fn legacy_dpapi() -> Result<Option<([u8; KEY_LEN], LegacyPlace)>, String> {
+    let path = dpapi_key_path(LEGACY_API_TOKEN.file_name);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let blob = fs::read(&path).map_err(|err| err.to_string())?;
+    let raw = Zeroizing::new(dpapi_unprotect(&blob, LEGACY_API_TOKEN.noun)?);
+    let key = key_from_exact(&raw, &path.display().to_string(), LEGACY_API_TOKEN.noun)?;
+    Ok(Some((key, LegacyPlace::File(path))))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn legacy_dpapi() -> Result<Option<([u8; KEY_LEN], LegacyPlace)>, String> {
+    Ok(None)
+}
+
+fn load_os_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+    match os_store() {
         Store::File => load_or_create_file(&default_key_file(secret.file_name), secret),
         Store::SecretService => load_secret_service_key(secret),
         Store::Keychain => load_keychain_key(secret),
@@ -373,7 +500,8 @@ pub(crate) fn restrict_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Write `bytes` to `path` as a `0600` file, replacing it whole. The parent is created `0700`.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             ensure_owner_dir(parent)?;
@@ -453,13 +581,21 @@ fn wsl_release(text: &str) -> bool {
     lower.contains("microsoft") || lower.contains("wsl")
 }
 
-fn command_on_path(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+fn secret_tool() -> Option<PathBuf> {
+    SECRET_TOOL_DIRS
+        .iter()
+        .map(|dir| Path::new(dir).join("secret-tool"))
+        .find(|path| path.is_file())
+}
+
+fn secret_tool_command() -> Result<Command, String> {
+    secret_tool()
+        .map(Command::new)
+        .ok_or_else(|| "secret-tool is not installed in a system folder".to_string())
 }
 
 fn secret_lookup(kind: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String> {
-    let mut cmd = Command::new("secret-tool");
+    let mut cmd = secret_tool_command()?;
     cmd.args(["lookup", "service", SECRET_SERVICE, "kind", kind]);
     let output = run_command(&mut cmd, None, noun)?;
     if output.status.success() {
@@ -480,7 +616,7 @@ fn secret_lookup(kind: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String
 fn secret_store(kind: &str, label: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), String> {
     let hex = Zeroizing::new(encode_hex(key));
     let label_arg = format!("--label={label}");
-    let mut cmd = Command::new("secret-tool");
+    let mut cmd = secret_tool_command()?;
     cmd.args(["store", &label_arg, "service", SECRET_SERVICE, "kind", kind]);
     let output = run_command(&mut cmd, Some(hex.as_bytes()), noun)?;
     if output.status.success() {
@@ -490,11 +626,10 @@ fn secret_store(kind: &str, label: &str, noun: &str, key: &[u8; KEY_LEN]) -> Res
     Err(format!("secret-tool store failed: {}", err.trim()))
 }
 
-#[cfg(all(test, target_os = "linux"))]
 fn secret_clear(kind: &str) -> Result<(), String> {
-    let mut cmd = Command::new("secret-tool");
+    let mut cmd = secret_tool_command()?;
     cmd.args(["clear", "service", SECRET_SERVICE, "kind", kind]);
-    let output = run_command(&mut cmd, None, "cache key")?;
+    let output = run_command(&mut cmd, None, kind)?;
     if output.status.success() {
         Ok(())
     } else {
@@ -521,7 +656,7 @@ fn keychain_unavailable(err: &str) -> bool {
 }
 
 fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String> {
-    let mut cmd = Command::new("security");
+    let mut cmd = Command::new(SECURITY_TOOL);
     cmd.args([
         "find-generic-password",
         "-s",
@@ -548,7 +683,7 @@ fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, S
 
 fn keychain_store(service: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), String> {
     let hex = Zeroizing::new(encode_hex(key));
-    let mut cmd = Command::new("security");
+    let mut cmd = Command::new(SECURITY_TOOL);
     cmd.args([
         "add-generic-password",
         "-U",
@@ -565,6 +700,24 @@ fn keychain_store(service: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), 
     } else {
         let err = String::from_utf8_lossy(&output.stderr);
         Err(format!("keychain store failed: {}", err.trim()))
+    }
+}
+
+fn keychain_delete(service: &str) -> Result<(), String> {
+    let mut cmd = Command::new(SECURITY_TOOL);
+    cmd.args([
+        "delete-generic-password",
+        "-s",
+        service,
+        "-a",
+        KEYCHAIN_ACCOUNT,
+    ]);
+    let output = run_command(&mut cmd, None, service)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&output.stderr);
+        Err(format!("keychain delete failed: {}", err.trim()))
     }
 }
 
@@ -808,52 +961,46 @@ mod tests {
     }
 
     #[test]
-    fn api_token_reloads_as_its_own_item() {
-        let first = load_api_token().unwrap();
-        let second = load_api_token().unwrap();
-        assert_eq!(first, second);
-        assert_ne!(first, cache_key().unwrap());
-        assert_eq!(API_TOKEN_SECRET.kind, "api-token");
-        assert_eq!(API_TOKEN_SECRET.file_name, "api-token");
-        assert_eq!(API_TOKEN_SECRET.keychain_service, "dqlrs-api-token");
-        assert_eq!(API_TOKEN_SECRET.env_var, "DQLRS_API_TOKEN_FILE");
-        assert_ne!(API_TOKEN_SECRET.kind, CACHE_SECRET.kind);
+    fn the_old_token_file_is_read_as_hex_and_deleted() {
+        use crate::api_token::Legacy;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("api-token");
+        let key = random_key().unwrap();
+        fs::write(&path, key).unwrap();
+        let found = legacy_file(&path).map(|key| LegacyApiToken {
+            token: Zeroizing::new(encode_hex(&key)),
+            place: LegacyPlace::File(path.clone()),
+        });
+        let found = found.unwrap();
+        assert_eq!(found.token(), encode_hex(&key));
+        found.forget().unwrap();
+        assert!(!path.exists());
+        // A file that is not a raw 32-byte token is not taken, and stays.
+        fs::write(&path, [9u8, 8, 7]).unwrap();
+        assert!(legacy_file(&path).is_none());
+        assert_eq!(fs::read(&path).unwrap(), vec![9, 8, 7]);
+        assert!(legacy_file(&dir.path().join("missing")).is_none());
+        assert_ne!(LEGACY_API_TOKEN.kind, CACHE_SECRET.kind);
         assert_ne!(
-            API_TOKEN_SECRET.keychain_service,
+            LEGACY_API_TOKEN.keychain_service,
             CACHE_SECRET.keychain_service
         );
     }
 
     #[test]
-    fn api_token_file_is_separate_from_the_cache_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = dir.path().join("cache.key");
-        let token = dir.path().join("api-token");
-        let cache_bytes = load_or_create_file(&cache, &CACHE_SECRET).unwrap();
-        let token_bytes = load_or_create_file(&token, &API_TOKEN_SECRET).unwrap();
-        assert_ne!(cache_bytes, token_bytes);
-        assert_eq!(
-            load_or_create_file(&token, &API_TOKEN_SECRET).unwrap(),
-            token_bytes
-        );
-        assert_eq!(fs::read(&cache).unwrap().len(), KEY_LEN);
-        assert_eq!(fs::read(&token).unwrap().len(), KEY_LEN);
-        #[cfg(unix)]
-        {
-            assert_eq!(mode_bits(&token), 0o600);
-            assert_eq!(mode_bits(token.parent().unwrap()), 0o700);
+    fn key_store_tools_come_from_system_folders_only() {
+        assert!(SECURITY_TOOL.starts_with('/'));
+        for dir in SECRET_TOOL_DIRS {
+            assert!(dir.starts_with('/'), "{dir}");
         }
-    }
-
-    #[test]
-    fn a_short_api_token_file_is_not_replaced() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("api-token");
-        fs::write(&path, [9u8, 8, 7]).unwrap();
-        let err = load_or_create_file(&path, &API_TOKEN_SECRET).unwrap_err();
-        assert!(err.contains("api token"));
-        assert!(err.contains("not 32 bytes"));
-        assert_eq!(fs::read(&path).unwrap(), vec![9, 8, 7]);
+        if let Some(path) = secret_tool() {
+            assert!(path.is_absolute());
+        }
+        // A secret-tool earlier on PATH is not picked.
+        let shadow = tempfile::tempdir().unwrap();
+        fs::write(shadow.path().join("secret-tool"), "#!/bin/sh\necho 00\n").unwrap();
+        let chosen = secret_tool();
+        assert!(chosen.is_none_or(|path| !path.starts_with(shadow.path())));
     }
 
     #[test]
@@ -1011,7 +1158,7 @@ mod tests {
     fn secret_service_round_trip_when_present() {
         if is_wsl()
             || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
-            || !command_on_path("secret-tool")
+            || secret_tool().is_none()
         {
             return;
         }

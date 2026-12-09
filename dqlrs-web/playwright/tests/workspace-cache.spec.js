@@ -29,6 +29,7 @@ function cli(app, cwd, command, extra = []) {
       AWS_SECRET_ACCESS_KEY: "fakekey",
       AWS_REGION: "us-west-1",
       AWS_EC2_METADATA_DISABLED: "true",
+      XDG_CONFIG_HOME: app.configHome,
     },
   });
   return `${result.stdout}${result.stderr}`;

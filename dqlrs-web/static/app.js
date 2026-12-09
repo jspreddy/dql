@@ -1702,8 +1702,10 @@ const mcpToggle = document.querySelector("#mcp-toggle");
 const mcpPop = document.querySelector("#mcp-pop");
 const mcpSwitch = document.querySelector("#mcp-switch");
 const mcpCopy = document.querySelector("#mcp-copy");
+const mcpNewToken = document.querySelector("#mcp-new-token");
 const MCP_FILES = { cursor: ".cursor/mcp.json", claude: ".mcp.json" };
-let mcpConfig = { cursor: "", claude: "" };
+// null when this server has only the token's hash and cannot show the config.
+let mcpConfig = null;
 let mcpClient = "cursor";
 
 function paintMcpToggle(enabled) {
@@ -1719,7 +1721,12 @@ function paintMcpConfig() {
     button.setAttribute("aria-pressed", button.dataset.client === mcpClient ? "true" : "false");
   }
   document.querySelector("#mcp-pop-file").textContent = MCP_FILES[mcpClient];
-  document.querySelector("#mcp-pop-config").textContent = mcpConfig[mcpClient] || "";
+  const shown = Boolean(mcpConfig);
+  const config = document.querySelector("#mcp-pop-config");
+  config.textContent = shown ? mcpConfig[mcpClient] || "" : "";
+  config.hidden = !shown;
+  mcpCopy.hidden = !shown;
+  document.querySelector("#mcp-pop-hidden").hidden = shown;
 }
 
 async function loadMcpInfo() {
@@ -1727,7 +1734,7 @@ async function loadMcpInfo() {
     const info = await api("/api/mcp");
     paintMcpToggle(Boolean(info.enabled));
     document.querySelector("#mcp-pop-url").textContent = info.url || "";
-    mcpConfig = info.config || mcpConfig;
+    mcpConfig = info.config || null;
     paintMcpConfig();
   } catch (error) {
     reportError(error);
@@ -1765,8 +1772,29 @@ for (const button of mcpPop.querySelectorAll("[data-client]")) {
   });
 }
 
+// A new token for the config. The old token stops working, so agents set up with it need the
+// new config. dqlrs stores only the new token's hash; the menu shows it while this server runs.
+mcpNewToken.addEventListener("click", async () => {
+  const confirmed = await confirmAction(
+    "Agents using the current config lose access until you paste the new config into them.",
+    { title: "New MCP config", okLabel: "Make new config", danger: true },
+  );
+  if (!confirmed) return;
+  mcpNewToken.disabled = true;
+  try {
+    const info = await api("/api/mcp/token", { method: "POST", body: {} });
+    mcpConfig = info.config || null;
+    paintMcpConfig();
+    if (!mcpPop.matches(":popover-open")) mcpPop.showPopover();
+  } catch (error) {
+    reportError(error);
+  } finally {
+    mcpNewToken.disabled = false;
+  }
+});
+
 mcpCopy.addEventListener("click", async () => {
-  const text = mcpConfig[mcpClient] || "";
+  const text = mcpConfig?.[mcpClient] || "";
   let copied = false;
   try {
     await navigator.clipboard.writeText(text);

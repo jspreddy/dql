@@ -76,7 +76,8 @@ pub(crate) struct App {
     mcp: AtomicBool,
     /// `http://<bound address>/mcp`, set once the listener is bound.
     mcp_url: std::sync::OnceLock<String>,
-    token: String,
+    /// The token in agents' MCP configs. Only its hash is stored; see `api_token`.
+    mcp_token: crate::api_token::McpToken,
     /// The single-use launch link and the browser sessions it opened.
     sessions: super::browser_session::Sessions,
 }
@@ -119,7 +120,7 @@ pub fn serve(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     fs::create_dir_all(&root)?;
     let root = root.canonicalize()?;
-    let token = crate::api_token::load()?;
+    let (token, _) = crate::api_token::McpToken::open()?;
     let app = Arc::new(App::new(session, root, mcp, token));
     super::events::start(&app);
     // Bind first so a busy port fails before a long table load. Connections wait in the
@@ -160,10 +161,14 @@ pub fn serve(
         );
         println!("{}", style.row("endpoint", WIDTH, &app.endpoint));
         println!();
-        println!(
-            "{}",
-            style.config(&crate::mcp::http_client_config(&url, &app.token))
-        );
+        // The config only when this process made the token. Otherwise only its hash exists.
+        match app.mcp_token.raw() {
+            Some(token) => println!(
+                "{}",
+                style.config(&crate::mcp::http_client_config(&url, &token))
+            ),
+            None => println!("{}", style.dim(MCP_CONFIG_HIDDEN)),
+        }
     } else {
         println!(
             "{}{}",
@@ -416,7 +421,12 @@ impl App {
         }
     }
 
-    fn new(mut session: Session, root: PathBuf, mcp: bool, token: String) -> Self {
+    fn new(
+        mut session: Session,
+        root: PathBuf,
+        mcp: bool,
+        mcp_token: crate::api_token::McpToken,
+    ) -> Self {
         // The served folder is the workspace. lib.rs passes session.workspace, so this only
         // changes a session built some other way, such as in tests.
         session.serves_mcp = mcp;
@@ -451,7 +461,7 @@ impl App {
             mcp_hub: super::mcp_stream::Hub::new(),
             mcp: AtomicBool::new(mcp),
             mcp_url: std::sync::OnceLock::new(),
-            token,
+            mcp_token,
             sessions: super::browser_session::Sessions::new(),
         }
     }
@@ -717,20 +727,46 @@ fn note_serves_mcp(app: &Arc<App>) {
     }
 }
 
+/// Printed at startup with `--mcp` when the token is not known to this process.
+const MCP_CONFIG_HIDDEN: &str = "MCP config: agents set up before keep working. For a new config, open the MCP menu in the browser and choose New config.";
+
 /// The MCP menu: whether /mcp answers, its address, and the Cursor and Claude config for it.
+/// dqlrs stores only the token's hash, so the config is here only when this process made the
+/// token; otherwise `config` is null and the menu offers "New config".
 fn mcp_info(app: &App) -> Value {
     let url = app
         .mcp_url
         .get()
         .cloned()
         .unwrap_or_else(|| "http://127.0.0.1/mcp".to_string());
-    let (cursor, claude) = crate::mcp::http_client_snippets(&url, &app.token);
+    let config = app.mcp_token.raw().map(|token| {
+        let (cursor, claude) = crate::mcp::http_client_snippets(&url, &token);
+        json!({ "cursor": cursor, "claude": claude })
+    });
     json!({
         "ok": true,
         "enabled": app.mcp_enabled(),
         "url": url,
-        "config": { "cursor": cursor, "claude": claude },
+        "config": config,
     })
+}
+
+/// "New config" in the MCP menu: a new token, shown in the reply. The old token stops working,
+/// and open MCP streams that used it are closed.
+fn mcp_token_reply(app: &Arc<App>) -> Reply {
+    if let Err(err) = app.mcp_token.mint() {
+        return Reply::Json(
+            500,
+            json!({"ok": false, "error": format!("could not save the new MCP token: {err}")}),
+        );
+    }
+    app.mcp_hub.close_all();
+    let style = crate::style::Style::stdout();
+    println!(
+        "{}",
+        style.dim("MCP: new config made in the browser; the old token no longer works")
+    );
+    Reply::Json(200, mcp_info(app))
 }
 
 fn mcp_reply(app: &Arc<App>, body: &Value) -> Reply {
@@ -891,7 +927,7 @@ fn bearer_authorized(app: &App, request: &Incoming) -> bool {
     let Some(presented) = bearer_token(header) else {
         return false;
     };
-    crate::api_token::matches(&app.token, presented)
+    app.mcp_token.verify(presented)
 }
 
 fn browser_session(
@@ -1407,6 +1443,9 @@ fn dispatch_post(app: &Arc<App>, path: &str, body: &[u8]) -> Reply {
     }
     if path == "/api/mcp" {
         return mcp_reply(app, &parse_json(body));
+    }
+    if path == "/api/mcp/token" {
+        return mcp_token_reply(app);
     }
     if path == "/api/table-read" {
         return table_read_reply(app, body);
@@ -3426,12 +3465,12 @@ mod tests {
     #[test]
     fn an_agent_stream_waiting_on_a_query_ends_when_mcp_is_turned_off() {
         let root = tempfile::tempdir().unwrap();
-        let token = crate::api_token::load().unwrap();
+        let token = crate::api_token::ephemeral();
         let app = Arc::new(App::new(
             Session::new_memory_headless("memory"),
             root.path().to_path_buf(),
             true,
-            token.clone(),
+            crate::api_token::McpToken::in_memory(&token),
         ));
         super::super::events::start(&app);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3504,7 +3543,7 @@ mod tests {
             Session::new_memory_headless("memory"),
             root.path().to_path_buf(),
             true,
-            "token".into(),
+            crate::api_token::McpToken::in_memory("token"),
         ));
         let _ = app.mcp_url.set("http://127.0.0.1:9/mcp".into());
         let stream = app.mcp_hub.subscribe(&[]);
@@ -3984,7 +4023,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
             crate::session::Session::new_memory_headless("memory"),
             root.path().to_path_buf(),
             false,
-            crate::api_token::load().unwrap(),
+            crate::api_token::McpToken::in_memory(&crate::api_token::ephemeral()),
         ));
         {
             let mut state = lock_state(&app);
@@ -4712,6 +4751,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         ("GET", "/api/rows?table=posts"),
         ("POST", "/api/stop"),
         ("POST", "/api/mcp"),
+        ("POST", "/api/mcp/token"),
         ("POST", "/api/table-read"),
         ("POST", "/api/rows"),
         ("POST", "/api/explain"),
@@ -5143,6 +5183,73 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
     }
 
     #[test]
+    fn a_server_with_only_the_hash_shows_no_config_until_new_config() {
+        // Attack 03: dqlrs keeps only the MCP token's hash. A later start can check the token in
+        // an agent's config but cannot show it; "New config" makes a new token and retires the old.
+        let root = tempfile::tempdir().unwrap();
+        let keys = tempfile::tempdir().unwrap();
+        let hash = keys.path().join(crate::api_token::HASH_FILE);
+        let none = || None::<NoLegacy>;
+        let (first, _) = crate::api_token::McpToken::open_at(hash.clone(), none).unwrap();
+        let old = first.raw().unwrap().to_string();
+        drop(first);
+        let (stored, opened) = crate::api_token::McpToken::open_at(hash.clone(), none).unwrap();
+        assert_eq!(opened, crate::api_token::Opened::Stored);
+        let (addr, guard) = spawn_server_with_token(root.path().to_path_buf(), true, stored);
+
+        let disk = fs::read_to_string(&hash).unwrap();
+        assert!(!disk.contains(&old), "the hash file holds the token");
+        let info: Value = serde_json::from_str(&http_body(addr, "GET", "/api/mcp", "")).unwrap();
+        assert!(info["config"].is_null(), "{info}");
+        assert!(!info.to_string().contains(&old));
+        let mcp = |token: &str| http_bearer(addr, "POST", "/mcp", MCP_INITIALIZE, "", Some(token));
+        assert!(
+            mcp(&old).starts_with("HTTP/1.1 200"),
+            "the stored token still works"
+        );
+
+        // An agent with the token cannot make a new one: /api/* is browser-only.
+        let refused = http_bearer(addr, "POST", "/api/mcp/token", "{}", "", Some(&old));
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+
+        let made: Value =
+            serde_json::from_str(&http_body(addr, "POST", "/api/mcp/token", "{}")).unwrap();
+        let cursor = made["config"]["cursor"].as_str().unwrap();
+        let parsed: Value = serde_json::from_str(cursor).unwrap();
+        let header = parsed["mcpServers"]["dqlrs"]["headers"]["Authorization"]
+            .as_str()
+            .unwrap();
+        let new = header.strip_prefix("Bearer ").unwrap().to_string();
+        assert_ne!(new, old);
+        assert!(
+            mcp(&old).starts_with("HTTP/1.1 401"),
+            "the old token was retired"
+        );
+        assert!(mcp(&new).starts_with("HTTP/1.1 200"));
+        // The menu shows the new config from now on, and the file holds its hash only.
+        let info: Value = serde_json::from_str(&http_body(addr, "GET", "/api/mcp", "")).unwrap();
+        assert!(info["config"]["claude"].as_str().unwrap().contains(&new));
+        let disk = fs::read_to_string(&hash).unwrap();
+        assert!(!disk.contains(&new));
+        let (reopened, _) = crate::api_token::McpToken::open_at(hash, none).unwrap();
+        assert!(reopened.verify(&new) && !reopened.verify(&old));
+        drop(guard);
+    }
+
+    const MCP_INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"0"}}}"#;
+
+    struct NoLegacy;
+
+    impl crate::api_token::Legacy for NoLegacy {
+        fn token(&self) -> &str {
+            ""
+        }
+        fn forget(self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
     fn the_mcp_token_works_only_on_mcp_and_cannot_undo_the_kill_switch() {
         let root = tempfile::tempdir().unwrap();
         let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
@@ -5396,22 +5503,34 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
     }
 
     fn spawn_server_mcp(root: PathBuf, mcp: bool) -> (SocketAddr, ServerGuard) {
-        let token = crate::api_token::load().unwrap();
+        let token = crate::api_token::ephemeral();
+        spawn_server_with_token(root, mcp, crate::api_token::McpToken::in_memory(&token))
+    }
+
+    /// A test server with the MCP token given. `server_token` knows it only if the token does.
+    fn spawn_server_with_token(
+        root: PathBuf,
+        mcp: bool,
+        mcp_token: crate::api_token::McpToken,
+    ) -> (SocketAddr, ServerGuard) {
+        let token = mcp_token.raw().map(|raw| raw.to_string());
         let app = Arc::new(App::new(
             Session::new_memory_headless("memory"),
             root,
             mcp,
-            token.clone(),
+            mcp_token,
         ));
         super::super::events::start(&app);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let _ = app.mcp_url.set(format!("http://{addr}/mcp"));
         app.sessions.set_port(addr.port());
-        test_tokens()
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .insert(addr, token);
+        if let Some(token) = token {
+            test_tokens()
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .insert(addr, token);
+        }
         let browser = app.sessions.redeem(&app.sessions.mint_launch()).unwrap();
         test_browsers()
             .lock()
@@ -5457,15 +5576,20 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
     /// A request as both clients at once: the MCP bearer token (used by `/mcp`) and this test
     /// server's browser session cookie and CSRF token (used by `/api/*`). Each route reads only
     /// its own credential.
+    /// A server whose MCP token is only a hash gets the browser credentials alone.
     fn http(addr: SocketAddr, method: &str, path: &str, body: &str) -> String {
-        let token = server_token(addr);
+        let token = test_tokens()
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .get(&addr)
+            .cloned();
         send(
             addr,
             method,
             path,
             body,
             "",
-            Some(&token),
+            token.as_deref(),
             &browser_headers(addr),
         )
     }
