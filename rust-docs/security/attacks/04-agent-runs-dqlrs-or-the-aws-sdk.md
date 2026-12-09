@@ -1,5 +1,12 @@
 # 04. The agent runs `dqlrs`, or the AWS SDK, itself
 
+> **Status: mitigated, not fixable in `dqlrs`.** [`04-fix`](../attack-fixes/04-fix-offline-mcp-mode-and-surface-guards.md)
+> makes the exposure visible. Against live AWS, `dqlrs web` lists AWS credentials an agent can
+> use without it (access keys in `~/.aws/credentials`, cached SSO sessions, keys in the
+> environment without `aws-vault`) at startup and in the MCP menu. `dqlrs --help` says which
+> surfaces are for people. Closing it takes [`04-setup`](../attack-fixes/04-setup-aws-vault-only-no-ambient-creds.md)
+> (`aws-vault exec`, no keys on disk) or [`04-isolation`](../attack-fixes/04-isolation-credential-and-egress-sandbox.md).
+
 **Severity:** Critical without `aws-vault`; narrowed with it. **Found by:** both. **Needs:** a
 shell as the person's OS user. **Under `aws-vault exec`:** the agent's own `dqlrs` and AWS CLI
 have no credentials. The attack then holds only through 13, 14, 15, and 16.

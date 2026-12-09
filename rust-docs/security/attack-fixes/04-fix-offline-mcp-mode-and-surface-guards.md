@@ -2,6 +2,35 @@
 
 Addresses [`../attacks/04-agent-runs-dqlrs-or-the-aws-sdk.md`](../attacks/04-agent-runs-dqlrs-or-the-aws-sdk.md).
 
+## Status: implemented (sections 2 and 3)
+
+`web/environment.rs`, `web/server.rs`, `args.rs`, and the MCP menu in `dqlrs-web/static/`, with
+tests in `web/environment.rs`, `web/server.rs`, `args.rs`, and
+`dqlrs-web/playwright/tests/mcp-token.spec.js`. What shipped, and where it differs from the
+proposal below:
+
+- **The exposure check** (`credential_exposure`) runs only for a live AWS session, not memory or
+  DynamoDB Local. It reports:
+  - a shared credentials file (`AWS_SHARED_CREDENTIALS_FILE` or `~/.aws/credentials`) with a
+    non-empty `aws_access_key_id`;
+  - `.json` files in `~/.aws/sso/cache`;
+  - `AWS_ACCESS_KEY_ID` in the environment without `AWS_VAULT`.
+
+  It reads only key names and file names; no value is kept or shown. Unlike the proposal it
+  reports the credentials file and SSO cache under `aws-vault` too, because an agent can use
+  them whether or not `dqlrs` was started through `aws-vault`.
+- **Where it shows:** every `dqlrs web` start prints one `AWS` line per finding and what to do,
+  whether or not `--mcp` is on, since MCP can be turned on later from the menu. `GET /api/mcp`
+  returns `exposure` and `exposure_hint`, and the MCP menu shows them in an amber note above the
+  address.
+- **`dqlrs --help`** has a "Who runs what" section: the REPL, `-c`, `--serve`, `notebook`, and
+  `web` run any statement with the credentials they find and are for people; agents get
+  `--mcp`; start `dqlrs` with `aws-vault exec`.
+- **Section 1 (credential-free stdio `--mcp`) is not done.** It would not stop an agent with a
+  shell from running `dqlrs -c` or the AWS CLI with the same credentials, which is this attack,
+  and it would take table search away from stdio MCP. Credentials in a process's environment are
+  attack 14.
+
 ## Why `dqlrs` code alone cannot stop `04` when ambient AWS credentials exist
 
 If an agent's shell already has valid AWS credentials (`~/.aws/credentials`, SSO cache, instance

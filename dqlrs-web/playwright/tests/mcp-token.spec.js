@@ -82,3 +82,37 @@ test("a server that made its token shows the config", async ({ page, app }) => {
   await expect(page.locator("#mcp-pop-hidden")).toBeHidden();
   await expect(page.locator("#mcp-copy")).toBeVisible();
 });
+
+// Attack 04: an agent can use the person's AWS credentials without dqlrs. Against live AWS the
+// server lists the ones it finds; the menu shows them where MCP is turned on. The test server
+// uses DynamoDB Local, so the reply is given here.
+test("the MCP menu names AWS credentials agents can use without dqlrs", async ({ page, app }, testInfo) => {
+  await openApp(page, app);
+  const real = await (await page.request.get(`${app.baseURL}/api/mcp`)).json();
+  expect(real.exposure).toEqual([]);
+  await page.locator("#mcp-toggle").click();
+  await expect(page.locator("#mcp-pop-exposure")).toBeHidden();
+  await page.keyboard.press("Escape");
+
+  const hint = "Agents and other programs you run can use these AWS credentials directly, without dqlrs, its grants, or the MCP switch. Keep the keys in aws-vault and start dqlrs with `aws-vault exec`; see Credentials in the README.";
+  await page.route("**/api/mcp", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    body.exposure = [
+      { kind: "credentials_file", detail: "~/.aws/credentials holds AWS access keys." },
+      { kind: "sso_cache", detail: "AWS SSO sessions are cached in ~/.aws/sso/cache." },
+    ];
+    body.exposure_hint = hint;
+    await route.fulfill({ response, json: body });
+  });
+  await page.locator("#mcp-toggle").click();
+  const box = page.locator("#mcp-pop-exposure");
+  await expect(box).toBeVisible();
+  await expect(box.locator("li")).toHaveText([
+    "~/.aws/credentials holds AWS access keys.",
+    "AWS SSO sessions are cached in ~/.aws/sso/cache.",
+  ]);
+  await expect(box).toContainText("without dqlrs");
+  await page.locator("#mcp-pop").screenshot({ path: playwrightArtifact(`mcp-aws-exposure-${testInfo.project.name}.png`) });
+});
