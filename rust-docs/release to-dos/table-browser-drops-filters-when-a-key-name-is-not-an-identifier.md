@@ -24,4 +24,4 @@ A Node check against the module: for that table and filter, `buildReadStatement`
 
 ## What to change
 
-Check only the names the statement will contain. A Scan or Query that does not use the source key does not need its name. When a name the statement does need is not an identifier, `readError` names it, so Run is blocked with a message. Never let an empty statement reach Run while filters are set. Cover a table whose hash key is `user id` in `dqlrs-web/tests/test_table_query.mjs`: a filtered Scan builds its statement, and a Query on that key reports the key name.
+Check only the names the statement will contain. A Scan or Query that does not use the source key does not need its name. When a name the statement does need is not an identifier, `readError` names it, so Run is blocked with a message. Never let an empty statement reach Run while filters are set. Cover a table whose hash key is `user id` in `dqlrs-web/tests/table-query.test.mjs`: a filtered Scan builds its statement, and a Query on that key reports the key name.

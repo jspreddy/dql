@@ -2984,6 +2984,7 @@ function inlineMarkdown(text) {
   const pattern = /(`[^`]+`)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*/g;
   let last = 0;
   let match;
+  // biome-ignore lint/suspicious/noAssignInExpressions: the usual RegExp.exec loop
   while ((match = pattern.exec(text))) {
     out.push(escapeHtml(text.slice(last, match.index)));
     if (match[1]) out.push("<code>" + escapeHtml(match[1].slice(1, -1)) + "</code>");

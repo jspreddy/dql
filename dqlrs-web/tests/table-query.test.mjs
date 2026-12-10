@@ -1,7 +1,7 @@
 // The table browser's picker helpers. Statements are built on the server (web/table_read.rs);
 // its golden cases are rust-impl/crates/dql-cli/tests/fixtures/table_reads.json.
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 
 import {
   TABLE_SOURCE,

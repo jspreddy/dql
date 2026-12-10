@@ -314,10 +314,35 @@ web *args: (_title "web")
     fi
     exec ./dqlrs-web/run.sh "${mcp[@]}" "${args[@]}"
 
-# Node tests for the DQLRS Web editor
+# Install the dqlrs-web npm packages (Vite, Vitest, Biome) when they are missing or stale
 [group('web')]
-web-unit: (_title "web-unit")
-    node --test "{{justfile_directory()}}"/dqlrs-web/tests/*.mjs
+web-install:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}/dqlrs-web"
+    if [[ ! -f node_modules/.package-lock.json || package-lock.json -nt node_modules/.package-lock.json ]]; then
+        npm ci --no-fund --no-audit
+    fi
+
+# Vitest unit tests for the DQLRS Web modules
+[group('web')]
+web-unit: (_title "web-unit") web-install
+    cd "{{justfile_directory()}}/dqlrs-web" && ./node_modules/.bin/vitest run
+
+# Biome lint for the DQLRS Web scripts, styles, and tests
+[group('web')]
+web-lint: (_title "web-lint") web-install
+    cd "{{justfile_directory()}}/dqlrs-web" && ./node_modules/.bin/biome lint
+
+# Vite production build of DQLRS Web into dqlrs-web/dist. A check that the modules bundle; the binary serves static/ as it is.
+[group('web')]
+web-build: (_title "web-build") web-install
+    cd "{{justfile_directory()}}/dqlrs-web" && ./node_modules/.bin/vite build
+
+# Vite dev server for DQLRS Web on 127.0.0.1:5173, in front of a running `just web` (DQLRS_WEB_URL, default http://127.0.0.1:8765)
+[group('web')]
+web-dev: web-install
+    cd "{{justfile_directory()}}/dqlrs-web" && exec ./node_modules/.bin/vite
 
 # Playwright tests for DQLRS Web. Flags need a `--` separator: just web-test -- --headed tests/editor.spec.js
 # Saved review shots stay off unless `--with-screenshots` is set: just web-test -- --with-screenshots
@@ -470,13 +495,13 @@ check: (_title "check") py-sync py-lint rust-fmt rust-clippy
 fix: (_title "fix") py-sync py-fix rust-fix
 
 # Every test suite. Starts DynamoDB Local, syncs Python, and builds release dqlrs first.
-test: (_title "test") dynamo py-sync rust-build web-unit py-test rust-test rust-local rust-smoke black-box notebook-test web-test mcp-test
+test: (_title "test") dynamo py-sync rust-build web-unit web-lint web-build py-test rust-test rust-local rust-smoke black-box notebook-test web-test mcp-test
 
 # Static analysis, package builds, and every test suite. Does not call `test`.
-verify: (_title "verify") dynamo web-unit py rust black-box notebook-test web-test mcp-test
+verify: (_title "verify") dynamo web-unit web-lint web-build py rust black-box notebook-test web-test mcp-test
 
 # Same as verify, and the web tests write review screenshots under .playwright-artifacts.
-verify-with-screenshots: (_title "verify-with-screenshots") dynamo web-unit py rust black-box notebook-test (web-test "--with-screenshots") mcp-test
+verify-with-screenshots: (_title "verify-with-screenshots") dynamo web-unit web-lint web-build py rust black-box notebook-test (web-test "--with-screenshots") mcp-test
 
 # Repeat a test recipe on fewer CPU cores to find flaky tests: just flake web-test 5 2 -- lint
 flake recipe="" runs="5" cores="2" *args: (_title "flake")

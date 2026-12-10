@@ -46,7 +46,7 @@ returns (`keys`, `indexes`, `attributes` with types). The browser does not send 
 `rust-impl/crates/dql-cli/tests/fixtures/table_reads.json`: a list of cases. Each has a `table`
 (a `ListedTable`), a `read` (the request above without `table`), and what it builds: `dql` (the
 statement text, `""` when none) and `error` (the message, `""` when none). The file holds every
-read that `dqlrs-web/tests/test_table_query.mjs` covers today, plus:
+read that `dqlrs-web/tests/table-query.test.mjs` covers today, plus:
 
 - a string value with a `'`, and one with a `\`
 - a table whose key name is not an identifier

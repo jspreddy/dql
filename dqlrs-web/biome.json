@@ -1,0 +1,40 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+	"files": {
+		"includes": [
+			"static/**/*.js",
+			"static/**/*.css",
+			"tests/**/*.mjs",
+			"playwright/**/*.js",
+			"*.js",
+			"!static/vendor",
+			"!examples",
+			"!mockups",
+			"!dist",
+			"!playwright/node_modules"
+		]
+	},
+	"formatter": { "enabled": false },
+	"assist": { "enabled": false },
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"style": {
+				"noDescendingSpecificity": "off",
+				"useTemplate": "off"
+			},
+			"complexity": {
+				"noImportantStyles": "off",
+				"useOptionalChain": "off"
+			}
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["static/**"],
+			"linter": { "rules": { "suspicious": { "noFocusedTests": "off" } } }
+		}
+	]
+}

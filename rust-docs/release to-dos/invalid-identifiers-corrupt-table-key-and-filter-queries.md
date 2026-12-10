@@ -22,4 +22,4 @@ The tail of the name is then more of the statement. Run reports a parse error, o
 
 ## What to change
 
-Do not emit a quoted string for a name the parser cannot accept as an identifier. Block Run with a message that names the table, key, or filter, and do not drop that part of the statement silently. Cover a space and an embedded `'` in `dqlrs-web/tests/test_table_query.mjs` for a table name, a key, and a filter.
+Do not emit a quoted string for a name the parser cannot accept as an identifier. Block Run with a message that names the table, key, or filter, and do not drop that part of the statement silently. Cover a space and an embedded `'` in `dqlrs-web/tests/table-query.test.mjs` for a table name, a key, and a filter.

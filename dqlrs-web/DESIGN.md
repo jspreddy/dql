@@ -164,8 +164,8 @@ Follow the Material icons rule (`.cursor/rules/material-icons.rule.mdc`): one ou
 
 ## Checking a change
 
-1. Add or extend a Playwright spec under `playwright/tests/` (a component spec for a component).
-2. Run `just web-test`. It runs every spec in light and dark. Review shots are off unless you pass `--with-screenshots`.
+1. Add or extend a Playwright spec under `playwright/tests/` (a component spec for a component). Logic that needs no browser can have a Vitest test in `tests/` (`just web-unit`).
+2. Run `just web-lint` (Biome), then `just web-test`, which runs every spec in light and dark. Review shots are off unless you pass `--with-screenshots`.
 3. Look at the screenshots in `.playwright-artifacts/` after `just web-test -- --with-screenshots`. `design-review.spec.js` writes `design-<screen>-<theme>.png` for every main screen.
 
 ## Design review, November 2026

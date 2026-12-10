@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 
 import { bandAppearance, highlightParts, highlightSource, knownWords, queryBands, runTarget, statementSpans, styleForWord } from "../static/dql-tokens.js";
 

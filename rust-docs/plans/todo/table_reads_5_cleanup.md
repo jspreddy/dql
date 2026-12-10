@@ -11,7 +11,7 @@
 - Remove `buildReadStatement`, `readError`, `quoteIdent`, `quoteValue`, the Keys parser, and the
   rest of the JavaScript builder. Keep what the UI still needs: the op lists for the menus, source
   lists, attribute suggestions, and the Keys box highlighting.
-- Move the builder cases still in `dqlrs-web/tests/test_table_query.mjs` into the golden file, or
+- Move the builder cases still in `dqlrs-web/tests/table-query.test.mjs` into the golden file, or
   delete them where a golden case covers them.
 - Update `rust-docs/` where it describes the table browser.
 
