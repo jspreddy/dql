@@ -41,8 +41,14 @@ pub fn run(argv: &[String]) -> color_eyre::Result<()> {
 
     let data_dir = layout::data_dir();
     let notebook_dir = std::env::current_dir().wrap_err("current directory")?;
-    layout::materialize(&data_dir, &dqlrs, &notebook_dir, args.no_browser)
-        .wrap_err("failed to write notebook kernel files")?;
+    layout::materialize(
+        &data_dir,
+        &dqlrs,
+        &notebook_dir,
+        args.no_browser,
+        args.save_outputs,
+    )
+    .wrap_err("failed to write notebook kernel files")?;
 
     if args.local {
         apply_local_env(&args);

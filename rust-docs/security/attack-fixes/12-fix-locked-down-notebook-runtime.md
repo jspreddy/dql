@@ -7,6 +7,25 @@ Addresses [`../attacks/12-notebook-runtime-and-outputs.md`](../attacks/12-notebo
 `dqlrs notebook` leaves no Jupyter credential, kernel key, writable startup code, terminal, or
 saved output that a same-user process can use to run queries or read rows.
 
+## Status: partly implemented
+
+`notebook/layout.rs` (`materialize`, `write_jupyter_config`, `install_kernel_into_site_packages`)
+and `notebook/args.rs` (`--save-outputs`), with a test in `notebook/layout.rs` that runs the
+generated config in Python. What shipped:
+
+- `c.ServerApp.terminals_enabled = False`.
+- A `ContentsManager.pre_save_hook` that clears outputs and execution counts of code cells on
+  every save and autosave, so `.ipynb` files and checkpoints never hold rows. `dqlrs notebook
+  --save-outputs` leaves it out.
+- `jupyter-config` is removed and recreated empty on every start. dqlrs writes nothing there,
+  so anything in it was planted.
+- `sitecustomize.py` and `usercustomize.py` are removed from the venv's site-packages whenever the
+  kernel package is reinstalled, which happens on every start.
+- The notebook home and `jupyter-runtime` are `0700`.
+- **Not done.** Credentials still reach Lab through its environment, and the token and kernel
+  keys are still readable by the same OS user. Kernel files are not made read-only or checked
+  while Lab runs.
+
 ## Proposed change
 
 ### 1. No terminals, no credentials in JupyterLab (`notebook/layout.rs:108` `write_jupyter_config`, `notebook/mod.rs:88-115`)
