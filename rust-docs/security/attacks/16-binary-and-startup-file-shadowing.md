@@ -1,5 +1,13 @@
 # 16. Replacing `dqlrs` or a startup file before the person's next run
 
+> **Status: partly fixed** by [`16-fix`](../attack-fixes/16-fix-absolute-helper-paths-and-clean-spawns.md).
+> `secret-tool` and `security` run from fixed system paths (`03-fix`), and so do `ps`, `kill`,
+> `tar`, and `curl`. Helpers start without `AWS_*` credentials (`14-fix`) and without
+> `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONPATH`, or `PYTHONSTARTUP`. Against live AWS,
+> `dqlrs web` warns when the running `dqlrs` or its folder can be changed by the user. **Still
+> open:** replacing `dqlrs` itself, `PATH`, or shell startup files is outside what `dqlrs` can
+> stop. Install it root-owned and call it by full path.
+
 **Severity:** High. **Found by:** Cursor. **Needs:** a shell with write access to the person's home
 folder, and the person running `dqlrs` again. **Under `aws-vault exec`:** this is how an agent gets
 fresh credentials handed to its own code.
