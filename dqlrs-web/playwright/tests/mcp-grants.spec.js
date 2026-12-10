@@ -250,3 +250,60 @@ test("a run that grants runs nothing when the person cancels", async ({ page, ap
   // The first statement did not run either.
   expect(app.command(`SHOW TABLES LIKE '${source}'`)).not.toContain(source);
 });
+
+// Attack 09: the panel shows every row a grant covers, and binary values are read.
+test("the grant panel shows every row and reads binary values", async ({ page, app }, testInfo) => {
+  await openApp(page, app);
+  const source = uniqueName();
+  app.trackTable(source);
+  const values = Array.from({ length: 24 }, (_, n) => `('${String(n).padStart(2, "0")}', 'row ${n}')`);
+  await replaceEditor(
+    page,
+    [
+      `DROP TABLE IF EXISTS ${source};`,
+      `CREATE TABLE ${source} (id STRING HASH KEY, note STRING);`,
+      `INSERT INTO ${source} (id, note) VALUES ${values.join(", ")};`,
+      `INSERT INTO ${source} (id, payload) VALUES ('zz', b'{"contact":"hidden@example.com"}');`,
+    ].join("\n"),
+  );
+  await pressMod(page, "A");
+  await page.locator("#run").click();
+  await expect(page.locator("[data-testid='result-note']", { hasText: "one row inserted" })).toBeVisible();
+
+  const token = await mcpToken(page, app);
+  const init = await page.request.post(`${app.baseURL}/mcp`, {
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    data: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "playwright", version: "0" } },
+    },
+  });
+  expect(init.ok()).toBeTruthy();
+  page.evaluate(async ({ token, query }) => {
+    await fetch("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "request_access", arguments: { query } },
+      }),
+    });
+  }, { token, query: `SCAN * FROM ${source}` });
+
+  const icon = page.locator(".presence-icon.is-ping");
+  await expect(icon).toHaveCount(1);
+  await icon.click({ force: true });
+  const panel = page.locator("#grant-panel");
+  await panel.getByRole("button", { name: "Run" }).click();
+  await expect(panel.locator("[data-testid='grant-row-count']")).toHaveText("All 25 rows the grant covers");
+  await expect(panel.locator(".grant-rows tbody tr")).toHaveCount(25);
+  await expect(panel).toContainText("Recommend not granting");
+  await expect(panel).toContainText("hidden@example.com");
+  await expect(panel).toContainText("payload (binary)");
+  await panel.screenshot({ path: playwrightArtifact(`mcp-access-every-row-${testInfo.project.name}.png`) });
+  await panel.getByRole("button", { name: "Deny" }).click();
+});

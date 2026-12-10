@@ -4238,7 +4238,8 @@ function renderGrantRequest(request) {
   query.dataset.testid = "grant-query";
   block.append(who, query);
   if (request.classification && request.classification.line) {
-    const clear = String(request.classification.line).startsWith("No sensitive");
+    const opaque = Array.isArray(request.classification.opaque) && request.classification.opaque.length > 0;
+    const clear = String(request.classification.line).startsWith("No sensitive") && !opaque;
     block.append(noteCard(request.classification.line, clear ? "info" : "alert"));
   }
   const rows = Array.isArray(request.rows) ? request.rows : [];
@@ -4293,12 +4294,15 @@ function renderGrantRows(rows, total) {
   frame.className = "grant-rows result-body result-table";
   frame.append(dataTable(rows));
   wrap.append(frame);
-  if (typeof total === "number" && total > rows.length) {
-    const more = document.createElement("p");
-    more.className = "grant-meta";
-    more.textContent = `Showing ${rows.length} of ${total} rows`;
-    wrap.append(more);
-  }
+  // The server sends every row a grant would cover, so the person can scroll through all of them.
+  const more = document.createElement("p");
+  more.className = "grant-meta";
+  more.dataset.testid = "grant-row-count";
+  more.textContent =
+    typeof total === "number" && total > rows.length
+      ? `Showing ${rows.length} of ${total} rows`
+      : `All ${rows.length} ${rows.length === 1 ? "row" : "rows"} the grant covers`;
+  wrap.append(more);
   return wrap;
 }
 
