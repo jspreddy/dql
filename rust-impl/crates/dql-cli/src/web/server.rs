@@ -72,6 +72,9 @@ pub(crate) struct App {
     pub(crate) hub: super::events::Hub,
     access: super::access::Store,
     mcp_hub: super::mcp_stream::Hub,
+    /// `Mcp-Session-Id` values this server issued. Requests and grants belong to the session that
+    /// asked, and an id the server did not issue is refused (attack 10).
+    mcp_sessions: Mutex<std::collections::HashSet<String>>,
     /// Whether `/mcp` answers. `--mcp` sets it at start; the header's MCP pill turns it on and off.
     mcp: AtomicBool,
     /// `http://<bound address>/mcp`, set once the listener is bound.
@@ -491,6 +494,7 @@ impl App {
             hub: super::events::Hub::new(),
             access: super::access::Store::new(),
             mcp_hub: super::mcp_stream::Hub::new(),
+            mcp_sessions: Mutex::new(std::collections::HashSet::new()),
             mcp: AtomicBool::new(mcp),
             mcp_url: std::sync::OnceLock::new(),
             mcp_token,
@@ -1167,8 +1171,32 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
             .accept
             .as_deref()
             .is_some_and(|accept| accept.to_ascii_lowercase().contains("text/event-stream"));
+    let text = String::from_utf8_lossy(&request.body);
+    let text = text.trim();
+    let initializing =
+        request.method == "POST" && mcp_method(text).as_deref() == Some("initialize");
+    // A session id the server did not issue is refused, so one client cannot take another's
+    // requests or badge by copying its header. MCP clients re-initialize on 404.
+    let issued = match request
+        .mcp_session
+        .as_deref()
+        .and_then(presence::valid_mcp_id)
+    {
+        Some(id) if app.issued_mcp_session(id) => Some(id.to_string()),
+        Some(_) if !initializing => {
+            return Reply::Json(
+                404,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32001, "message": "unknown Mcp-Session-Id; initialize again" }
+                }),
+            );
+        }
+        _ => None,
+    };
+    let mcp_id = issued.clone().unwrap_or_else(|| "mcp".to_string());
     if wants_stream {
-        let mcp_id = mcp_client_id(request);
         return Reply::McpEvents(Arc::clone(app), mcp_id);
     }
     if request.method != "POST" {
@@ -1181,15 +1209,7 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
             }),
         );
     }
-    let text = String::from_utf8_lossy(&request.body);
-    let text = text.trim();
-    let assigning = request
-        .mcp_session
-        .as_deref()
-        .and_then(presence::valid_mcp_id)
-        .is_none()
-        && mcp_method(text).as_deref() == Some("initialize");
-    let mcp_id = mcp_client_id(request);
+    let assigning = issued.is_none() && initializing;
     if !assigning && app.presence.touch(&mcp_id, Kind::Mcp) {
         app.hub.presence(&app.presence.snapshot());
     }
@@ -1199,6 +1219,20 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
         return request_access(app, &mcp_id, text);
     }
     let read = mcp_read_request(text);
+    if let Some((table, _)) = &read {
+        if !app.grant_visible_to(table, &mcp_id) {
+            let id = serde_json::from_str::<Value>(text)
+                .ok()
+                .and_then(|value| value.get("id").cloned())
+                .unwrap_or(Value::Null);
+            let body = crate::mcp::tool_err(format!(
+                "'{table}' is not granted. Call list_granted_tables to see what is."
+            ));
+            return Reply::Json(200, json!({"jsonrpc": "2.0", "id": id, "result": body}));
+        }
+    }
+    let listing = mcp_method(text).as_deref() == Some("tools/call")
+        && mcp_tool_name(text).as_deref() == Some("list_granted_tables");
     let response = {
         let mut state = lock_state(app);
         let WebState {
@@ -1210,13 +1244,16 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
     };
     match response {
         Some(response) => {
-            let value = serde_json::from_str(&response).unwrap_or_else(|_| {
+            let mut value = serde_json::from_str(&response).unwrap_or_else(|_| {
                 json!({
                     "jsonrpc": "2.0",
                     "id": null,
                     "error": { "code": -32603, "message": "bad response" }
                 })
             });
+            if listing {
+                hide_other_clients_grants(app, &mcp_id, &mut value);
+            }
             if let Some((table, offset)) = read {
                 if value["result"]["isError"] != true {
                     let rows = value["result"]["structuredContent"]["rows"]
@@ -1233,6 +1270,10 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
             };
             if assigning && value.get("result").is_some() {
                 let session_id = new_mcp_session();
+                app.mcp_sessions
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .insert(session_id.clone());
                 if app.presence.touch(&session_id, Kind::Mcp) {
                     app.hub.presence(&app.presence.snapshot());
                 }
@@ -1245,13 +1286,37 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
     }
 }
 
-fn mcp_client_id(request: &Incoming) -> String {
-    request
-        .mcp_session
-        .as_deref()
-        .and_then(presence::valid_mcp_id)
-        .unwrap_or("mcp")
-        .to_string()
+impl App {
+    fn issued_mcp_session(&self, id: &str) -> bool {
+        self.mcp_sessions
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .contains(id)
+    }
+
+    /// A table granted for one client's request is visible only to that client.
+    fn grant_visible_to(&self, table: &str, client: &str) -> bool {
+        self.access.owner(table).is_none_or(|owner| owner == client)
+    }
+}
+
+/// `list_granted_tables` lists only grants this client may read.
+fn hide_other_clients_grants(app: &App, client: &str, value: &mut Value) {
+    let Some(content) = value.pointer_mut("/result/structuredContent") else {
+        return;
+    };
+    let Some(tables) = content.get_mut("tables").and_then(Value::as_array_mut) else {
+        return;
+    };
+    tables.retain(|table| {
+        table["name"]
+            .as_str()
+            .is_some_and(|name| app.grant_visible_to(name, client))
+    });
+    let shown = content.clone();
+    if let Some(text) = value.pointer_mut("/result/content/0/text") {
+        *text = json!(serde_json::to_string_pretty(&shown).unwrap_or_default());
+    }
 }
 
 fn mcp_method(text: &str) -> Option<String> {
@@ -1334,8 +1399,11 @@ fn request_access(app: &App, agent: &str, text: &str) -> Reply {
             }
             Err(message) => Err(message),
         }
-    } else {
+    } else if app.access.opened_by(request_id, agent) {
         app.access.wait(request_id, super::access::WAIT)
+    } else {
+        // Another client's request reads as unknown (attack 10).
+        Err(format!("unknown request {request_id}"))
     };
     let body = match result {
         Ok(answer) => crate::mcp::tool_ok(live_answer(app, answer)),
@@ -3222,6 +3290,86 @@ mod tests {
             "http://evil.example",
         );
         assert!(foreign.contains("403"), "{foreign}");
+        drop(guard);
+    }
+
+    #[test]
+    fn requests_and_grants_belong_to_the_client_that_asked() {
+        // Attack 10: a second MCP client cannot poll another's request or read its grant, and
+        // a session id the server did not issue is refused.
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        let token = test_tokens().lock().unwrap().get(&addr).cloned();
+        let mcp = move |session: Option<&str>, body: &str| {
+            let extra = session
+                .map(|id| format!("Mcp-Session-Id: {id}\r\n"))
+                .unwrap_or_default();
+            send(addr, "POST", "/mcp", body, "", token.as_deref(), &extra)
+        };
+        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
+        let session_of = |reply: &str| {
+            reply
+                .lines()
+                .find_map(|line| line.strip_prefix("Mcp-Session-Id: "))
+                .unwrap()
+                .trim()
+                .to_string()
+        };
+        let a = session_of(&mcp(None, init));
+        let b = session_of(&mcp(None, init));
+        assert_ne!(a, b);
+        let tool = |name: &str, arguments: Value| {
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string()
+        };
+
+        let setup =
+            "CREATE TABLE people (id STRING HASH KEY); INSERT INTO people (id) VALUES ('p');";
+        http_body(addr, "POST", "/api/run", &json!({"dql": setup}).to_string());
+        let ask = tool("request_access", json!({"query": "SCAN * FROM people"}));
+        let a_session = a.clone();
+        let mcp_a = mcp.clone();
+        let waiting = thread::spawn(move || mcp_a(Some(&a_session), &ask));
+        let started = Instant::now();
+        while !http(addr, "GET", "/api/mcp-access", "").contains("\"id\":\"r1\"") {
+            assert!(started.elapsed() < Duration::from_secs(2));
+            thread::sleep(Duration::from_millis(20));
+        }
+        http(addr, "POST", "/api/mcp-access/run", r#"{"request":"r1"}"#);
+        http(addr, "POST", "/api/mcp-access/grant", r#"{"request":"r1"}"#);
+        assert!(waiting.join().unwrap().contains("granted"));
+
+        // B: r1 is unknown, mcp_r1 is not listed, and reading it is refused.
+        let polled = mcp(Some(&b), &tool("request_access", json!({"request": "r1"})));
+        assert!(polled.contains("unknown request r1"), "{polled}");
+        let listed = mcp(Some(&b), &tool("list_granted_tables", json!({})));
+        assert!(!listed.contains("mcp_r1"), "{listed}");
+        let read = mcp(
+            Some(&b),
+            &tool("read_granted_table", json!({"table": "mcp_r1"})),
+        );
+        assert!(read.contains("is not granted"), "{read}");
+        // A clients that sends no session id is another client too.
+        let anonymous = mcp(
+            None,
+            &tool("read_granted_table", json!({"table": "mcp_r1"})),
+        );
+        assert!(anonymous.contains("is not granted"), "{anonymous}");
+
+        // A reads its grant.
+        let listed = mcp(Some(&a), &tool("list_granted_tables", json!({})));
+        assert!(listed.contains("mcp_r1"), "{listed}");
+        let read = mcp(
+            Some(&a),
+            &tool("read_granted_table", json!({"table": "mcp_r1"})),
+        );
+        assert!(read.contains(r#"\"total\": 1"#), "{read}");
+
+        // A made-up session id is refused.
+        let forged = mcp(
+            Some("mcp0123456789abcdef"),
+            &tool("list_granted_tables", json!({})),
+        );
+        assert!(forged.starts_with("HTTP/1.1 404"), "{forged}");
         drop(guard);
     }
 

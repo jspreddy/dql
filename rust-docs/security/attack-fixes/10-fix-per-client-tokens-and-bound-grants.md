@@ -7,6 +7,26 @@ Addresses [`../attacks/10-shared-grant-pool-and-agent-label.md`](../attacks/10-s
 A grant made for one agent is readable only by that agent, and the label the person sees in the
 grant panel is one the server assigned, not one the client claimed.
 
+## Status: partly implemented (sections 2 and 3, without per-client tokens)
+
+`web/server.rs` (`dispatch_mcp`, `App::grant_visible_to`, `hide_other_clients_grants`,
+`request_access`) and `web/access.rs` (`owner`, `opened_by`), with a test in `web/server.rs`.
+What shipped:
+
+- **Issued session ids only.** The server records each `Mcp-Session-Id` it issues on
+  `initialize`. A request with a well-formed id it did not issue gets `404` and
+  `"unknown Mcp-Session-Id; initialize again"`, which MCP clients answer by initializing again.
+  A copied or made-up id no longer takes another client's badge or requests.
+- **Requests and grants are bound to the session.** `request_access` with `request: "rN"`
+  answers only the session that opened `rN`. A table granted from the panel for a request is
+  listed by `list_granted_tables` and read by `read_granted_table` only for that session; others
+  get `"'mcp_rN' is not granted"`.
+- **Not done.** Per-client tokens and labels (section 1). A client that sends no session id is
+  the shared `mcp` client, so two such clients still share requests. Tables granted with
+  `GRANT MCP READ` from a script or the REPL have no owner and are readable by every client.
+  Presence snapshots still carry raw session ids, but only browser sessions receive them
+  (`02-fix`).
+
 ## Proposed change
 
 ### 1. Register MCP clients with their own tokens (builds on `02-fix`)

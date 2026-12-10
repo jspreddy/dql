@@ -269,6 +269,25 @@ impl Store {
         Ok(table)
     }
 
+    /// The agent whose request a granted table came from. `None` for a table granted any other
+    /// way, such as `GRANT MCP READ` in a script, which every MCP client may read.
+    pub fn owner(&self, table: &str) -> Option<String> {
+        let inner = self.lock();
+        inner
+            .requests
+            .values()
+            .find(|request| matches!(&request.phase, Phase::Granted { table: granted } if granted == table))
+            .map(|request| request.agent.clone())
+    }
+
+    /// Whether request `id` was opened by `agent`. Another client's request reads as unknown.
+    pub fn opened_by(&self, id: &str, agent: &str) -> bool {
+        self.lock()
+            .requests
+            .get(id)
+            .is_some_and(|request| request.agent == agent)
+    }
+
     pub fn request_for_table(&self, table: &str) -> Option<String> {
         let inner = self.lock();
         inner.requests.iter().find_map(|(id, request)| {

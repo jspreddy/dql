@@ -1,5 +1,13 @@
 # 10. Grants are shared by every MCP client, and the `Mcp-Session-Id` badge is unverified
 
+> **Status: partly fixed** by [`10-fix`](../attack-fixes/10-fix-per-client-tokens-and-bound-grants.md).
+> `/mcp` accepts only `Mcp-Session-Id` values the server issued, and answers 404 to any other
+> (clients then initialize again). A `request_access` request and the table granted for it
+> belong to the session that asked: another client gets `unknown request`, does not see the
+> table in `list_granted_tables`, and cannot read it. **Still open:** clients that send no session
+> id share one identity; tables granted with `GRANT MCP READ` in a script are readable by every
+> client; all clients still share one token.
+
 **Severity:** Medium. **Found by:** Cursor. **Needs:** a second MCP client on the same server.
 **Under `aws-vault exec`:** unchanged.
 
