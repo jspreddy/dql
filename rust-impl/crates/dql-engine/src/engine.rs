@@ -834,7 +834,7 @@ impl<B: DynamoBackend> Engine<B> {
     ) -> Result<StatementResult, EngineError> {
         self.record("create_table", name);
         let taken = self.table_exists(name)?;
-        let path = self.file_base.resolve(path);
+        let path = self.file_base.resolve(path).map_err(EngineError::Runtime)?;
         let message = self
             .virtual_tables
             .create_local(name, &path, if_not_exists, taken)?;
@@ -1344,7 +1344,10 @@ impl<B: DynamoBackend> Engine<B> {
             return Ok(());
         };
         validate_save_path(
-            &self.file_base.resolve(filename),
+            &self
+                .file_base
+                .resolve(filename)
+                .map_err(EngineError::Runtime)?,
             options.save_create_parents,
         )
         .map_err(EngineError::Runtime)
@@ -1364,7 +1367,10 @@ impl<B: DynamoBackend> Engine<B> {
             ));
         };
         let count = save_items(
-            &self.file_base.resolve(filename),
+            &self
+                .file_base
+                .resolve(filename)
+                .map_err(EngineError::Runtime)?,
             &items,
             options.save_create_parents,
         )
@@ -1562,7 +1568,7 @@ impl<B: DynamoBackend> Engine<B> {
 
     fn load(&mut self, file: &str, table: &str) -> Result<StatementResult, EngineError> {
         self.record("batch_write_item", table);
-        let path = self.file_base.resolve(file);
+        let path = self.file_base.resolve(file).map_err(EngineError::Runtime)?;
         let items =
             load_items_from_file(&path).map_err(|err| EngineError::Runtime(err.to_string()))?;
         let response = self.write_items(table, items)?;
@@ -3994,6 +4000,55 @@ mod tests {
             panic!("expected schema, got {fresh:?}");
         };
         assert!(text.contains("Hash Key: id"), "{text}");
+    }
+
+    #[test]
+    fn a_granted_temp_table_cannot_change() {
+        // Attack 08: rows written after the grant must not reach the agent.
+        let dir = std::env::temp_dir().join(format!("dqlrs-frozen-grant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stage = dir.join("stage.json");
+        let mut engine = Engine::new(MemoryBackend::new());
+        engine
+            .execute(&format!(
+                "CREATE TABLE src (id STRING HASH KEY);
+                 INSERT INTO src (id) VALUES ('public'), ('secret');
+                 CREATE TEMPTABLE t AS (SELECT * FROM src WHERE id = 'public');
+                 GRANT MCP READ ON TEMPTABLE t;
+                 SELECT * FROM src WHERE id = 'secret' SAVE '{}';",
+                stage.display()
+            ))
+            .unwrap();
+        for write in [
+            "INSERT INTO t (id) VALUES ('added-after-grant')".to_string(),
+            "UPDATE t SET note = 'x' WHERE id = 'public'".to_string(),
+            "DELETE FROM t WHERE id = 'public'".to_string(),
+            format!("LOAD '{}' INTO t", stage.display()),
+        ] {
+            let err = engine.execute(&write).unwrap_err().to_string();
+            assert!(err.contains("granted to MCP"), "{write}: {err}");
+            assert!(
+                err.contains("REVOKE MCP READ ON TEMPTABLE t"),
+                "{write}: {err}"
+            );
+        }
+        let page = engine.read_granted_table("t", 10, 0, None).unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(
+            page.rows[0].get("id"),
+            Some(&Value::String("public".to_string()))
+        );
+
+        // After a revoke the table is the person's to change again, and a new grant covers
+        // what it holds then.
+        engine.execute("REVOKE MCP READ ON TEMPTABLE t").unwrap();
+        engine
+            .execute("INSERT INTO t (id) VALUES ('added')")
+            .unwrap();
+        let regranted = status(engine.execute("GRANT MCP READ ON TEMPTABLE t").unwrap());
+        assert!(regranted.contains("(2 rows)"), "{regranted}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

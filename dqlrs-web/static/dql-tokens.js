@@ -241,13 +241,21 @@ export function statementSpans(text) {
       continue;
     }
     if (quote !== null) {
-      if (ch === quote && src[i - 1] !== "\\") quote = null;
+      // A backslash escapes the next character, as in the parser: '\\' closes, '\'' does not.
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
       i += 1;
       continue;
     }
     if (ch === "'" || ch === '"') {
       quote = ch;
       i += 1;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      // Names may hold "-", as in the parser, so `a--b` is one name and not a comment.
+      i += 1;
+      while (i < src.length && /[A-Za-z0-9_.-]/.test(src[i])) i += 1;
       continue;
     }
     if (ch === ";") {

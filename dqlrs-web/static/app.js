@@ -30,7 +30,6 @@ import { attachTableQuery } from "./table-query.js";
 import { createKeysEditor } from "./keys-editor.js";
 import { createRowsCache } from "./table-rows-cache.js";
 
-const apiToken = document.querySelector('meta[name="dqlrs-token"]')?.content || "";
 const nativeFetch = window.fetch.bind(window);
 
 function requestPath(input) {
@@ -46,16 +45,37 @@ function apiPath(path) {
   return path === "/api" || path.startsWith("/api/") || path === "/mcp" || path.startsWith("/mcp/");
 }
 
-window.fetch = (input, init = {}) => {
-  if (!apiToken || !apiPath(requestPath(input))) return nativeFetch(input, init);
-  const headers = new Headers(init.headers || undefined);
-  headers.set("Authorization", `Bearer ${apiToken}`);
+// The browser's session is an HttpOnly cookie set by the launch link `dqlrs web` prints; the
+// page never holds a reusable secret. Writes also carry the session's CSRF token, fetched once.
+let csrfToken = null;
+async function sessionCsrf() {
+  if (csrfToken === null) {
+    csrfToken = nativeFetch("/api/session")
+      .then((response) => (response.ok ? response.json() : {}))
+      .then((payload) => payload.csrf || "")
+      .catch(() => "");
+  }
+  return csrfToken;
+}
+
+function requestMethod(input, init) {
+  return String(init.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+}
+
+window.fetch = async (input, init = {}) => {
+  if (!apiPath(requestPath(input))) return nativeFetch(input, init);
+  const method = requestMethod(input, init);
+  if (method === "GET" || method === "HEAD") return nativeFetch(input, init);
+  const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+  headers.set("X-Dqlrs-Csrf", await sessionCsrf());
   return nativeFetch(input, { ...init, headers });
 };
 
 function tokenError(response, payload) {
   if (response.status === 401) {
-    const error = new Error("This page does not have the current server token. Reload it.");
+    const error = new Error(
+      "This browser has no dqlrs session. Open the link dqlrs web printed when it started, or press Enter in its terminal for a new one.",
+    );
     error.status = 401;
     error.payload = payload;
     return error;
@@ -1682,8 +1702,10 @@ const mcpToggle = document.querySelector("#mcp-toggle");
 const mcpPop = document.querySelector("#mcp-pop");
 const mcpSwitch = document.querySelector("#mcp-switch");
 const mcpCopy = document.querySelector("#mcp-copy");
+const mcpNewToken = document.querySelector("#mcp-new-token");
 const MCP_FILES = { cursor: ".cursor/mcp.json", claude: ".mcp.json" };
-let mcpConfig = { cursor: "", claude: "" };
+// null when this server has only the token's hash and cannot show the config.
+let mcpConfig = null;
 let mcpClient = "cursor";
 
 function paintMcpToggle(enabled) {
@@ -1699,7 +1721,12 @@ function paintMcpConfig() {
     button.setAttribute("aria-pressed", button.dataset.client === mcpClient ? "true" : "false");
   }
   document.querySelector("#mcp-pop-file").textContent = MCP_FILES[mcpClient];
-  document.querySelector("#mcp-pop-config").textContent = mcpConfig[mcpClient] || "";
+  const shown = Boolean(mcpConfig);
+  const config = document.querySelector("#mcp-pop-config");
+  config.textContent = shown ? mcpConfig[mcpClient] || "" : "";
+  config.hidden = !shown;
+  mcpCopy.hidden = !shown;
+  document.querySelector("#mcp-pop-hidden").hidden = shown;
 }
 
 async function loadMcpInfo() {
@@ -1707,11 +1734,27 @@ async function loadMcpInfo() {
     const info = await api("/api/mcp");
     paintMcpToggle(Boolean(info.enabled));
     document.querySelector("#mcp-pop-url").textContent = info.url || "";
-    mcpConfig = info.config || mcpConfig;
+    mcpConfig = info.config || null;
     paintMcpConfig();
+    paintMcpExposure(info.exposure || [], info.exposure_hint || "");
   } catch (error) {
     reportError(error);
   }
+}
+
+// AWS credentials that agents can use without dqlrs. The server only finds them; it cannot stop
+// an agent from using them, so the menu says so where MCP is turned on.
+function paintMcpExposure(exposure, hint) {
+  const box = document.querySelector("#mcp-pop-exposure");
+  const list = document.querySelector("#mcp-pop-exposure-list");
+  list.replaceChildren(...exposure.map((item) => {
+    const row = document.createElement("li");
+    row.textContent = item.detail;
+    row.dataset.kind = item.kind;
+    return row;
+  }));
+  document.querySelector("#mcp-pop-exposure-hint").textContent = hint;
+  box.hidden = exposure.length === 0;
 }
 
 mcpPop.addEventListener("toggle", (event) => {
@@ -1745,8 +1788,29 @@ for (const button of mcpPop.querySelectorAll("[data-client]")) {
   });
 }
 
+// A new token for the config. The old token stops working, so agents set up with it need the
+// new config. dqlrs stores only the new token's hash; the menu shows it while this server runs.
+mcpNewToken.addEventListener("click", async () => {
+  const confirmed = await confirmAction(
+    "Agents using the current config lose access until you paste the new config into them.",
+    { title: "New MCP config", okLabel: "Make new config", danger: true },
+  );
+  if (!confirmed) return;
+  mcpNewToken.disabled = true;
+  try {
+    const info = await api("/api/mcp/token", { method: "POST", body: {} });
+    mcpConfig = info.config || null;
+    paintMcpConfig();
+    if (!mcpPop.matches(":popover-open")) mcpPop.showPopover();
+  } catch (error) {
+    reportError(error);
+  } finally {
+    mcpNewToken.disabled = false;
+  }
+});
+
 mcpCopy.addEventListener("click", async () => {
-  const text = mcpConfig[mcpClient] || "";
+  const text = mcpConfig?.[mcpClient] || "";
   let copied = false;
   try {
     await navigator.clipboard.writeText(text);
@@ -4174,7 +4238,8 @@ function renderGrantRequest(request) {
   query.dataset.testid = "grant-query";
   block.append(who, query);
   if (request.classification && request.classification.line) {
-    const clear = String(request.classification.line).startsWith("No sensitive");
+    const opaque = Array.isArray(request.classification.opaque) && request.classification.opaque.length > 0;
+    const clear = String(request.classification.line).startsWith("No sensitive") && !opaque;
     block.append(noteCard(request.classification.line, clear ? "info" : "alert"));
   }
   const rows = Array.isArray(request.rows) ? request.rows : [];
@@ -4229,12 +4294,15 @@ function renderGrantRows(rows, total) {
   frame.className = "grant-rows result-body result-table";
   frame.append(dataTable(rows));
   wrap.append(frame);
-  if (typeof total === "number" && total > rows.length) {
-    const more = document.createElement("p");
-    more.className = "grant-meta";
-    more.textContent = `Showing ${rows.length} of ${total} rows`;
-    wrap.append(more);
-  }
+  // The server sends every row a grant would cover, so the person can scroll through all of them.
+  const more = document.createElement("p");
+  more.className = "grant-meta";
+  more.dataset.testid = "grant-row-count";
+  more.textContent =
+    typeof total === "number" && total > rows.length
+      ? `Showing ${rows.length} of ${total} rows`
+      : `All ${rows.length} ${rows.length === 1 ? "row" : "rows"} the grant covers`;
+  wrap.append(more);
   return wrap;
 }
 
@@ -4375,7 +4443,8 @@ function siteAt(pos) {
       continue;
     }
     if (quote) {
-      if (ch === quote && src[i - 1] !== "\\") quote = null;
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
       continue;
     }
     if (ch === "-" && nxt === "-") {
@@ -4846,12 +4915,7 @@ async function runDocuments(documents, hooks = {}) {
       const results = [];
       active = { doc, results };
       hooks.fileStart?.(doc);
-      const response = await fetchServer("/api/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // The server resolves ./ paths in SAVE, LOAD, and local tables against this file's folder.
-        body: JSON.stringify({ dql: doc.text, path: doc.path || "" }),
-      });
+      const response = await postRun(doc);
       await readNdjson(response, (event) => {
         if (event.event === "error") throw new Error(event.error || "failed");
         if (event.event === "statement") {
@@ -6854,6 +6918,30 @@ async function retryServer() {
   } finally {
     serverRetry.disabled = false;
   }
+}
+
+// POST /api/run. A run that grants MCP read access stops before anything runs (409) until the
+// person confirms the tables here; agents cannot confirm, since /api/* is browser-only. An agent
+// can write a GRANT into a .dql file; the person still decides (attack 06).
+async function postRun(doc) {
+  const send = (confirmGrants) => fetchServer("/api/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    // The server resolves ./ paths in SAVE, LOAD, and local tables against this file's folder.
+    body: JSON.stringify({ dql: doc.text, path: doc.path || "", confirm_grants: confirmGrants }),
+  });
+  const response = await send(false);
+  if (response.status !== 409) return response;
+  const payload = await response.json().catch(() => ({}));
+  if (payload.confirm !== "grant") throw new Error(payload.error || "run refused");
+  const tables = (payload.tables || []).join(", ");
+  const where = doc.path ? ` in ${doc.path}` : "";
+  const confirmed = await confirmAction(
+    `This run${where} grants MCP read access on ${tables}. Agents can then read every row of ${payload.tables?.length === 1 ? "that table" : "those tables"}. Check who wrote the GRANT before you run it.`,
+    { title: "Grant MCP read access", okLabel: "Run and grant", danger: true },
+  );
+  if (!confirmed) throw new Error(`Not run: it grants MCP read access on ${tables}, and the grant was not confirmed.`);
+  return send(true);
 }
 
 async function fetchServer(url, options) {

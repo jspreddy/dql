@@ -21,6 +21,9 @@ This repository ([jspreddy/dql](https://github.com/jspreddy/dql)) is a fork of
 | [release-plans.md](release-plans.md) | Plans for prebuilt binaries and a `dqlrs update` command |
 | [`metrics/`](metrics/) | How long the rewrite took and what it cost: [by day](metrics/rewrite-metrics.html), [by hour](metrics/rewrite-metrics-hours.html), [Plotly charts](metrics/work-metrics.html) |
 | [`plans/`](plans/README.md) | Architecture notes, testing strategy, open design debt, and the archive of finished plans (including the security design) |
+| [`security/summary.html`](security/summary.html) | One page: a summary table of the 17 attacks, then each attack and its fix, setup, and isolation answers, with diagrams |
+| [`security/attacks/`](security/attacks/README.md) | Ways an agent on the same machine can get around the data-access model, with fixes |
+| [`security/attack-fixes/`](security/attack-fixes/README.md) | Proposed `dqlrs` code fixes, `aws-vault` user setup steps, and OS/filesystem isolation per attack |
 
 ## Install
 
@@ -220,7 +223,16 @@ lint, and edit `.dql` files. It cannot run a query.
 In `dqlrs web`, the MCP pill next to the endpoint shows whether `/mcp` is on.
 It opens a menu with a switch to turn MCP on or off, the `/mcp` address, and
 the Cursor (`.cursor/mcp.json`) or Claude (`.mcp.json`) config to copy, with
-this server's token in it. `--mcp` only sets where MCP starts. Off, `/mcp`
+this server's token in it. That token works only on `/mcp`: it cannot call the
+web API, run a query, approve an access request, or turn MCP back on. `dqlrs`
+stores only the token's hash, so the menu shows the config only in the process
+that made the token. After a restart, agents already set up keep working;
+**New config** makes a new token and the old one stops working. Against live
+AWS, the menu (and the startup output) also lists AWS credentials an agent could
+use without `dqlrs`, such as keys in `~/.aws/credentials`; start `dqlrs` with
+`aws-vault exec` and keep no keys on disk. The file
+view and the MCP file tools also leave out hidden folders such as `.cursor` and
+`.claude`. `--mcp` only sets where MCP starts. Off, `/mcp`
 answers 404 and open agent streams close. Grants and pending access requests
 stay, so turning MCP back on picks up where it was.
 
@@ -235,6 +247,8 @@ GRANT MCP READ ON TEMPTABLE late_orders;
 
 `REVOKE MCP READ ON TEMPTABLE late_orders` takes one grant back.
 `REVOKE MCP READ ALL` clears every grant. `SHOW MCP GRANTS` lists them.
+In `dqlrs web`, a run that contains `GRANT MCP READ` asks before anything runs
+and names the tables, because an agent can write a `GRANT` into a `.dql` file.
 Only temp tables can be granted. A grant is not saved. `DROP TEMPTABLE`
 removes it, and a new temp table of the same name is not granted.
 
@@ -324,6 +338,11 @@ Needs Python 3.10+ or [uv](https://docs.astral.sh/uv/). `--local` points cells
 at DynamoDB Local (`localhost:8000`) and sets dummy AWS keys if they are unset.
 Start Local yourself; this command does not bundle it.
 
+Saving a notebook drops cell outputs, so query results are not left in `.ipynb` files or their
+checkpoints; `--save-outputs` keeps them. Lab's terminals are off, because they would inherit
+the AWS credentials dqlrs was started with. Each start clears the `jupyter-config` folder and any
+`sitecustomize.py` in the venv, and the notebook folder is readable only by you.
+
 Repo checkout alternative (Python + Rust kernels): [`../notebook/README.md`](../notebook/README.md)
 `./notebook/start.sh`.
 
@@ -337,6 +356,12 @@ Repo checkout alternative (Python + Rust kernels): [`../notebook/README.md`](../
 
 Legacy pickle (`.p` / `.pkl` / `.pickle`) is rejected; re-export from Python as
 JSON or CSV first if needed.
+
+In `dqlrs web`, `SAVE`, `LOAD`, and `CREATE LOCALTABLE` files must be inside the
+workspace (`--dir`). Absolute paths, `..` above the workspace, hidden folders
+such as `.cursor`, tool folders such as `node_modules`, and symlinks that lead
+out are refused, since an agent can write a `.dql` file you run. The REPL and
+`-c` take any path.
 
 ## Quick examples
 

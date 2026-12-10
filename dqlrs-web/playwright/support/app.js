@@ -1,6 +1,7 @@
 import { test as base, expect } from "@playwright/test";
 import { skipArtifactShot } from "./artifacts.js";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -32,7 +33,8 @@ function dqlrsBinary() {
 }
 
 // Run one command with `dqlrs -c` against DynamoDB Local, outside the web server.
-function runCommand(binary, command) {
+// `configHome` is the server's config folder, so a command reads the caches the server sealed.
+function runCommand(binary, command, configHome) {
   // dqlrs keeps its cache in <working directory>/.dqlrs-cache, so run it in a throwaway folder.
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dqlrs-cmd-"));
   try {
@@ -46,6 +48,7 @@ function runCommand(binary, command) {
         AWS_SECRET_ACCESS_KEY: "fakekey",
         AWS_REGION: "us-west-1",
         AWS_EC2_METADATA_DISABLED: "true",
+        ...(configHome ? { XDG_CONFIG_HOME: configHome } : {}),
       },
     });
   } finally {
@@ -76,6 +79,18 @@ async function waitForServer(baseURL, child, log) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`server did not start\n${log()}`);
+}
+
+// The single-use launch link `dqlrs web` prints. Opening it is how a browser gets a session.
+async function waitForLaunchURL(child, log) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const match = log().match(/http:\/\/[^\s]+\/\?launch=[0-9a-f]+/);
+    if (match) return match[0];
+    if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode}\n${log()}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`server printed no launch link\n${log()}`);
 }
 
 function stopChild(child) {
@@ -140,6 +155,8 @@ export const test = base.extend({
   workspaceSource: [fixtureRoot, { option: true }],
   // `dqlrs web --mcp` so /mcp shares the editor session.
   mcp: [false, { option: true }],
+  // An MCP token from an earlier start: the server finds only its hash and cannot show the config.
+  storedMcpToken: [null, { option: true }],
   artifactShots: [async ({ page }, use) => {
     const restore = installScreenshotGate(page);
     try {
@@ -162,11 +179,18 @@ export const test = base.extend({
     }
     await use();
   }, { auto: true }],
-  app: async ({ isolateCwd, workspaceSource, mcp }, use) => {
+  app: async ({ isolateCwd, workspaceSource, mcp, storedMcpToken, context }, use) => {
     // The server reports paths under its canonical root, and macOS links /var to /private/var.
     const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dqlrs-web-")));
     copyWorkspace(workspaceSource, workspace);
     const cwd = isolateCwd ? fs.mkdtempSync(path.join(os.tmpdir(), "dqlrs-web-cwd-")) : webRoot;
+    // A config folder per server, so the MCP token's hash never touches the person's own.
+    const configHome = fs.mkdtempSync(path.join(os.tmpdir(), "dqlrs-web-config-"));
+    if (storedMcpToken) {
+      fs.mkdirSync(path.join(configHome, "dqlrs"), { mode: 0o700 });
+      const hash = createHash("sha256").update(storedMcpToken).digest("hex");
+      fs.writeFileSync(path.join(configHome, "dqlrs", "mcp-token.sha256"), `${hash}\n`, { mode: 0o600 });
+    }
     const port = await freePort();
     const binary = dqlrsBinary();
     if (!binary) {
@@ -186,6 +210,7 @@ export const test = base.extend({
           AWS_SECRET_ACCESS_KEY: "fakekey",
           AWS_REGION: "us-west-1",
           AWS_EC2_METADATA_DISABLED: "true",
+          XDG_CONFIG_HOME: configHome,
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -195,9 +220,21 @@ export const test = base.extend({
     const baseURL = `http://127.0.0.1:${port}`;
     const tables = [];
     try {
-      await waitForServer(baseURL, child, () => Buffer.concat(chunks).toString("utf8"));
+      const log = () => Buffer.concat(chunks).toString("utf8");
+      await waitForServer(baseURL, child, log);
+      // Redeem the launch link through the context, so every page in it has the session cookie.
+      const launchURL = await waitForLaunchURL(child, log);
+      const launched = await context.request.get(launchURL, { maxRedirects: 0 });
+      if (launched.status() !== 303) {
+        throw new Error(`launch link answered ${launched.status()}\n${log()}`);
+      }
       await use({
         baseURL,
+        // Already redeemed by the time a test runs: opening it again is refused.
+        launchURL,
+        // The server's config folder: its cache key and MCP token hash. CLI runs that read the
+        // server's caches need it as XDG_CONFIG_HOME.
+        configHome,
         workspace,
         cwd,
         binary,
@@ -206,7 +243,7 @@ export const test = base.extend({
         },
         // Run a command with `dqlrs -c`, so the web server only learns of it by listing.
         command(text) {
-          const result = runCommand(binary, text);
+          const result = runCommand(binary, text, configHome);
           if (result.status !== 0) {
             throw new Error(`dqlrs -c ${text} failed: ${result.stderr || result.stdout || result.error}`);
           }
@@ -217,6 +254,7 @@ export const test = base.extend({
       for (const name of tables) dropTable(binary, name);
       await stopChild(child);
       fs.rmSync(workspace, { recursive: true, force: true });
+      fs.rmSync(configHome, { recursive: true, force: true });
       if (isolateCwd) fs.rmSync(cwd, { recursive: true, force: true });
     }
   },

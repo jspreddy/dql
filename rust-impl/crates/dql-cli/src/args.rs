@@ -196,6 +196,12 @@ pub fn help_text() -> String {
         "Environment:",
         "  AWS_REGION               Default region (else us-west-1)",
         "  DQL_BACKEND=memory       Use in-memory backend instead of live AWS",
+        "",
+        "Who runs what:",
+        "  The REPL, -c, --serve, notebook, and web run any statement with the AWS credentials",
+        "  they find. They are for people. Agents get --mcp, which cannot run a query. An agent",
+        "  with a shell can still run dqlrs or the AWS CLI with those same credentials, so start",
+        "  dqlrs with `aws-vault exec` and keep no keys in ~/.aws/credentials.",
     ]
     .join("\n")
 }
@@ -380,6 +386,9 @@ mod tests {
         assert!(args.web);
         assert!(args.load_tables);
         assert!(help_text().contains("--load-tables"));
+        // Attack 04: the help says which surfaces are for people.
+        assert!(help_text().contains("They are for people. Agents get --mcp"));
+        assert!(help_text().contains("aws-vault exec"));
         // Entries keep their indentation.
         assert!(help_text().contains("\n  dqlrs web [options]"));
         assert!(help_text().contains("\n      --json "));

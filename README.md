@@ -57,8 +57,10 @@ with `-H localhost -p 8000`. See [Credentials](#credentials).
   specific temp tables with `GRANT MCP READ ON TEMPTABLE`. See
   [MCP grants](rust-docs/README.md#mcp-grants).
 - **Secure by default.** Table and result caches are sealed with AES-256-GCM,
-  with the key in your OS keychain. Servers listen on loopback only, and a
-  per-user token guards the web API, MCP, and TCP `--serve`.
+  with the key in your OS keychain. Servers listen on loopback only and refuse
+  requests addressed to any other host name. The browser signs in through a
+  single-use link. The token in an agent's MCP config works only on `/mcp`, and
+  `dqlrs` keeps only its hash. TCP `--serve` uses a new token each time it starts.
 
 ## Screenshots
 
@@ -89,8 +91,11 @@ dqlrs web
 dqlrs web -H localhost -p 8000 --dir ~/queries
 ```
 
-Opens `http://127.0.0.1:8765` by default. The server is the `dqlrs` binary;
-the browser assets are bundled into it.
+Serves on `127.0.0.1:8765` by default and prints a single-use link, such as
+`http://127.0.0.1:8765/?launch=…`. Open it to sign that browser in: the link works
+once, within five minutes. To sign in another browser, or after the link expires,
+press Enter in the terminal for a new link. The server is the `dqlrs` binary; the
+browser assets are bundled into it.
 
 - **Query:** `.dql` file tree on the left, CodeMirror editor with DQL
   highlighting and lint, and Result / History / Lint tabs under it. Run the
@@ -268,7 +273,9 @@ Same as the AWS CLI: `~/.aws/credentials` or `AWS_ACCESS_KEY_ID` /
 
 [aws-vault](https://github.com/ByteNess/aws-vault) keeps your AWS keys in the
 OS keychain instead of a plaintext file. It hands `dqlrs` short-lived session
-credentials through the environment:
+credentials through the environment. Agents you run cannot use keys that are
+not on disk or in their shell, so prefer it when an agent works beside `dqlrs`;
+`dqlrs web` lists any AWS credentials it finds that an agent could use:
 
 ```bash
 aws-vault add <profile>                      # once: store the keys

@@ -330,40 +330,12 @@ fn one_line(text: &str) -> String {
 fn query_statements(text: &str) -> Vec<(usize, String)> {
     let chars: Vec<char> = text.chars().collect();
     let mut spans = Vec::new();
-    let mut buf_start = 0usize;
-    let mut quote: Option<char> = None;
-    let mut index = 0usize;
-    while index < chars.len() {
-        let ch = chars[index];
-        let next = chars.get(index + 1).copied().unwrap_or('\0');
-        if quote.is_none() && ch == '-' && next == '-' {
-            index += 2;
-            while index < chars.len() && chars[index] != '\n' {
-                index += 1;
-            }
-            continue;
-        }
-        if let Some(open) = quote {
-            if ch == open && chars.get(index.wrapping_sub(1)).copied() != Some('\\') {
-                quote = None;
-            }
-            index += 1;
-            continue;
-        }
-        if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-            index += 1;
-            continue;
-        }
-        if ch == ';' {
-            push_statement(&chars, &mut spans, buf_start, index + 1);
-            buf_start = index + 1;
-            index += 1;
-            continue;
-        }
-        index += 1;
+    // Split by the parser's rules (attack 07); offsets here count characters.
+    for range in dql_parser::split_spans(text) {
+        let from = text[..range.start].chars().count();
+        let to = from + text[range].chars().count();
+        push_statement(&chars, &mut spans, from, to);
     }
-    push_statement(&chars, &mut spans, buf_start, chars.len());
     spans
 }
 

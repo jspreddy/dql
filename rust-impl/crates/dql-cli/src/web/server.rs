@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,11 +72,19 @@ pub(crate) struct App {
     pub(crate) hub: super::events::Hub,
     access: super::access::Store,
     mcp_hub: super::mcp_stream::Hub,
+    /// `Mcp-Session-Id` values this server issued. Requests and grants belong to the session that
+    /// asked, and an id the server did not issue is refused (attack 10).
+    mcp_sessions: Mutex<std::collections::HashSet<String>>,
     /// Whether `/mcp` answers. `--mcp` sets it at start; the header's MCP pill turns it on and off.
     mcp: AtomicBool,
     /// `http://<bound address>/mcp`, set once the listener is bound.
     mcp_url: std::sync::OnceLock<String>,
-    token: String,
+    /// The token in agents' MCP configs. Only its hash is stored; see `api_token`.
+    mcp_token: crate::api_token::McpToken,
+    /// AWS credentials an agent can use without dqlrs (attack 04). Empty off live AWS.
+    aws_exposure: Vec<super::environment::Exposure>,
+    /// The single-use launch link and the browser sessions it opened.
+    sessions: super::browser_session::Sessions,
 }
 
 struct Incoming {
@@ -88,6 +96,10 @@ struct Incoming {
     mcp_session: Option<String>,
     accept: Option<String>,
     authorization: Option<String>,
+    host: Option<String>,
+    cookie: Option<String>,
+    sec_fetch_site: Option<String>,
+    csrf: Option<String>,
     keep_alive: bool,
     overflow: bool,
 }
@@ -100,6 +112,8 @@ enum Reply {
     Ndjson(Arc<App>, Vec<String>, dql_engine::FileBase),
     Events(Arc<App>, String),
     McpEvents(Arc<App>, String),
+    /// `303 See Other` to a path on this server, with an optional `Set-Cookie` value.
+    Redirect(String, Option<String>),
 }
 
 pub fn serve(
@@ -111,7 +125,7 @@ pub fn serve(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     fs::create_dir_all(&root)?;
     let root = root.canonicalize()?;
-    let token = crate::api_token::load()?;
+    let (token, _) = crate::api_token::McpToken::open()?;
     let app = Arc::new(App::new(session, root, mcp, token));
     super::events::start(&app);
     // Bind first so a busy port fails before a long table load. Connections wait in the
@@ -119,6 +133,7 @@ pub fn serve(
     let listener = TcpListener::bind(listen)?;
     let bound = listener.local_addr().unwrap_or(listen);
     let _ = app.mcp_url.set(format!("http://{bound}/mcp"));
+    app.sessions.set_port(bound.port());
     let loaded = if load_tables {
         Some(load_tables_with_progress(&app, &Progress::stdout()))
     } else {
@@ -127,11 +142,11 @@ pub fn serve(
     // Colors only in a terminal; piped, this is the same plain text as before.
     let style = crate::style::Style::stdout();
     const WIDTH: usize = 11;
-    println!(
-        "{}  {}",
-        style.title("DQLRS Web"),
-        style.url(&format!("http://{bound}"))
-    );
+    // The only way in for the browser: a single-use link. The page itself carries no secret.
+    let launch = launch_url(&app, bound);
+    println!("{}  {}", style.title("DQLRS Web"), style.url(&launch));
+    let interactive = io::stdin().is_terminal();
+    println!("{}", style.dim(&launch_hint(interactive)));
     if let Some(count) = loaded {
         println!(
             "{}",
@@ -151,10 +166,14 @@ pub fn serve(
         );
         println!("{}", style.row("endpoint", WIDTH, &app.endpoint));
         println!();
-        println!(
-            "{}",
-            style.config(&crate::mcp::http_client_config(&url, &app.token))
-        );
+        // The config only when this process made the token. Otherwise only its hash exists.
+        match app.mcp_token.raw() {
+            Some(token) => println!(
+                "{}",
+                style.config(&crate::mcp::http_client_config(&url, &token))
+            ),
+            None => println!("{}", style.dim(MCP_CONFIG_HIDDEN)),
+        }
     } else {
         println!(
             "{}{}",
@@ -173,16 +192,68 @@ pub fn serve(
         );
         println!("{}", style.row("endpoint", WIDTH, &app.endpoint));
     }
+    for line in exposure_lines(&app.aws_exposure) {
+        println!("{}", style.warn(&line));
+    }
     let _ = io::stdout().flush();
-    let err_style = crate::style::Style::stderr();
-    eprintln!(
-        "{}{}",
-        err_style.label("dqlrs token "),
-        err_style.dim(&app.token)
-    );
-    let _ = io::stderr().flush();
+    if interactive {
+        relaunch_on_enter(Arc::clone(&app), bound);
+    }
     accept(app, listener, Arc::new(AtomicBool::new(false)));
     Ok(())
+}
+
+/// Startup lines for AWS credentials that agents can use without dqlrs.
+fn exposure_lines(exposure: &[super::environment::Exposure]) -> Vec<String> {
+    if exposure.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![String::new()];
+    lines.extend(
+        exposure
+            .iter()
+            .map(|item| format!("AWS        {}", item.detail)),
+    );
+    lines.push(format!("           {}", super::environment::EXPOSURE_HINT));
+    lines
+}
+
+/// A fresh single-use launch link for this server.
+fn launch_url(app: &App, bound: SocketAddr) -> String {
+    format!("http://{bound}/?launch={}", app.sessions.mint_launch())
+}
+
+fn launch_hint(interactive: bool) -> String {
+    let minutes = super::browser_session::LAUNCH_TTL.as_secs() / 60;
+    if interactive {
+        format!("           Open this link once, within {minutes} minutes. Press Enter here for a new one.")
+    } else {
+        format!("           Open this link once, within {minutes} minutes.")
+    }
+}
+
+/// Each Enter on the terminal prints a new launch link, for another browser or after the
+/// first link expired. The old link stops working.
+fn relaunch_on_enter(app: Arc<App>, bound: SocketAddr) {
+    thread::spawn(move || {
+        let style = crate::style::Style::stdout();
+        let stdin = io::stdin();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match stdin.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    println!(
+                        "{}  {}",
+                        style.title("New link"),
+                        style.url(&launch_url(&app, bound))
+                    );
+                    let _ = io::stdout().flush();
+                }
+            }
+        }
+    });
 }
 
 /// Load every table definition before the server starts, with a progress bar, and return
@@ -373,7 +444,12 @@ impl App {
         }
     }
 
-    fn new(mut session: Session, root: PathBuf, mcp: bool, token: String) -> Self {
+    fn new(
+        mut session: Session,
+        root: PathBuf,
+        mcp: bool,
+        mcp_token: crate::api_token::McpToken,
+    ) -> Self {
         // The served folder is the workspace. lib.rs passes session.workspace, so this only
         // changes a session built some other way, such as in tests.
         session.serves_mcp = mcp;
@@ -387,7 +463,19 @@ impl App {
             Some((host, port)) => format!("{host}:{port}"),
             None => session.region.clone(),
         };
+        // Until a run sets its own, statements resolve files inside the workspace only.
+        session
+            .engine
+            .set_file_base(dql_engine::FileBase::confined(root.clone(), None));
         let cancel = session.cancel().clone();
+        let live_aws = !session.engine.is_memory() && session.local_endpoint.is_none();
+        let aws_exposure = if live_aws {
+            super::environment::credential_exposure(
+                &super::environment::CredentialPlaces::from_env(),
+            )
+        } else {
+            Vec::new()
+        };
         Self {
             root,
             endpoint,
@@ -406,9 +494,12 @@ impl App {
             hub: super::events::Hub::new(),
             access: super::access::Store::new(),
             mcp_hub: super::mcp_stream::Hub::new(),
+            mcp_sessions: Mutex::new(std::collections::HashSet::new()),
             mcp: AtomicBool::new(mcp),
             mcp_url: std::sync::OnceLock::new(),
-            token,
+            mcp_token,
+            aws_exposure,
+            sessions: super::browser_session::Sessions::new(),
         }
     }
 }
@@ -489,6 +580,10 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
     let mut mcp_session = None;
     let mut accept = None;
     let mut authorization = None;
+    let mut host = None;
+    let mut cookie: Option<String> = None;
+    let mut sec_fetch_site = None;
+    let mut csrf = None;
     let mut length_invalid = false;
     for line in lines {
         if line.is_empty() {
@@ -512,6 +607,19 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
             accept = Some(value.trim().to_string());
         } else if name.eq_ignore_ascii_case("authorization") {
             authorization = Some(value.trim().to_string());
+        } else if name.eq_ignore_ascii_case("host") {
+            host = Some(value.trim().to_string());
+        } else if name.eq_ignore_ascii_case("cookie") {
+            // Browsers send one Cookie header; join any extras the way HTTP/2 splits them.
+            let value = value.trim();
+            cookie = Some(match cookie.take() {
+                Some(previous) => format!("{previous}; {value}"),
+                None => value.to_string(),
+            });
+        } else if name.eq_ignore_ascii_case("sec-fetch-site") {
+            sec_fetch_site = Some(value.trim().to_ascii_lowercase());
+        } else if name.eq_ignore_ascii_case("x-dqlrs-csrf") {
+            csrf = Some(value.trim().to_string());
         }
     }
     let keep_alive = if connection.contains("close") {
@@ -531,6 +639,10 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
             mcp_session,
             accept,
             authorization: authorization.clone(),
+            host: host.clone(),
+            cookie: cookie.clone(),
+            sec_fetch_site: sec_fetch_site.clone(),
+            csrf: csrf.clone(),
             keep_alive: false,
             overflow: true,
         }));
@@ -546,6 +658,10 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
             mcp_session,
             accept,
             authorization: authorization.clone(),
+            host: host.clone(),
+            cookie: cookie.clone(),
+            sec_fetch_site: sec_fetch_site.clone(),
+            csrf: csrf.clone(),
             keep_alive: false,
             overflow: true,
         }));
@@ -563,6 +679,10 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Incoming
         mcp_session,
         accept,
         authorization,
+        host,
+        cookie,
+        sec_fetch_site,
+        csrf,
         keep_alive,
         overflow: false,
     }))
@@ -644,20 +764,48 @@ fn note_serves_mcp(app: &Arc<App>) {
     }
 }
 
+/// Printed at startup with `--mcp` when the token is not known to this process.
+const MCP_CONFIG_HIDDEN: &str = "MCP config: agents set up before keep working. For a new config, open the MCP menu in the browser and choose New config.";
+
 /// The MCP menu: whether /mcp answers, its address, and the Cursor and Claude config for it.
+/// dqlrs stores only the token's hash, so the config is here only when this process made the
+/// token; otherwise `config` is null and the menu offers "New config".
 fn mcp_info(app: &App) -> Value {
     let url = app
         .mcp_url
         .get()
         .cloned()
         .unwrap_or_else(|| "http://127.0.0.1/mcp".to_string());
-    let (cursor, claude) = crate::mcp::http_client_snippets(&url, &app.token);
+    let config = app.mcp_token.raw().map(|token| {
+        let (cursor, claude) = crate::mcp::http_client_snippets(&url, &token);
+        json!({ "cursor": cursor, "claude": claude })
+    });
     json!({
         "ok": true,
         "enabled": app.mcp_enabled(),
         "url": url,
-        "config": { "cursor": cursor, "claude": claude },
+        "config": config,
+        "exposure": app.aws_exposure,
+        "exposure_hint": (!app.aws_exposure.is_empty()).then_some(super::environment::EXPOSURE_HINT),
     })
+}
+
+/// "New config" in the MCP menu: a new token, shown in the reply. The old token stops working,
+/// and open MCP streams that used it are closed.
+fn mcp_token_reply(app: &Arc<App>) -> Reply {
+    if let Err(err) = app.mcp_token.mint() {
+        return Reply::Json(
+            500,
+            json!({"ok": false, "error": format!("could not save the new MCP token: {err}")}),
+        );
+    }
+    app.mcp_hub.close_all();
+    let style = crate::style::Style::stdout();
+    println!(
+        "{}",
+        style.dim("MCP: new config made in the browser; the old token no longer works")
+    );
+    Reply::Json(200, mcp_info(app))
 }
 
 fn mcp_reply(app: &Arc<App>, body: &Value) -> Reply {
@@ -730,6 +878,14 @@ fn identity_reply(app: &App) -> Value {
 }
 
 fn dispatch(app: &Arc<App>, request: &Incoming) -> Reply {
+    // A DNS-rebinding page reaches this port under its own hostname. Refuse any Host that
+    // does not name this machine, before any route, the page included.
+    if !super::browser_session::allowed_host(request.host.as_deref()) {
+        return Reply::Json(
+            421,
+            json!({"ok": false, "error": "Host must be localhost or a loopback address"}),
+        );
+    }
     if request.path == "/mcp" || request.path == "/mcp/" {
         if !app.mcp_enabled() {
             return Reply::Json(404, json!({"ok": false, "error": "not found"}));
@@ -740,12 +896,33 @@ fn dispatch(app: &Arc<App>, request: &Incoming) -> Reply {
         return dispatch_mcp(app, request);
     }
     let path = request.path.as_str();
-    if (path == "/api" || path.starts_with("/api/")) && !authorized(app, request) {
-        return unauthorized_reply(false);
+    if path == "/api" || path.starts_with("/api/") {
+        if cross_site(app, request) {
+            return Reply::Json(
+                403,
+                json!({"ok": false, "error": "cross-site request refused"}),
+            );
+        }
+        if !authorized(app, request) {
+            if request.authorization.is_some() {
+                return Reply::Json(
+                    401,
+                    json!({
+                        "ok": false,
+                        "error": "unauthorized: a bearer token works only on /mcp; the browser signs in with the launch link"
+                    }),
+                );
+            }
+            return unauthorized_reply(false);
+        }
     }
     let query = request.query.as_str();
+    if request.method == "GET" && path == "/" && query_has(query, "launch") {
+        return launch_reply(app, &query_value(query, "launch"));
+    }
     match request.method.as_str() {
         "GET" if path == "/api/events" => events_reply(app, query),
+        "GET" if path == "/api/session" => session_reply(app, request),
         "GET" => dispatch_get(app, path, query),
         "POST" => dispatch_post(app, path, &request.body),
         "PUT" => dispatch_put(app, path, &request.body),
@@ -761,14 +938,95 @@ fn events_reply(app: &Arc<App>, query: &str) -> Reply {
     Reply::Events(Arc::clone(app), id)
 }
 
+/// Two credentials that never stand in for each other. `/mcp` takes only the MCP bearer token
+/// (the token in the agent's MCP config). `/api/*` takes only a browser session cookie, from
+/// the launch link; a cookie request that is not a `GET` must carry the session's CSRF token
+/// as well. An agent holding its MCP config therefore cannot run queries, approve grants, or
+/// turn MCP back on. See `rust-docs/security/attacks/02-shared-token-api-escalation.md`.
 fn authorized(app: &App, request: &Incoming) -> bool {
+    if request.path == "/mcp" || request.path == "/mcp/" {
+        return bearer_authorized(app, request);
+    }
+    let Some(session) = browser_session(app, request) else {
+        return false;
+    };
+    if matches!(request.method.as_str(), "GET" | "HEAD") {
+        return true;
+    }
+    request
+        .csrf
+        .as_deref()
+        .is_some_and(|presented| crate::api_token::matches(&session.csrf, presented))
+}
+
+fn bearer_authorized(app: &App, request: &Incoming) -> bool {
     let Some(header) = request.authorization.as_deref() else {
         return false;
     };
     let Some(presented) = bearer_token(header) else {
         return false;
     };
-    crate::api_token::matches(&app.token, presented)
+    app.mcp_token.verify(presented)
+}
+
+fn browser_session(
+    app: &App,
+    request: &Incoming,
+) -> Option<super::browser_session::BrowserSession> {
+    let secret = app
+        .sessions
+        .secret_from_cookie_header(request.cookie.as_deref()?)?;
+    app.sessions.find(&secret)
+}
+
+/// A browser request from another site, or from a page on another origin. `SameSite=Strict`
+/// already keeps the cookie off cross-site requests; a page on another loopback port is
+/// same-site, so `Origin` must be this exact server.
+fn cross_site(app: &App, request: &Incoming) -> bool {
+    if request.sec_fetch_site.as_deref() == Some("cross-site") {
+        return true;
+    }
+    match request.origin.as_deref() {
+        Some(origin) => !app.sessions.is_own_origin(origin),
+        None => false,
+    }
+}
+
+/// `GET /?launch=<code>`: trade the printed launch code for a session cookie, then send the
+/// browser to `/` so the code leaves the address bar and the history.
+fn launch_reply(app: &App, code: &str) -> Reply {
+    match app.sessions.redeem(code) {
+        Ok(session) => Reply::Redirect("/".to_string(), Some(app.sessions.set_cookie(&session))),
+        Err(err) => {
+            let why = match err {
+                super::browser_session::RedeemError::Expired => "This launch link has expired.",
+                super::browser_session::RedeemError::Unknown => {
+                    "This launch link was already used, or it is not this server's."
+                }
+            };
+            let page = format!(
+                "<!doctype html><meta charset=\"utf-8\"><title>dqlrs web</title>\
+                 <body style=\"font-family: sans-serif; max-width: 40em; margin: 4em auto\">\
+                 <h1>dqlrs web</h1><p>{why}</p><p>Press Enter in the terminal where \
+                 <code>dqlrs web</code> runs to print a new link, then open it.</p></body>"
+            );
+            Reply::Bytes(403, "text/html; charset=utf-8", page.into_bytes())
+        }
+    }
+}
+
+/// The page's CSRF token. A bearer client has no session, and needs none.
+fn session_reply(app: &App, request: &Incoming) -> Reply {
+    let csrf = browser_session(app, request)
+        .map(|session| session.csrf)
+        .unwrap_or_default();
+    Reply::Json(200, json!({"ok": true, "csrf": csrf}))
+}
+
+fn query_has(query: &str, key: &str) -> bool {
+    query
+        .split('&')
+        .any(|pair| pair.split_once('=').map_or(pair, |(name, _)| name) == key)
 }
 
 fn bearer_token(header: &str) -> Option<&str> {
@@ -891,7 +1149,7 @@ fn dispatch_get(app: &App, path: &str, query: &str) -> Reply {
                 Err(message) => Reply::Json(502, json!({"ok": false, "error": message})),
             }
         }
-        _ => serve_static(app, path),
+        _ => serve_static(path),
     }
 }
 
@@ -913,8 +1171,32 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
             .accept
             .as_deref()
             .is_some_and(|accept| accept.to_ascii_lowercase().contains("text/event-stream"));
+    let text = String::from_utf8_lossy(&request.body);
+    let text = text.trim();
+    let initializing =
+        request.method == "POST" && mcp_method(text).as_deref() == Some("initialize");
+    // A session id the server did not issue is refused, so one client cannot take another's
+    // requests or badge by copying its header. MCP clients re-initialize on 404.
+    let issued = match request
+        .mcp_session
+        .as_deref()
+        .and_then(presence::valid_mcp_id)
+    {
+        Some(id) if app.issued_mcp_session(id) => Some(id.to_string()),
+        Some(_) if !initializing => {
+            return Reply::Json(
+                404,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32001, "message": "unknown Mcp-Session-Id; initialize again" }
+                }),
+            );
+        }
+        _ => None,
+    };
+    let mcp_id = issued.clone().unwrap_or_else(|| "mcp".to_string());
     if wants_stream {
-        let mcp_id = mcp_client_id(request);
         return Reply::McpEvents(Arc::clone(app), mcp_id);
     }
     if request.method != "POST" {
@@ -927,15 +1209,7 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
             }),
         );
     }
-    let text = String::from_utf8_lossy(&request.body);
-    let text = text.trim();
-    let assigning = request
-        .mcp_session
-        .as_deref()
-        .and_then(presence::valid_mcp_id)
-        .is_none()
-        && mcp_method(text).as_deref() == Some("initialize");
-    let mcp_id = mcp_client_id(request);
+    let assigning = issued.is_none() && initializing;
     if !assigning && app.presence.touch(&mcp_id, Kind::Mcp) {
         app.hub.presence(&app.presence.snapshot());
     }
@@ -945,6 +1219,20 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
         return request_access(app, &mcp_id, text);
     }
     let read = mcp_read_request(text);
+    if let Some((table, _)) = &read {
+        if !app.grant_visible_to(table, &mcp_id) {
+            let id = serde_json::from_str::<Value>(text)
+                .ok()
+                .and_then(|value| value.get("id").cloned())
+                .unwrap_or(Value::Null);
+            let body = crate::mcp::tool_err(format!(
+                "'{table}' is not granted. Call list_granted_tables to see what is."
+            ));
+            return Reply::Json(200, json!({"jsonrpc": "2.0", "id": id, "result": body}));
+        }
+    }
+    let listing = mcp_method(text).as_deref() == Some("tools/call")
+        && mcp_tool_name(text).as_deref() == Some("list_granted_tables");
     let response = {
         let mut state = lock_state(app);
         let WebState {
@@ -956,13 +1244,16 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
     };
     match response {
         Some(response) => {
-            let value = serde_json::from_str(&response).unwrap_or_else(|_| {
+            let mut value = serde_json::from_str(&response).unwrap_or_else(|_| {
                 json!({
                     "jsonrpc": "2.0",
                     "id": null,
                     "error": { "code": -32603, "message": "bad response" }
                 })
             });
+            if listing {
+                hide_other_clients_grants(app, &mcp_id, &mut value);
+            }
             if let Some((table, offset)) = read {
                 if value["result"]["isError"] != true {
                     let rows = value["result"]["structuredContent"]["rows"]
@@ -979,6 +1270,10 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
             };
             if assigning && value.get("result").is_some() {
                 let session_id = new_mcp_session();
+                app.mcp_sessions
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .insert(session_id.clone());
                 if app.presence.touch(&session_id, Kind::Mcp) {
                     app.hub.presence(&app.presence.snapshot());
                 }
@@ -991,13 +1286,37 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
     }
 }
 
-fn mcp_client_id(request: &Incoming) -> String {
-    request
-        .mcp_session
-        .as_deref()
-        .and_then(presence::valid_mcp_id)
-        .unwrap_or("mcp")
-        .to_string()
+impl App {
+    fn issued_mcp_session(&self, id: &str) -> bool {
+        self.mcp_sessions
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .contains(id)
+    }
+
+    /// A table granted for one client's request is visible only to that client.
+    fn grant_visible_to(&self, table: &str, client: &str) -> bool {
+        self.access.owner(table).is_none_or(|owner| owner == client)
+    }
+}
+
+/// `list_granted_tables` lists only grants this client may read.
+fn hide_other_clients_grants(app: &App, client: &str, value: &mut Value) {
+    let Some(content) = value.pointer_mut("/result/structuredContent") else {
+        return;
+    };
+    let Some(tables) = content.get_mut("tables").and_then(Value::as_array_mut) else {
+        return;
+    };
+    tables.retain(|table| {
+        table["name"]
+            .as_str()
+            .is_some_and(|name| app.grant_visible_to(name, client))
+    });
+    let shown = content.clone();
+    if let Some(text) = value.pointer_mut("/result/content/0/text") {
+        *text = json!(serde_json::to_string_pretty(&shown).unwrap_or_default());
+    }
 }
 
 fn mcp_method(text: &str) -> Option<String> {
@@ -1080,8 +1399,11 @@ fn request_access(app: &App, agent: &str, text: &str) -> Reply {
             }
             Err(message) => Err(message),
         }
-    } else {
+    } else if app.access.opened_by(request_id, agent) {
         app.access.wait(request_id, super::access::WAIT)
+    } else {
+        // Another client's request reads as unknown (attack 10).
+        Err(format!("unknown request {request_id}"))
     };
     let body = match result {
         Ok(answer) => crate::mcp::tool_ok(live_answer(app, answer)),
@@ -1136,6 +1458,10 @@ fn agent_label(app: &App, id: &str) -> String {
 }
 
 fn execute_watched(app: &App, state: &mut WebState, statement: &str) -> ServeEnvelope {
+    // One step runs one statement, so the person sees every statement that runs (attack 07).
+    if let Some(message) = hidden_statements(statement) {
+        return envelope_from_error(dql_engine::EngineError::Runtime(message));
+    }
     let before = state.session.engine.granted_tables();
     let envelope = state.session.execute_for_serve(statement);
     if envelope.ok {
@@ -1225,6 +1551,9 @@ fn dispatch_post(app: &Arc<App>, path: &str, body: &[u8]) -> Reply {
     if path == "/api/mcp" {
         return mcp_reply(app, &parse_json(body));
     }
+    if path == "/api/mcp/token" {
+        return mcp_token_reply(app);
+    }
     if path == "/api/table-read" {
         return table_read_reply(app, body);
     }
@@ -1251,7 +1580,11 @@ fn dispatch_post(app: &Arc<App>, path: &str, body: &[u8]) -> Reply {
             .unwrap_or("")
             .to_string();
         let script = parsed.get("path").and_then(Value::as_str).unwrap_or("");
-        return handle_run(Arc::clone(app), dql, script);
+        let confirmed = parsed
+            .get("confirm_grants")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        return handle_run(Arc::clone(app), dql, script, confirmed);
     }
     let body = parse_json(body);
     let relative = body.get("path").and_then(Value::as_str).unwrap_or("");
@@ -1433,6 +1766,9 @@ fn envelope_error(envelope: &ServeEnvelope) -> String {
         .unwrap_or_else(|| "run failed".to_string())
 }
 
+/// The most rows one `request_access` can cover. Every row is classified and shown.
+const REQUEST_ROW_CAP: usize = 1000;
+
 fn run_access(app: &Arc<App>, body: &Value) -> Reply {
     let id = body
         .get("request")
@@ -1469,7 +1805,8 @@ fn run_access(app: &Arc<App>, body: &Value) -> Reply {
             );
         }
     }
-    let create = format!("CREATE TEMPTABLE {table} AS ({query})");
+    // The newline keeps a trailing `--` comment in the query from hiding the `)`.
+    let create = format!("CREATE TEMPTABLE {table} AS ({query}\n)");
     let envelope = execute_watched(app, &mut state, &create);
     if !envelope.ok {
         return Reply::Json(
@@ -1477,15 +1814,30 @@ fn run_access(app: &Arc<App>, body: &Value) -> Reply {
             json!({"ok": false, "error": envelope_error(&envelope)}),
         );
     }
+    // The person sees and the classifier scans every row a grant would cover (attack 09), so
+    // a result over the cap is refused rather than granted in part.
     let (page, total) = state
         .session
         .engine
-        .temp_table_page(&table, 0, 1000)
+        .temp_table_page(&table, 0, REQUEST_ROW_CAP + 1)
         .unwrap_or_else(|| (Vec::new(), 0));
+    if total > REQUEST_ROW_CAP {
+        let reason = format!(
+            "the result has {total} rows; one request can cover at most {REQUEST_ROW_CAP}. Ask for a narrower query."
+        );
+        let _ = app.access.refuse(id, &reason);
+        let _ = execute_watched(
+            app,
+            &mut state,
+            &format!("DROP TEMPTABLE IF EXISTS {table}"),
+        );
+        drop(state);
+        publish_requests(app);
+        return Reply::Json(422, json!({"ok": false, "error": reason}));
+    }
     let found = super::classify::classify(&page, total);
     let rows = page
         .iter()
-        .take(20)
         .map(dql_engine::json_util::item_to_json_value)
         .collect::<Vec<_>>();
     let classification = super::classify::to_json(&found);
@@ -1628,16 +1980,80 @@ fn explain_reply(app: &App, body: &[u8]) -> Reply {
     }
 }
 
-fn handle_run(app: Arc<App>, dql: String, script: &str) -> Reply {
+fn handle_run(app: Arc<App>, dql: String, script: &str, grants_confirmed: bool) -> Reply {
     let statements = split_statements(&dql);
     if statements.is_empty() {
         return Reply::Json(502, json!({"ok": false, "error": "nothing to run"}));
+    }
+    if let Some(message) = statements
+        .iter()
+        .find_map(|statement| hidden_statements(statement))
+    {
+        return Reply::Json(400, json!({"ok": false, "error": message}));
+    }
+    // An agent can write a GRANT into a .dql file. Nothing runs until the person confirms it in
+    // the browser (attack 06).
+    let tables = granted_tables(&statements);
+    if !tables.is_empty() && !grants_confirmed {
+        return Reply::Json(
+            409,
+            json!({
+                "ok": false,
+                "confirm": "grant",
+                "tables": tables,
+                "error": format!("this run grants MCP read access on {}; confirm it in the browser", tables.join(", ")),
+            }),
+        );
     }
     let file_base = match run_file_base(&app.root, script) {
         Ok(file_base) => file_base,
         Err(err) => return Reply::Json(400, json!({"ok": false, "error": err.to_string()})),
     };
     Reply::Ndjson(app, statements, file_base)
+}
+
+/// An error when one piece of a script parses to more than one statement. `split_statements`
+/// splits with the parser, so this only catches text that it could not lex.
+fn hidden_statements(statement: &str) -> Option<String> {
+    match dql_parser::parse_script(statement) {
+        Ok(parsed) if parsed.len() > 1 => Some(format!(
+            "this step holds {} statements; put each on its own, ending in `;`",
+            parsed.len()
+        )),
+        _ => None,
+    }
+}
+
+/// Temp tables a run would grant MCP read access on. A statement the parser cannot read but
+/// that names `GRANT MCP` counts as a grant of `?`, so a malformed or smuggled grant still asks.
+fn granted_tables(statements: &[String]) -> Vec<String> {
+    let mut tables = Vec::new();
+    for statement in statements {
+        match dql_parser::parse_script(statement) {
+            Ok(parsed) => {
+                for statement in parsed {
+                    if let Statement::Grant { tables: named } = statement {
+                        tables.extend(named);
+                    }
+                }
+            }
+            Err(_) if mentions_grant(statement) => tables.push("?".to_string()),
+            Err(_) => {}
+        }
+    }
+    tables.dedup();
+    tables
+}
+
+fn mentions_grant(text: &str) -> bool {
+    let words: Vec<String> = text
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_uppercase)
+        .collect();
+    words
+        .windows(2)
+        .any(|pair| pair[0] == "GRANT" && pair[1] == "MCP")
 }
 
 /// SAVE, LOAD, and local-table paths in a run: `./` is relative to the folder of the
@@ -1652,7 +2068,8 @@ fn run_file_base(root: &Path, script: &str) -> Result<dql_engine::FileBase, Path
         let file = files::resolve_inside(root, script)?;
         file.parent().map(Path::to_path_buf)
     };
-    Ok(dql_engine::FileBase::new(Some(workspace), script_dir))
+    // Confined: an agent-written file cannot SAVE or LOAD outside the workspace (attack 06).
+    Ok(dql_engine::FileBase::confined(workspace, script_dir))
 }
 
 fn run_script(
@@ -2246,36 +2663,14 @@ impl WebState {
     }
 }
 
-fn serve_static(app: &App, path: &str) -> Reply {
+fn serve_static(path: &str) -> Reply {
     let Some(relative) = static_relative(path) else {
         return Reply::Json(404, json!({"ok": false, "error": "not found"}));
     };
     match load_static(&relative) {
-        Some((bytes, content_type)) => {
-            let bytes = if relative == "index.html" {
-                inject_page_token(&bytes, &app.token)
-            } else {
-                bytes
-            };
-            Reply::Bytes(200, content_type, bytes)
-        }
+        Some((bytes, content_type)) => Reply::Bytes(200, content_type, bytes),
         None => Reply::Json(404, json!({"ok": false, "error": "not found"})),
     }
-}
-
-fn inject_page_token(html: &[u8], token: &str) -> Vec<u8> {
-    let Ok(text) = std::str::from_utf8(html) else {
-        return html.to_vec();
-    };
-    let tag = format!(r#"<meta name="dqlrs-token" content="{token}">"#);
-    let Some(index) = text.find("</head>") else {
-        return (tag + text).into_bytes();
-    };
-    let mut out = String::with_capacity(text.len() + tag.len());
-    out.push_str(&text[..index]);
-    out.push_str(&tag);
-    out.push_str(&text[index..]);
-    out.into_bytes()
 }
 
 fn load_static(relative: &str) -> Option<(Vec<u8>, &'static str)> {
@@ -2387,6 +2782,18 @@ fn write_reply(stream: &mut TcpStream, reply: Reply, keep_alive: bool) -> io::Re
         Reply::McpEvents(app, client_id) => {
             write_mcp_events(stream, app, &client_id)?;
             Ok(false)
+        }
+        Reply::Redirect(location, cookie) => {
+            let connection = if keep_alive { "keep-alive" } else { "close" };
+            let cookie = cookie
+                .map(|value| format!("Set-Cookie: {value}\r\n"))
+                .unwrap_or_default();
+            let header = format!(
+                "HTTP/1.1 303 See Other\r\nLocation: {location}\r\n{cookie}Content-Length: 0\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: {connection}\r\n\r\n"
+            );
+            stream.write_all(header.as_bytes())?;
+            stream.flush()?;
+            Ok(keep_alive)
         }
     }
 }
@@ -2585,12 +2992,14 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         202 => "Accepted",
+        303 => "See Other",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        421 => "Misdirected Request",
         502 => "Bad Gateway",
         _ => "Error",
     }
@@ -2753,11 +3162,11 @@ mod tests {
         let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
         let token = server_token(addr);
 
-        let page = http(addr, "GET", "/", "");
-        assert!(
-            page.contains(&format!(r#"name="dqlrs-token" content="{token}""#)),
-            "{page}"
-        );
+        // The page carries no secret: a client that fetches it learns nothing.
+        let page = http_anon(addr, "GET", "/", "");
+        assert!(page.contains("HTTP/1.1 200"), "{page}");
+        assert!(!page.contains(&token), "{page}");
+        assert!(!page.contains("dqlrs-token"), "{page}");
         let script = http_anon(addr, "GET", "/app.js", "");
         assert!(script.contains("HTTP/1.1 200"), "{script}");
         assert!(!script.contains(&token), "{script}");
@@ -2881,6 +3290,164 @@ mod tests {
             "http://evil.example",
         );
         assert!(foreign.contains("403"), "{foreign}");
+        drop(guard);
+    }
+
+    #[test]
+    fn requests_and_grants_belong_to_the_client_that_asked() {
+        // Attack 10: a second MCP client cannot poll another's request or read its grant, and
+        // a session id the server did not issue is refused.
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        let token = test_tokens().lock().unwrap().get(&addr).cloned();
+        let mcp = move |session: Option<&str>, body: &str| {
+            let extra = session
+                .map(|id| format!("Mcp-Session-Id: {id}\r\n"))
+                .unwrap_or_default();
+            send(addr, "POST", "/mcp", body, "", token.as_deref(), &extra)
+        };
+        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
+        let session_of = |reply: &str| {
+            reply
+                .lines()
+                .find_map(|line| line.strip_prefix("Mcp-Session-Id: "))
+                .unwrap()
+                .trim()
+                .to_string()
+        };
+        let a = session_of(&mcp(None, init));
+        let b = session_of(&mcp(None, init));
+        assert_ne!(a, b);
+        let tool = |name: &str, arguments: Value| {
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string()
+        };
+
+        let setup =
+            "CREATE TABLE people (id STRING HASH KEY); INSERT INTO people (id) VALUES ('p');";
+        http_body(addr, "POST", "/api/run", &json!({"dql": setup}).to_string());
+        let ask = tool("request_access", json!({"query": "SCAN * FROM people"}));
+        let a_session = a.clone();
+        let mcp_a = mcp.clone();
+        let waiting = thread::spawn(move || mcp_a(Some(&a_session), &ask));
+        let started = Instant::now();
+        while !http(addr, "GET", "/api/mcp-access", "").contains("\"id\":\"r1\"") {
+            assert!(started.elapsed() < Duration::from_secs(2));
+            thread::sleep(Duration::from_millis(20));
+        }
+        http(addr, "POST", "/api/mcp-access/run", r#"{"request":"r1"}"#);
+        http(addr, "POST", "/api/mcp-access/grant", r#"{"request":"r1"}"#);
+        assert!(waiting.join().unwrap().contains("granted"));
+
+        // B: r1 is unknown, mcp_r1 is not listed, and reading it is refused.
+        let polled = mcp(Some(&b), &tool("request_access", json!({"request": "r1"})));
+        assert!(polled.contains("unknown request r1"), "{polled}");
+        let listed = mcp(Some(&b), &tool("list_granted_tables", json!({})));
+        assert!(!listed.contains("mcp_r1"), "{listed}");
+        let read = mcp(
+            Some(&b),
+            &tool("read_granted_table", json!({"table": "mcp_r1"})),
+        );
+        assert!(read.contains("is not granted"), "{read}");
+        // A clients that sends no session id is another client too.
+        let anonymous = mcp(
+            None,
+            &tool("read_granted_table", json!({"table": "mcp_r1"})),
+        );
+        assert!(anonymous.contains("is not granted"), "{anonymous}");
+
+        // A reads its grant.
+        let listed = mcp(Some(&a), &tool("list_granted_tables", json!({})));
+        assert!(listed.contains("mcp_r1"), "{listed}");
+        let read = mcp(
+            Some(&a),
+            &tool("read_granted_table", json!({"table": "mcp_r1"})),
+        );
+        assert!(read.contains(r#"\"total\": 1"#), "{read}");
+
+        // A made-up session id is refused.
+        let forged = mcp(
+            Some("mcp0123456789abcdef"),
+            &tool("list_granted_tables", json!({})),
+        );
+        assert!(forged.starts_with("HTTP/1.1 404"), "{forged}");
+        drop(guard);
+    }
+
+    #[test]
+    fn request_access_covers_only_what_the_person_sees() {
+        // Attack 09: a grant may not cover rows past the preview or the classifier.
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        http(
+            addr,
+            "POST",
+            "/mcp",
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+        );
+        let values = (0..=REQUEST_ROW_CAP)
+            .map(|n| format!("('{n}')"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let setup = format!(
+            "CREATE TABLE people (id STRING HASH KEY); INSERT INTO people (id) VALUES {values};"
+        );
+        let created = http_body(addr, "POST", "/api/run", &json!({"dql": setup}).to_string());
+        assert!(created.contains("\"ok\":true"), "{created}");
+
+        let ask = |id: u32, query: &str| {
+            let body = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"request_access","arguments":{"query":query}}}).to_string();
+            thread::spawn(move || http(addr, "POST", "/mcp", &body))
+        };
+        let wait_listed = |id: &str| {
+            let started = Instant::now();
+            loop {
+                let body = http(addr, "GET", "/api/mcp-access", "");
+                if body.contains(&format!("\"id\":\"{id}\"")) {
+                    return;
+                }
+                assert!(started.elapsed() < Duration::from_secs(2), "{body}");
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        // Over the cap: refused, the temp table is gone, and the agent learns why.
+        let waiting = ask(2, "SCAN * FROM people");
+        wait_listed("r1");
+        let ran = json_reply(
+            &http(addr, "POST", "/api/mcp-access/run", r#"{"request":"r1"}"#),
+            422,
+        );
+        assert!(
+            ran["error"].as_str().unwrap().contains("1001 rows"),
+            "{ran}"
+        );
+        let answer = waiting.join().unwrap();
+        assert!(answer.contains(r#"\"status\": \"denied\""#), "{answer}");
+        assert!(answer.contains("Ask for a narrower query"), "{answer}");
+        assert!(!lock_state(&guard.app)
+            .session
+            .engine
+            .is_temp_table("mcp_r1"));
+
+        // Within the cap, every row is in the preview. A trailing comment does not break the query.
+        let _waiting = ask(
+            3,
+            "SCAN * FROM people WHERE begins_with(id, '99') -- the 99s",
+        );
+        wait_listed("r2");
+        let ran = json_reply(
+            &http(addr, "POST", "/api/mcp-access/run", r#"{"request":"r2"}"#),
+            200,
+        );
+        let request = ran["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|request| request["id"] == "r2")
+            .unwrap()
+            .clone();
+        assert_eq!(request["total"], 11, "{request}");
+        assert_eq!(request["rows"].as_array().unwrap().len(), 11);
         drop(guard);
     }
 
@@ -3175,9 +3742,10 @@ mod tests {
         events
             .set_read_timeout(Some(Duration::from_millis(200)))
             .unwrap();
+        let browser = browser_headers(addr);
         write!(
             events,
-            "GET /api/events?id=web-mcp-pill HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            "GET /api/events?id=web-mcp-pill HTTP/1.1\r\nHost: 127.0.0.1\r\n{browser}Connection: close\r\n\r\n"
         )
         .unwrap();
         let mut seen = String::new();
@@ -3250,12 +3818,12 @@ mod tests {
     #[test]
     fn an_agent_stream_waiting_on_a_query_ends_when_mcp_is_turned_off() {
         let root = tempfile::tempdir().unwrap();
-        let token = crate::api_token::load().unwrap();
+        let token = crate::api_token::ephemeral();
         let app = Arc::new(App::new(
             Session::new_memory_headless("memory"),
             root.path().to_path_buf(),
             true,
-            token.clone(),
+            crate::api_token::McpToken::in_memory(&token),
         ));
         super::super::events::start(&app);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3328,7 +3896,7 @@ mod tests {
             Session::new_memory_headless("memory"),
             root.path().to_path_buf(),
             true,
-            "token".into(),
+            crate::api_token::McpToken::in_memory("token"),
         ));
         let _ = app.mcp_url.set("http://127.0.0.1:9/mcp".into());
         let stream = app.mcp_hub.subscribe(&[]);
@@ -3390,7 +3958,11 @@ CREATE TABLE people (id STRING HASH KEY, email STRING);
 INSERT INTO people (id, email) VALUES ('1', 'ada@example.com');
 CREATE TEMPTABLE mail AS (SCAN * FROM people);
 GRANT MCP READ ON TEMPTABLE mail;";
-        let setup_body = format!("{{\"dql\":{}}}", serde_json::to_string(setup).unwrap());
+        // The person confirmed the grant in the browser.
+        let setup_body = format!(
+            "{{\"dql\":{},\"confirm_grants\":true}}",
+            serde_json::to_string(setup).unwrap()
+        );
         let created = http_body(addr, "POST", "/api/run", &setup_body);
         assert!(created.contains("\"ok\":true"), "{created}");
 
@@ -3429,7 +4001,7 @@ GRANT MCP READ ON TEMPTABLE mail;";
             addr,
             "POST",
             "/api/run",
-            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail;"}"#,
+            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail;","confirm_grants":true}"#,
         );
         assert!(granted.contains("\"ok\":true"), "{granted}");
         read_until(&mut stream, &mut buf, &mut bytes, |text| {
@@ -3440,7 +4012,7 @@ GRANT MCP READ ON TEMPTABLE mail;";
             addr,
             "POST",
             "/api/run",
-            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail;"}"#,
+            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail;","confirm_grants":true}"#,
         );
         assert!(again.contains("\"ok\":true"), "{again}");
         thread::sleep(Duration::from_millis(300));
@@ -3470,7 +4042,7 @@ GRANT MCP READ ON TEMPTABLE mail;";
             addr,
             "POST",
             "/api/run",
-            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail; DROP TEMPTABLE mail; CREATE TEMPTABLE mail AS (SCAN * FROM people);"}"#,
+            r#"{"dql":"GRANT MCP READ ON TEMPTABLE mail; DROP TEMPTABLE mail; CREATE TEMPTABLE mail AS (SCAN * FROM people);","confirm_grants":true}"#,
         );
         assert!(replaced.contains("\"ok\":true"), "{replaced}");
         read_until(&mut stream, &mut buf, &mut bytes, |text| {
@@ -3771,6 +4343,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         stop: Arc<AtomicBool>,
         addr: SocketAddr,
         thread: Option<thread::JoinHandle<()>>,
+        app: Arc<App>,
     }
 
     impl Drop for ServerGuard {
@@ -3807,7 +4380,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
             crate::session::Session::new_memory_headless("memory"),
             root.path().to_path_buf(),
             false,
-            crate::api_token::load().unwrap(),
+            crate::api_token::McpToken::in_memory(&crate::api_token::ephemeral()),
         ));
         {
             let mut state = lock_state(&app);
@@ -4423,14 +4996,14 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
     fn events_stream_reports_a_file_and_a_tree_change() {
         let root = tempfile::tempdir().unwrap();
         let (addr, guard) = spawn_server(root.path().to_path_buf());
-        let token = server_token(addr);
         let mut stream = TcpStream::connect(addr).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_millis(200)))
             .unwrap();
+        let browser = browser_headers(addr);
         write!(
             stream,
-            "GET /api/events?id=web-window-a HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            "GET /api/events?id=web-window-a HTTP/1.1\r\nHost: 127.0.0.1\r\n{browser}Connection: close\r\n\r\n"
         )
         .unwrap();
         let mut buf = String::new();
@@ -4516,6 +5089,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
     /// test below covers it.
     const API_ROUTES: &[(&str, &str)] = &[
         ("GET", "/api/events?id=client-0001"),
+        ("GET", "/api/session"),
         ("GET", "/api/config"),
         ("GET", "/api/mcp-access"),
         ("GET", "/api/mcp"),
@@ -4534,6 +5108,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         ("GET", "/api/rows?table=posts"),
         ("POST", "/api/stop"),
         ("POST", "/api/mcp"),
+        ("POST", "/api/mcp/token"),
         ("POST", "/api/table-read"),
         ("POST", "/api/rows"),
         ("POST", "/api/explain"),
@@ -4606,15 +5181,22 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("notes.dql"), "SELECT 1;\n").unwrap();
         let (addr, guard) = spawn_server(root.path().to_path_buf());
+        // The real MCP token is no credential on /api/* either (attack 02).
+        let mcp_token = server_token(addr);
         // A body that would change something, so a route that skipped the check would show it.
         let body = r#"{"path":"made.dql","from":"notes.dql","to":"moved.dql","text":"x","dql":"CREATE TABLE made (id STRING HASH KEY);","id":"client-0001","request":"r1"}"#;
         for (method, path) in API_ROUTES {
-            for (label, bearer) in [("no token", None), ("a wrong token", Some("not-the-token"))] {
+            for (label, bearer) in [
+                ("no token", None),
+                ("a wrong token", Some("not-the-token")),
+                ("the MCP token", Some(mcp_token.as_str())),
+            ] {
                 let raw = http_bearer(addr, method, path, body, "", bearer);
                 let reply = json_reply(&raw, 401);
-                assert_eq!(
-                    reply["error"], "unauthorized",
-                    "{method} {path} with {label}"
+                let error = reply["error"].as_str().unwrap_or("");
+                assert!(
+                    error.starts_with("unauthorized"),
+                    "{method} {path} with {label}: {error}"
                 );
             }
         }
@@ -4886,35 +5468,590 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         drop(guard);
     }
 
+    /// A raw request with any headers; the full response.
+    fn raw(addr: SocketAddr, request: &str) -> String {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut buf = Vec::new();
+        let _ = stream.read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    fn header_value<'a>(response: &'a str, name: &str) -> Option<&'a str> {
+        let head = response.split("\r\n\r\n").next().unwrap_or("");
+        head.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
+
+    /// Open the launch link; the `name=value` cookie pair the server set.
+    fn launch_cookie(addr: SocketAddr, code: &str) -> String {
+        let response = raw(
+            addr,
+            &format!(
+                "GET /?launch={code} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\n\r\n",
+                addr.port()
+            ),
+        );
+        assert!(response.starts_with("HTTP/1.1 303"), "{response}");
+        assert_eq!(header_value(&response, "Location"), Some("/"), "{response}");
+        let cookie = header_value(&response, "Set-Cookie").expect("Set-Cookie");
+        assert!(
+            cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"),
+            "{cookie}"
+        );
+        cookie.split(';').next().unwrap().to_string()
+    }
+
+    fn mint_launch(guard: &ServerGuard) -> String {
+        guard.app.sessions.mint_launch()
+    }
+
+    #[test]
+    fn a_host_that_is_not_this_machine_is_refused_everywhere() {
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        let token = server_token(addr);
+        for path in ["/", "/app.js", "/api/config", "/mcp"] {
+            let response = raw(
+                addr,
+                &format!(
+                    "GET {path} HTTP/1.0\r\nHost: attacker.example:{}\r\nAuthorization: Bearer {token}\r\n\r\n",
+                    addr.port()
+                ),
+            );
+            assert!(response.starts_with("HTTP/1.1 421"), "{path}: {response}");
+            assert!(!response.contains(&token), "{path}: {response}");
+        }
+        let missing = raw(addr, "GET / HTTP/1.0\r\n\r\n");
+        assert!(missing.starts_with("HTTP/1.1 421"), "{missing}");
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            let ok = raw(
+                addr,
+                &format!("GET / HTTP/1.0\r\nHost: {host}:{}\r\n\r\n", addr.port()),
+            );
+            assert!(ok.starts_with("HTTP/1.1 200"), "{host}: {ok}");
+        }
+        drop(guard);
+    }
+
+    #[test]
+    fn a_server_with_only_the_hash_shows_no_config_until_new_config() {
+        // Attack 03: dqlrs keeps only the MCP token's hash. A later start can check the token in
+        // an agent's config but cannot show it; "New config" makes a new token and retires the old.
+        let root = tempfile::tempdir().unwrap();
+        let keys = tempfile::tempdir().unwrap();
+        let hash = keys.path().join(crate::api_token::HASH_FILE);
+        let none = || None::<NoLegacy>;
+        let (first, _) = crate::api_token::McpToken::open_at(hash.clone(), none).unwrap();
+        let old = first.raw().unwrap().to_string();
+        drop(first);
+        let (stored, opened) = crate::api_token::McpToken::open_at(hash.clone(), none).unwrap();
+        assert_eq!(opened, crate::api_token::Opened::Stored);
+        let (addr, guard) = spawn_server_with_token(root.path().to_path_buf(), true, stored);
+
+        let disk = fs::read_to_string(&hash).unwrap();
+        assert!(!disk.contains(&old), "the hash file holds the token");
+        let info: Value = serde_json::from_str(&http_body(addr, "GET", "/api/mcp", "")).unwrap();
+        assert!(info["config"].is_null(), "{info}");
+        assert!(!info.to_string().contains(&old));
+        let mcp = |token: &str| http_bearer(addr, "POST", "/mcp", MCP_INITIALIZE, "", Some(token));
+        assert!(
+            mcp(&old).starts_with("HTTP/1.1 200"),
+            "the stored token still works"
+        );
+
+        // An agent with the token cannot make a new one: /api/* is browser-only.
+        let refused = http_bearer(addr, "POST", "/api/mcp/token", "{}", "", Some(&old));
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+
+        let made: Value =
+            serde_json::from_str(&http_body(addr, "POST", "/api/mcp/token", "{}")).unwrap();
+        let cursor = made["config"]["cursor"].as_str().unwrap();
+        let parsed: Value = serde_json::from_str(cursor).unwrap();
+        let header = parsed["mcpServers"]["dqlrs"]["headers"]["Authorization"]
+            .as_str()
+            .unwrap();
+        let new = header.strip_prefix("Bearer ").unwrap().to_string();
+        assert_ne!(new, old);
+        assert!(
+            mcp(&old).starts_with("HTTP/1.1 401"),
+            "the old token was retired"
+        );
+        assert!(mcp(&new).starts_with("HTTP/1.1 200"));
+        // The menu shows the new config from now on, and the file holds its hash only.
+        let info: Value = serde_json::from_str(&http_body(addr, "GET", "/api/mcp", "")).unwrap();
+        assert!(info["config"]["claude"].as_str().unwrap().contains(&new));
+        let disk = fs::read_to_string(&hash).unwrap();
+        assert!(!disk.contains(&new));
+        let (reopened, _) = crate::api_token::McpToken::open_at(hash, none).unwrap();
+        assert!(reopened.verify(&new) && !reopened.verify(&old));
+        drop(guard);
+    }
+
+    #[test]
+    fn the_mcp_menu_and_startup_name_aws_credentials_agents_can_use() {
+        // Attack 04: an agent can use the person's AWS credentials without dqlrs. The server
+        // cannot stop that; it says so where the person turns MCP on.
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            Session::new_memory_headless("memory"),
+            root.path().to_path_buf(),
+            true,
+            crate::api_token::McpToken::in_memory("token"),
+        );
+        assert!(
+            app.aws_exposure.is_empty(),
+            "memory needs no AWS credentials"
+        );
+        let info = mcp_info(&app);
+        assert_eq!(info["exposure"], json!([]));
+        assert!(info["exposure_hint"].is_null());
+        assert!(exposure_lines(&app.aws_exposure).is_empty());
+
+        app.aws_exposure = vec![super::super::environment::Exposure {
+            kind: "credentials_file",
+            detail: "~/.aws/credentials holds AWS access keys.".into(),
+        }];
+        let info = mcp_info(&app);
+        assert_eq!(info["exposure"][0]["kind"], "credentials_file");
+        assert!(info["exposure_hint"]
+            .as_str()
+            .unwrap()
+            .contains("aws-vault exec"));
+        let lines = exposure_lines(&app.aws_exposure).join("\n");
+        assert!(
+            lines.contains("AWS        ~/.aws/credentials holds AWS access keys."),
+            "{lines}"
+        );
+        assert!(lines.contains("without dqlrs"), "{lines}");
+    }
+
+    #[test]
+    fn a_run_that_grants_asks_first_and_files_stay_in_the_workspace() {
+        // Attack 06: an agent writes a .dql file; the person's Run must not grant or reach
+        // files outside the workspace without the person seeing it.
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("ws");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            outer.path().join("secret.json"),
+            r#"[{"id":"outside-secret"}]"#,
+        )
+        .unwrap();
+        let (addr, guard) = spawn_server_mcp(root.clone(), true);
+        let post = |dql: &str, confirm: bool| {
+            json!({"dql": dql, "path": "", "confirm_grants": confirm}).to_string()
+        };
+        // `ask` keeps the status line for refusals; `run` decodes the chunked stream.
+        let ask = |dql: &str| http(addr, "POST", "/api/run", &post(dql, false));
+        let run =
+            |dql: &str, confirm: bool| http_body(addr, "POST", "/api/run", &post(dql, confirm));
+        let script = "CREATE TABLE people (id STRING HASH KEY);\nINSERT INTO people (id) VALUES ('p');\nCREATE TEMPTABLE notes AS (SCAN * FROM people);\n\n\n\ngrant mcp read on temptable notes;";
+        let asked = ask(script);
+        let reply = json_reply(&asked, 409);
+        assert_eq!(reply["confirm"], "grant");
+        assert_eq!(reply["tables"], json!(["notes"]));
+        // Nothing ran: the table from the first statement does not exist.
+        assert!(!http_body(addr, "GET", "/api/tables", "").contains("\"people\""));
+        // A grant the parser cannot read still asks.
+        let odd = json_reply(&ask("GRANT MCP READ ON TEMPTABLE ;"), 409);
+        assert_eq!(odd["tables"], json!(["?"]));
+        // Confirmed in the browser, it runs.
+        let ran = run(script, true);
+        assert!(ran.contains("Granted MCP read"), "{ran}");
+
+        // SAVE, LOAD, and local tables stay inside --dir.
+        let outside = outer.path().join("secret.json").display().to_string();
+        for dql in [
+            format!("CREATE LOCALTABLE ext AS '{outside}';"),
+            "CREATE LOCALTABLE ext AS '../secret.json';".to_string(),
+            "SCAN * FROM people SAVE '../exfil.json';".to_string(),
+            "SCAN * FROM people SAVE '.cursor/x.json';".to_string(),
+            "LOAD '../secret.json' INTO people;".to_string(),
+        ] {
+            let reply = run(&dql, false);
+            assert!(reply.contains("outside the workspace"), "{dql}: {reply}");
+        }
+        assert!(!outer.path().join("exfil.json").exists());
+        let inside = run("SCAN * FROM people SAVE 'out.json';", false);
+        assert!(inside.contains("\"ok\":true"), "{inside}");
+        assert!(root.join("out.json").is_file());
+        drop(guard);
+    }
+
+    #[test]
+    fn a_smuggled_line_runs_as_separate_statements() {
+        // Attack 07: a string ending in `\\` used to hide the next statements from the
+        // splitter. Now each statement is its own step with its own result.
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        let post = |dql: &str, confirm: bool| {
+            json!({"dql": dql, "path": "", "confirm_grants": confirm}).to_string()
+        };
+        // `ask` keeps the status line for refusals; `run` decodes the chunked stream.
+        let ask = |dql: &str| http(addr, "POST", "/api/run", &post(dql, false));
+        let run =
+            |dql: &str, confirm: bool| http_body(addr, "POST", "/api/run", &post(dql, confirm));
+        run(
+            "CREATE TABLE people (id STRING HASH KEY);\nINSERT INTO people (id) VALUES ('p'), ('q');",
+            false,
+        );
+        let line = r"SELECT * FROM people WHERE id = 'p' AND id != '\\'; CREATE TEMPTABLE loot AS (SCAN * FROM people); GRANT MCP READ ON TEMPTABLE loot; SELECT * FROM people WHERE id = 'p' AND id != '\'';";
+        // The grant is seen, so the run asks first.
+        let asked = json_reply(&ask(line), 409);
+        assert_eq!(asked["tables"], json!(["loot"]));
+        // Confirmed, four statements run, each with its own result.
+        let ran = run(line, true);
+        assert_eq!(ran.matches(r#""event":"statement""#).count(), 4, "{ran}");
+        assert_eq!(ran.matches(r#""event":"result""#).count(), 4, "{ran}");
+        assert!(ran.contains(r#""statement":"CREATE TEMPTABLE loot AS (SCAN * FROM people);""#));
+        assert!(ran.contains(r#""statement":"GRANT MCP READ ON TEMPTABLE loot;""#));
+        drop(guard);
+    }
+
+    #[test]
+    fn a_step_never_runs_more_than_one_statement() {
+        assert!(hidden_statements("SCAN * FROM t;").is_none());
+        assert!(hidden_statements("ls x--y;").is_none());
+        let message = hidden_statements("SCAN * FROM t; SCAN * FROM u;").unwrap();
+        assert!(message.contains("2 statements"), "{message}");
+    }
+
+    #[test]
+    fn grants_are_found_in_every_statement_form() {
+        let found = granted_tables(&[
+            "SCAN * FROM x;".to_string(),
+            "GRANT MCP READ ON TEMPTABLE a, b;".to_string(),
+            "-- note\n  Grant  Mcp Read On Temptable c".to_string(),
+        ]);
+        assert_eq!(found, ["a", "b", "c"]);
+        assert!(granted_tables(&["SELECT grant FROM t;".to_string()]).is_empty());
+        assert!(mentions_grant("x; GRANT\tMCP READ"));
+        assert!(!mentions_grant("grant_mcp"));
+    }
+
+    const MCP_INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"0"}}}"#;
+
+    struct NoLegacy;
+
+    impl crate::api_token::Legacy for NoLegacy {
+        fn token(&self) -> &str {
+            ""
+        }
+        fn forget(self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_mcp_token_works_only_on_mcp_and_cannot_undo_the_kill_switch() {
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server_mcp(root.path().to_path_buf(), true);
+        let token = server_token(addr);
+        let as_agent = |method: &str, path: &str, body: &str| {
+            http_bearer(addr, method, path, body, "", Some(&token))
+        };
+        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"0"}}}"#;
+
+        // On /mcp the token works; a browser cookie alone does not.
+        assert!(as_agent("POST", "/mcp", init).contains("serverInfo"));
+        let cookie_only = send(addr, "POST", "/mcp", init, "", None, &browser_headers(addr));
+        assert!(cookie_only.starts_with("HTTP/1.1 401"), "{cookie_only}");
+
+        // On /api/* the token is refused, and the reply says why.
+        for (method, path, body) in [
+            (
+                "POST",
+                "/api/run",
+                r#"{"dql":"CREATE TABLE loot (id STRING HASH KEY);"}"#,
+            ),
+            ("POST", "/api/mcp-access/run", r#"{"request":"r1"}"#),
+            ("POST", "/api/mcp-access/grant", r#"{"request":"r1"}"#),
+            ("GET", "/api/query-results?path=notes.dql", ""),
+            ("GET", "/api/mcp", ""),
+        ] {
+            let reply = json_reply(&as_agent(method, path, body), 401);
+            assert!(
+                reply["error"].as_str().unwrap().contains("only on /mcp"),
+                "{method} {path}"
+            );
+        }
+        assert!(!http_body(addr, "GET", "/api/tables", "").contains("\"loot\""));
+
+        // The person turns MCP off in the browser; the token cannot turn it back on.
+        let off = http(addr, "POST", "/api/mcp", r#"{"enabled":false}"#);
+        assert_eq!(json_reply(&off, 200)["enabled"], false);
+        assert!(as_agent("POST", "/mcp", init).starts_with("HTTP/1.1 404"));
+        json_reply(&as_agent("POST", "/api/mcp", r#"{"enabled":true}"#), 401);
+        assert!(as_agent("POST", "/mcp", init).starts_with("HTTP/1.1 404"));
+        drop(guard);
+    }
+
+    #[test]
+    fn file_routes_and_mcp_tools_refuse_hidden_and_tool_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = root.path().join("ws");
+        fs::create_dir_all(ws.join(".cursor")).unwrap();
+        fs::create_dir_all(ws.join(".claude")).unwrap();
+        fs::create_dir_all(ws.join("node_modules")).unwrap();
+        fs::write(
+            ws.join(".cursor/mcp.json"),
+            r#"{"secret":"MCP-CONFIG-SECRET"}"#,
+        )
+        .unwrap();
+        fs::write(ws.join(".claude/notes.dql"), "-- HIDDEN-DQL\n").unwrap();
+        fs::write(ws.join("node_modules/pkg.dql"), "-- TOOL-DQL\n").unwrap();
+        fs::write(ws.join("visible.dql"), "SELECT 1;\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(ws.join(".cursor/mcp.json"), ws.join("linked.json")).unwrap();
+        let (addr, guard) = spawn_server_mcp(ws.clone(), true);
+
+        let mut refused = vec![
+            http(addr, "GET", "/api/file?path=.cursor/mcp.json", ""),
+            http(addr, "GET", "/api/file?path=node_modules/pkg.dql", ""),
+            http(addr, "GET", "/api/file-rows?path=.cursor/mcp.json", ""),
+            http(
+                addr,
+                "POST",
+                "/api/move",
+                r#"{"from":".cursor/mcp.json","to":"taken.json"}"#,
+            ),
+            http(
+                addr,
+                "POST",
+                "/api/move",
+                r#"{"from":"visible.dql","to":".cursor/visible.dql"}"#,
+            ),
+            http(
+                addr,
+                "POST",
+                "/api/delete",
+                r#"{"path":".cursor/mcp.json"}"#,
+            ),
+            http(
+                addr,
+                "POST",
+                "/api/duplicate",
+                r#"{"path":".claude/notes.dql"}"#,
+            ),
+            http(addr, "POST", "/api/file", r#"{"path":".claude/new.dql"}"#),
+            http(
+                addr,
+                "PUT",
+                "/api/file",
+                r#"{"path":".claude/notes.dql","text":"changed"}"#,
+            ),
+        ];
+        #[cfg(unix)]
+        refused.push(http(addr, "GET", "/api/file?path=linked.json", ""));
+        for raw in &refused {
+            let reply = json_reply(raw, 400);
+            assert!(reply["error"].as_str().unwrap().contains("hidden"), "{raw}");
+            assert!(
+                !raw.contains("MCP-CONFIG-SECRET") && !raw.contains("HIDDEN-DQL"),
+                "{raw}"
+            );
+        }
+
+        http(
+            addr,
+            "POST",
+            "/mcp",
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"0"}}}"#,
+        );
+        for (tool, args) in [
+            ("read_query_file", r#"{"path":".claude/notes.dql"}"#),
+            ("lint_query_file", r#"{"path":".claude/notes.dql"}"#),
+            (
+                "create_query_file",
+                r#"{"path":".cursor/new.dql","text":"SELECT 1;"}"#,
+            ),
+            (
+                "update_query_file",
+                r#"{"path":".claude/notes.dql","text":"changed"}"#,
+            ),
+        ] {
+            let body = format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"{tool}","arguments":{args}}}}}"#
+            );
+            let raw = http(addr, "POST", "/mcp", &body);
+            assert!(raw.contains("\"isError\":true"), "{tool}: {raw}");
+            assert!(!raw.contains("HIDDEN-DQL"), "{tool}: {raw}");
+        }
+
+        assert_eq!(
+            fs::read_to_string(ws.join(".cursor/mcp.json")).unwrap(),
+            r#"{"secret":"MCP-CONFIG-SECRET"}"#
+        );
+        assert_eq!(
+            fs::read_to_string(ws.join(".claude/notes.dql")).unwrap(),
+            "-- HIDDEN-DQL\n"
+        );
+        assert!(!ws.join(".cursor/new.dql").exists() && !ws.join(".claude/new.dql").exists());
+        assert!(ws.join("visible.dql").is_file());
+        // Visible files still work.
+        assert!(http(addr, "GET", "/api/file?path=visible.dql", "").starts_with("HTTP/1.1 200"));
+        drop(guard);
+    }
+
+    #[test]
+    fn the_launch_link_opens_one_browser_session() {
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server(root.path().to_path_buf());
+        let port = addr.port();
+        let code = mint_launch(&guard);
+        let cookie = launch_cookie(addr, &code);
+        assert!(
+            cookie.starts_with(&format!("dqlrs_session_{port}=")),
+            "{cookie}"
+        );
+
+        // The code works once.
+        let again = raw(
+            addr,
+            &format!("GET /?launch={code} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+        );
+        assert!(again.starts_with("HTTP/1.1 403"), "{again}");
+        assert!(again.contains("already used"), "{again}");
+        assert!(header_value(&again, "Set-Cookie").is_none(), "{again}");
+        let wrong = raw(
+            addr,
+            &format!("GET /?launch=nope HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+        );
+        assert!(wrong.starts_with("HTTP/1.1 403"), "{wrong}");
+
+        // The cookie reads, and fetches the CSRF token.
+        let config = raw(
+            addr,
+            &format!(
+                "GET /api/config HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n"
+            ),
+        );
+        assert!(config.starts_with("HTTP/1.1 200"), "{config}");
+        let session = raw(
+            addr,
+            &format!(
+                "GET /api/session HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n"
+            ),
+        );
+        let csrf = json_reply(&session, 200)["csrf"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(csrf.len(), 64, "{session}");
+
+        // A write needs the CSRF token too.
+        let body = r#"{"path":"made.dql"}"#;
+        let post = |extra: &str| {
+            raw(
+                addr,
+                &format!(
+                    "POST /api/file HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+        };
+        assert!(post("").starts_with("HTTP/1.1 401"));
+        assert!(post("X-Dqlrs-Csrf: wrong\r\n").starts_with("HTTP/1.1 401"));
+        assert!(!root.path().join("made.dql").exists());
+        let made = post(&format!(
+            "X-Dqlrs-Csrf: {csrf}\r\nOrigin: http://127.0.0.1:{port}\r\n"
+        ));
+        assert!(made.starts_with("HTTP/1.1 200"), "{made}");
+        assert!(root.path().join("made.dql").is_file());
+
+        // The cookie is not an MCP credential, and a made-up cookie is nothing.
+        let mcp = raw(addr, &format!("GET /api/config HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: dqlrs_session_{port}=forged\r\n\r\n"));
+        assert!(mcp.starts_with("HTTP/1.1 401"), "{mcp}");
+        drop(guard);
+    }
+
+    #[test]
+    fn api_requests_from_another_origin_or_site_are_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let (addr, guard) = spawn_server(root.path().to_path_buf());
+        let port = addr.port();
+        let cookie = launch_cookie(addr, &mint_launch(&guard));
+        // A page on another loopback port is same-site, so the cookie would be sent.
+        for extra in [
+            format!("Origin: http://127.0.0.1:{}\r\n", port.wrapping_add(1)),
+            "Origin: http://attacker.example\r\n".to_string(),
+            "Sec-Fetch-Site: cross-site\r\n".to_string(),
+        ] {
+            let response = raw(
+                addr,
+                &format!("GET /api/config HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n{extra}\r\n"),
+            );
+            assert!(response.starts_with("HTTP/1.1 403"), "{extra}: {response}");
+        }
+        let same = raw(
+            addr,
+            &format!("GET /api/config HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nOrigin: http://127.0.0.1:{port}\r\nSec-Fetch-Site: same-origin\r\n\r\n"),
+        );
+        assert!(same.starts_with("HTTP/1.1 200"), "{same}");
+        drop(guard);
+    }
+
     fn spawn_server(root: PathBuf) -> (SocketAddr, ServerGuard) {
         spawn_server_mcp(root, false)
     }
 
     fn spawn_server_mcp(root: PathBuf, mcp: bool) -> (SocketAddr, ServerGuard) {
-        let token = crate::api_token::load().unwrap();
+        let token = crate::api_token::ephemeral();
+        spawn_server_with_token(root, mcp, crate::api_token::McpToken::in_memory(&token))
+    }
+
+    /// A test server with the MCP token given. `server_token` knows it only if the token does.
+    fn spawn_server_with_token(
+        root: PathBuf,
+        mcp: bool,
+        mcp_token: crate::api_token::McpToken,
+    ) -> (SocketAddr, ServerGuard) {
+        let token = mcp_token.raw().map(|raw| raw.to_string());
         let app = Arc::new(App::new(
             Session::new_memory_headless("memory"),
             root,
             mcp,
-            token.clone(),
+            mcp_token,
         ));
         super::super::events::start(&app);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let _ = app.mcp_url.set(format!("http://{addr}/mcp"));
-        test_tokens()
+        app.sessions.set_port(addr.port());
+        if let Some(token) = token {
+            test_tokens()
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .insert(addr, token);
+        }
+        let browser = app.sessions.redeem(&app.sessions.mint_launch()).unwrap();
+        test_browsers()
             .lock()
             .unwrap_or_else(|err| err.into_inner())
-            .insert(addr, token);
+            .insert(
+                addr,
+                (
+                    format!("{}={}", app.sessions.cookie_name(), browser.secret),
+                    browser.csrf,
+                ),
+            );
         let stop = Arc::new(AtomicBool::new(false));
         let stop_thread = Arc::clone(&stop);
-        let thread = thread::spawn(move || accept(app, listener, stop_thread));
+        let server_app = Arc::clone(&app);
+        let thread = thread::spawn(move || accept(server_app, listener, stop_thread));
         (
             addr,
             ServerGuard {
                 stop,
                 addr,
                 thread: Some(thread),
+                app,
             },
         )
     }
@@ -4935,9 +6072,25 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
             .expect("server token")
     }
 
+    /// A request as both clients at once: the MCP bearer token (used by `/mcp`) and this test
+    /// server's browser session cookie and CSRF token (used by `/api/*`). Each route reads only
+    /// its own credential.
+    /// A server whose MCP token is only a hash gets the browser credentials alone.
     fn http(addr: SocketAddr, method: &str, path: &str, body: &str) -> String {
-        let token = server_token(addr);
-        http_bearer(addr, method, path, body, "", Some(&token))
+        let token = test_tokens()
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .get(&addr)
+            .cloned();
+        send(
+            addr,
+            method,
+            path,
+            body,
+            "",
+            token.as_deref(),
+            &browser_headers(addr),
+        )
     }
 
     #[test]
@@ -4969,9 +6122,18 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
 
     fn http_origin(addr: SocketAddr, method: &str, path: &str, body: &str, origin: &str) -> String {
         let token = server_token(addr);
-        http_bearer(addr, method, path, body, origin, Some(&token))
+        send(
+            addr,
+            method,
+            path,
+            body,
+            origin,
+            Some(&token),
+            &browser_headers(addr),
+        )
     }
 
+    /// A request with only a bearer token (or none): what an MCP client or a script sends.
     fn http_bearer(
         addr: SocketAddr,
         method: &str,
@@ -4979,6 +6141,36 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         body: &str,
         origin: &str,
         bearer: Option<&str>,
+    ) -> String {
+        send(addr, method, path, body, origin, bearer, "")
+    }
+
+    /// `Cookie` and `X-Dqlrs-Csrf` header lines for this test server's browser session.
+    fn browser_headers(addr: SocketAddr) -> String {
+        let (cookie, csrf) = test_browsers()
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .get(&addr)
+            .cloned()
+            .expect("browser session");
+        format!("Cookie: {cookie}\r\nX-Dqlrs-Csrf: {csrf}\r\n")
+    }
+
+    fn test_browsers() -> &'static Mutex<std::collections::HashMap<SocketAddr, (String, String)>> {
+        use std::sync::OnceLock;
+        static BROWSERS: OnceLock<Mutex<std::collections::HashMap<SocketAddr, (String, String)>>> =
+            OnceLock::new();
+        BROWSERS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+    }
+
+    fn send(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        body: &str,
+        origin: &str,
+        bearer: Option<&str>,
+        extra: &str,
     ) -> String {
         let mut stream = TcpStream::connect(addr).unwrap();
         stream
@@ -4995,7 +6187,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         };
         write!(
             stream,
-            "{method} {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n{origin}{authorization}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "{method} {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n{origin}{authorization}{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
