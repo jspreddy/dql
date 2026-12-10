@@ -2,6 +2,27 @@
 
 Addresses [`../attacks/06-query-file-poisoning.md`](../attacks/06-query-file-poisoning.md).
 
+## Status: partly implemented (sections 1 and 2)
+
+`web/server.rs`, `dql-engine/src/file_base.rs`, `dql-engine/src/engine.rs`, and the run code in
+`dqlrs-web/static/app.js`, with tests in `file_base.rs`, `web/server.rs`,
+`playwright/tests/mcp-grants.spec.js`, and `playwright/tests/save-load.spec.js`. What shipped,
+and where it differs from the proposal below:
+
+- **A grant asks instead of being refused.** `POST /api/run` parses every statement; if any is
+  `GRANT MCP READ` (or names `GRANT MCP` but does not parse), it answers `409` with
+  `confirm: "grant"` and the tables, and runs nothing. The page shows a confirm naming the tables
+  ("Run and grant" or Cancel) and resends with `confirm_grants: true`. Only the browser session
+  can send that, so an agent cannot confirm its own grant. Grants from the grant panel are
+  unchanged. The REPL, `-c`, `--serve`, and the notebook still accept `GRANT`.
+- **Confined paths in `dqlrs web`.** `FileBase::confined` refuses absolute and `~` paths, `..`
+  above the workspace, any segment that starts with `.` or names a tool folder, and a path whose
+  nearest existing ancestor resolves outside the workspace (a symlink out). The server uses it for
+  every run and as the session's default. There is no `--allow-external-files`; the REPL and `-c`
+  keep resolving any path.
+- **Not done:** revision pinning (section 3), the side-effect summary and the "Edited by MCP"
+  mark (section 4), and freezing granted tables (`08-fix`).
+
 ## Goal
 
 Ensure that running an agent-created or agent-edited `.dql` file in `dqlrs web` (or the CLI/notebook)
