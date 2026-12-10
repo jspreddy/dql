@@ -36,9 +36,9 @@ Target: under 800 lines, with no rendering code of its own.
    that uses them. A field two modules need stays in `app.js` and is passed in, or goes behind
    a small getter.
 5. **Pure logic is split from DOM code** where a module has both, so the logic gets a fast
-   `node --test` test in `dqlrs-web/tests/` (as `describe-card.js` and `file-patch.js` do).
+   Vitest test in `dqlrs-web/tests/` (as `describe-card.js` and `file-patch.js` do).
 6. **Each module gets a test:** a component spec in `playwright/tests/components/` for DOM
-   modules, a `node --test` file for pure ones.
+   modules, a Vitest file (`dqlrs-web/tests/*.test.mjs`) for pure ones.
 7. **Follow `dqlrs-web/DESIGN.md`** for anything visual, and take the chance to move the
    module's one-off focus and button styles to the shared components.
 
