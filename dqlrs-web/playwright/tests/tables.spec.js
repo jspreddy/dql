@@ -560,7 +560,7 @@ test("ST lists tables the same way as SHOW TABLES", async ({ page, app }) => {
     await pressMod(page, "A");
     // The previous statement's card and its ok mark are still on the page right after the
     // click. Mark the old cards, so only this run's card can be read.
-    await page.locator(".result-card").evaluateAll((cards) => cards.forEach((card) => card.setAttribute("data-stale", "")));
+    await page.locator(".result-card").evaluateAll((cards) => cards.forEach((card) => { card.setAttribute("data-stale", ""); }));
     await page.locator("#run").click();
     const card = page.locator(".result-card:not([data-stale])").last();
     await expect(card).toContainText(name);

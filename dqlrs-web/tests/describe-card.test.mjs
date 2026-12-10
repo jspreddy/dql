@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 
 import { parseLsMessage, parseTableDescription, parseTableSummary } from "../static/describe-card.js";
 

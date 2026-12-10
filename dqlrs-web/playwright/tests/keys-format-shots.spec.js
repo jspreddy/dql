@@ -14,7 +14,7 @@ function uniqueTable(kind) {
 async function runInEditor(page, statement) {
   await replaceEditor(page, statement);
   await pressMod(page, "A");
-  await page.locator(".result-card, [data-testid='result-note']").evaluateAll((nodes) => nodes.forEach((node) => node.setAttribute("data-stale", "")));
+  await page.locator(".result-card, [data-testid='result-note']").evaluateAll((nodes) => nodes.forEach((node) => { node.setAttribute("data-stale", ""); }));
   await page.locator("#run").click();
   await expect(page.locator("#run")).toBeEnabled();
 }

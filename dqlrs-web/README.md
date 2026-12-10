@@ -19,4 +19,19 @@ In the editor, `DESCRIBE posts;` prints that table's description, the same text 
 
 Design guidelines, the shared components (`static/components.css`), and the latest design review are in [DESIGN.md](DESIGN.md).
 
+## Front-end project
+
+`dqlrs-web/` is an npm project (`package.json`, `package-lock.json`) with Vite, Vitest, and Biome. The browser code in `static/` is plain ES modules, and the `dqlrs` binary bundles and serves those files as they are, so building `dqlrs` needs no Node. The npm tools are for working on them:
+
+| Command | npm script | What it does |
+| --- | --- | --- |
+| `just web-dev` | `npm run dev` | Vite dev server on `127.0.0.1:5173` with hot reload, in front of a running `just web`. `/api` and the launch link go to `dqlrs` (`DQLRS_WEB_URL`, default `http://127.0.0.1:8765`). |
+| `just web-unit` | `npm test` | Vitest unit tests in `tests/*.test.mjs`. `npm run test:watch` reruns them on save. |
+| `just web-lint` | `npm run lint` | Biome lint of `static/`, `tests/`, and `playwright/`. `npm run lint:fix` applies safe fixes. The formatter is off, so existing files keep their layout. |
+| `just web-build` | `npm run build` | Vite production build into `dist/` (ignored by git). It checks that the module graph resolves and bundles; `npm run preview` serves it. The binary does not ship `dist/`. |
+
+To work with the dev server, start `just web`, then `just web-dev`, and open the launch link `dqlrs` prints with port `5173` in place of `8765`. The session cookie is for `127.0.0.1`, which both ports share. The import names in the import map in `static/index.html` (`@codemirror/state`, `mermaid`, …) are repeated as aliases in `vite.config.js`; change both together. The vendored libraries in `static/vendor/` are not npm dependencies.
+
+`just verify` runs `web-unit`, `web-lint`, and `web-build`. The recipes run `npm ci` when `node_modules` is missing or older than `package-lock.json`.
+
 Playwright coverage lives in `playwright/`. `just web-test` runs the suite in system Chrome against a temporary copy of `playwright/fixtures` and DynamoDB Local. Pass Playwright arguments after `--`, for example `just web-test -- tests/editor.spec.js`. Review screenshots are off unless you pass `--with-screenshots` (`just web-test -- --with-screenshots`). From `playwright/`, `npm test` is the same suite, and `PLAYWRIGHT_SCREENSHOTS=1` turns the shots on.

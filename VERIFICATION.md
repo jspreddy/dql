@@ -129,7 +129,7 @@ export DQL_BIN="$PWD/py-impl/.venv/bin/dql"
 export DQLRS_BIN="$PWD/rust-impl/target/release/dqlrs"
 ./black-box-tests/run.sh
 ./notebook-tests/run.sh
-node --test dqlrs-web/tests/*.mjs
+just web-unit
 DQLRS_BIN="$DQLRS_BIN" just web-test
 ```
 
