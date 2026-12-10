@@ -15,9 +15,10 @@ command line (`argv`).
 
 - The history folder is set to `0700` and the file to `0600` on every write. An existing `0755`
   folder or `0644` file is tightened.
-- **Security framework writes.** The cache key's keychain item is now written by dqlrs through
-  the Security framework ([`03-fix`](03-fix-ephemeral-tokens-and-presence-gated-key.md)), so no
-  `security` process sees it. `security` still reads and deletes the older item once.
+- **Security framework writes.** The cache key is no longer passed to `security` on its command
+  line. macOS unwraps it with the Secure Enclave or a user-presence keychain item
+  ([`03-fix`](03-fix-ephemeral-tokens-and-presence-gated-key.md)). `security` may still delete the
+  older items. It does not read them into the new wrap.
 - **Not done.** Sealing the history with the cache key, and keeping history in memory by default.
 
 ## Proposed change

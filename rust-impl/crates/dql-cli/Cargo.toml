@@ -17,6 +17,7 @@ watch = ["dql-engine/cloudwatch"]
 
 [dependencies]
 aes-gcm = "0.10"
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 better-panic = "0.3.0"
 clap.workspace = true
 color-eyre = "0.6.5"
@@ -44,28 +45,11 @@ zeroize = "1.9"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-futures-util = { version = "0.3", default-features = false }
-secret-service = { version = "6.0", features = ["crypto-rust"] }
-zbus = { version = "6", default-features = false, features = ["proxy"] }
-zruntime = { version = "0.2", features = ["helper"] }
-
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = "0.6"
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString"] }
-objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
-security-framework = "3.7"
+security-framework = { version = "3.7", features = ["OSX_10_15"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
-    "Foundation",
-    "Security_Credentials_UI",
-    "Win32_System_Console",
-    "Win32_System_WinRT",
-    "Win32_UI_WindowsAndMessaging",
-] }
-windows-future = "0.3"
+windows = { version = "0.62", features = ["Win32_Security_Cryptography"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",

@@ -1,16 +1,17 @@
 # 03. The token and the cache key are readable by any process of the user
 
-> **Status: partly fixed** by [`03-fix`](../attack-fixes/03-fix-ephemeral-tokens-and-presence-gated-key.md).
+> **Status: partly fixed** by [`03-fix`](../attack-fixes/03-fix-ephemeral-tokens-and-presence-gated-key.md)
+> and [`gated-cache-key`](../../plans/gated-cache-key.md).
 > The MCP token is no longer in any store: `dqlrs` keeps only its SHA-256 hash, and the MCP
 > menu's "New config" makes a new token and retires the old one. Release builds ignore
 > `DQLRS_CACHE_KEY_FILE`, and `DQLRS_API_TOKEN_FILE` is gone. `secret-tool` and `security` run
-> from system folders, not `PATH`. The cache key now needs the person: Touch ID or the login
-> password on macOS (in a keychain item only dqlrs can read silently), Windows Hello on Windows,
-> and the password of a locked `dqlrs` keyring collection on a Linux desktop. A session that
-> cannot answer runs without caches. **Still open:** the file key on machines with no system store
-> (WSL, headless Linux), and a same-user program reading the key from a running dqlrs. Running
-> agents as another user ([`03-isolation`](../attack-fixes/03-isolation-separate-uid-and-keyring-bus.md))
-> closes both.
+> from system folders, not `PATH`. The cache key is wrapped. Unwrapping is the prompt: Secure
+> Enclave or a user-presence keychain item on macOS, a Hello-gated CNG decrypt on Windows, and a
+> passphrase from the terminal on Linux. The unwrapped key stays in the process. Old readable
+> copies are deleted and are not copied into the wrap. **Still open:** a same-user program
+> reading the key from a running dqlrs after the person has unwrapped it. Running agents as
+> another user ([`03-isolation`](../attack-fixes/03-isolation-separate-uid-and-keyring-bus.md))
+> closes that.
 
 **Severity:** Critical. **Found by:** both; key-path overrides by Cursor. **Needs:** a shell, or
 any file or command tool, as the person's OS user. **Under `aws-vault exec`:** unchanged.
@@ -54,9 +55,9 @@ its hex stdout as the server token. The macOS and DPAPI rows are from the code (
 
 ## Fix
 
-- Run agents as another identity, so these stores are out of reach (README).
-- Gate the secrets on presence (both): macOS `SecAccessControlCreateWithFlags` with
-  `.userPresence` through the Security framework instead of the `security` CLI; Windows Hello;
-  polkit on Linux.
-- Mint the API token per process and keep it in memory (01).
-- Limit `DQLRS_*_FILE` overrides to test builds (Cursor).
+Shipped: the API token is only a hash, file overrides are test-only, and the cache key is
+wrapped so the prompt is the decrypt ([`gated-cache-key`](../../plans/gated-cache-key.md)).
+
+Still required:
+
+- Run agents as another identity, so a running dqlrs cannot be read by a same-user program (README).

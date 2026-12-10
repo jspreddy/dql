@@ -6,9 +6,11 @@
 //!
 //! The 32-byte key is per OS user and it does not live next to the cache files.
 //!
-//! The system stores ask the person at the computer before the key is read or written: Touch ID
-//! or the login password on macOS, Windows Hello on Windows, and the password of a locked
-//! keyring collection on a Linux desktop. A session that cannot answer runs without caches.
+//! It is stored wrapped. Unwrapping is the prompt: a Secure Enclave decrypt or a
+//! user-presence keychain item on macOS, a Windows Hello (or consent-gated) CNG
+//! decrypt on Windows, and a passphrase from the terminal everywhere else. The
+//! unwrapped key is kept for the rest of this process. No terminal, or a
+//! cancelled prompt, leaves caches off. See `rust-docs/plans/gated-cache-key.md`.
 //!
 //! Older versions kept the MCP token as a second raw item in these stores. `api_token` now keeps
 //! only its hash; [`LegacyApiToken`] reads the old item once so it can be hashed, then deletes it.
@@ -46,10 +48,9 @@ struct SecretId {
     /// Where older versions kept it on macOS; moved once, then deleted.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     keychain_service: &'static str,
-    /// The macOS item that only dqlrs can read without a keychain prompt.
+    /// The macOS item written by the previous presence check. Deleted, not copied.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     protected_service: &'static str,
-    label: &'static str,
     lost: &'static str,
 }
 
@@ -60,7 +61,6 @@ const CACHE_SECRET: SecretId = SecretId {
     kind: "cache-key",
     keychain_service: "dqlrs-cache-key",
     protected_service: "dqlrs-cache-key-protected",
-    label: "dqlrs cache key",
     lost: "Losing it makes cached table definitions and query history unreadable.",
 };
 
@@ -266,11 +266,19 @@ fn legacy_dpapi() -> Result<Option<([u8; KEY_LEN], LegacyPlace)>, String> {
 }
 
 fn load_os_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    match os_store() {
-        Store::File => load_or_create_file(&default_key_file(secret.file_name), secret),
-        Store::SecretService => load_secret_service_key(secret),
-        Store::Keychain => load_keychain_key(secret),
-        Store::Dpapi => load_dpapi_key(secret),
+    // The legacy token still uses `os_store`. The cache key does not: a prompt
+    // inside this process must not be followed by a silent read of an unlocked store.
+    #[cfg(target_os = "macos")]
+    {
+        return load_macos_key(secret);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return load_windows_key(secret);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        load_passphrase_key(secret)
     }
 }
 
@@ -343,117 +351,80 @@ fn key_from_exact(bytes: &[u8], place: &str, noun: &str) -> Result<[u8; KEY_LEN]
     Ok(key)
 }
 
-/// The key in a keyring collection of its own, locked between uses (`locked_collection`).
-#[cfg(target_os = "linux")]
-fn load_secret_service_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    crate::presence::desktop_session()?;
-    let fresh = Zeroizing::new(encode_hex(&random_key()?));
-    let loaded = crate::locked_collection::load_or_store(crate::locked_collection::Entry {
-        service: SECRET_SERVICE,
-        kind: secret.kind,
-        label: secret.label,
-        fresh,
-    })?;
-    let key = decode_hex(&loaded.secret, secret.noun)?;
-    if loaded.created {
-        announce(secret, "the dqlrs keyring");
-    } else if loaded.moved {
-        moved(
-            secret,
-            "the login keyring",
-            "the dqlrs keyring, which asks for its password",
-        );
-    }
-    Ok(key)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn load_secret_service_key(_secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    Err("the desktop secret service is only used on Linux".to_string())
-}
-
-/// The key in the login keychain, behind Touch ID or the login password.
-///
-/// The item is written by dqlrs itself, so the keychain trusts only dqlrs with it: another
-/// program, `/usr/bin/security` included, gets the keychain's own password prompt. Older
-/// versions wrote the item with `/usr/bin/security`, which any program could run to read it;
-/// that item is moved once and deleted.
-#[cfg(target_os = "macos")]
-fn load_keychain_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    if !login_keychain_present(home.as_deref()) {
-        return load_or_create_file(&default_key_file(secret.file_name), secret);
-    }
-    crate::presence::confirm()?;
-    if let Some(key) = mac_keychain::find(secret.protected_service, secret.noun)? {
-        return Ok(key);
-    }
-    let older = keychain_lookup(secret.keychain_service, secret.noun)?;
-    let key = match older {
-        Some(key) => key,
-        None => random_key()?,
-    };
-    mac_keychain::add(secret.protected_service, &key)?;
-    if older.is_some() {
-        if let Err(err) = keychain_delete(secret.keychain_service) {
-            eprintln!(
-                "{}",
-                crate::style::Style::stderr().warn(&format!(
-                    "dqlrs {}: could not delete the old keychain item {} ({err})",
-                    secret.noun, secret.keychain_service
-                ))
-            );
-        }
-        moved(
-            secret,
-            "the old keychain item",
-            "a keychain item only dqlrs can read",
-        );
+/// Passphrase wrap. The blob is useless without the password typed at the terminal.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn load_passphrase_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+    let path = default_key_file(crate::key_wrap::WRAP_FILE);
+    let key = if path.is_file() {
+        let blob = fs::read(&path).map_err(|err| err.to_string())?;
+        let passphrase = crate::key_wrap::prompt_existing()?;
+        crate::key_wrap::open(&blob, &passphrase)?
     } else {
-        announce(secret, "the login keychain");
-    }
+        let passphrase = crate::key_wrap::prompt_new()?;
+        let key = random_key()?;
+        let blob = crate::key_wrap::seal(&key, &passphrase, crate::key_wrap::production())?;
+        write_private(&path, &blob).map_err(|err| err.to_string())?;
+        announce(secret, &path.display().to_string());
+        key
+    };
+    retire_old_cache_key(secret);
     Ok(key)
 }
 
-#[cfg(not(target_os = "macos"))]
-fn load_keychain_key(_secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    Err("the login keychain is only used on macOS".to_string())
+/// Secure Enclave wrap, or a user-presence keychain item when the enclave is unavailable.
+#[cfg(target_os = "macos")]
+fn load_macos_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+    finish_gated(secret, &default_key_file(crate::key_wrap::WRAP_FILE))
 }
 
-#[cfg(target_os = "macos")]
-mod mac_keychain {
-    use security_framework::os::macos::keychain::SecKeychain;
-    use zeroize::Zeroizing;
+/// Windows Hello (or a consent dialog) as part of decrypting the wrap.
+#[cfg(target_os = "windows")]
+fn load_windows_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+    finish_gated(secret, &dpapi_key_path(crate::key_wrap::WRAP_FILE))
+}
 
-    use super::{decode_hex, encode_hex, KEYCHAIN_ACCOUNT, KEY_LEN};
-
-    const ITEM_NOT_FOUND: i32 = -25300;
-
-    pub(super) fn find(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String> {
-        let keychain =
-            SecKeychain::default().map_err(|err| format!("keychain lookup failed: {err}"))?;
-        match keychain.find_generic_password(service, KEYCHAIN_ACCOUNT) {
-            Ok((password, _item)) => {
-                let text = Zeroizing::new(
-                    std::str::from_utf8(&password)
-                        .map_err(|_| format!("{noun} is not hex"))?
-                        .to_string(),
-                );
-                decode_hex(&text, noun).map(Some)
-            }
-            Err(err) if err.code() == ITEM_NOT_FOUND => Ok(None),
-            Err(err) => Err(format!("keychain lookup failed: {err}")),
-        }
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn finish_gated(secret: &SecretId, path: &Path) -> Result<[u8; KEY_LEN], String> {
+    let existing = if path.is_file() {
+        Some(fs::read(path).map_err(|err| err.to_string())?)
+    } else {
+        None
+    };
+    let opened = crate::gated_store::open_or_create(existing.as_deref())?;
+    if let Some(blob) = &opened.new_wrap {
+        write_private(path, blob).map_err(|err| err.to_string())?;
+        announce(secret, &path.display().to_string());
     }
+    retire_old_cache_key(secret);
+    Ok(opened.key)
+}
 
-    /// Written through the Security framework, so the item's access list names this binary.
-    pub(super) fn add(service: &str, key: &[u8; KEY_LEN]) -> Result<(), String> {
-        let hex = Zeroizing::new(encode_hex(key));
-        let keychain =
-            SecKeychain::default().map_err(|err| format!("keychain store failed: {err}"))?;
-        keychain
-            .add_generic_password(service, KEYCHAIN_ACCOUNT, hex.as_bytes())
-            .map_err(|err| format!("keychain store failed: {err}"))
+/// Delete copies any same-user process could read. The bytes are not copied forward.
+///
+/// The file deletes are cheap. Asking `security` or `secret-tool` can raise a
+/// store prompt, so that happens once and a stamp records it.
+fn retire_old_cache_key(secret: &SecretId) {
+    let _ = fs::remove_file(default_key_file(secret.file_name));
+    #[cfg(target_os = "windows")]
+    {
+        let _ = fs::remove_file(dpapi_key_path(secret.file_name));
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let stamp = default_key_file("cache.key.retired");
+        if stamp.is_file() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = keychain_delete(secret.keychain_service);
+            let _ = keychain_delete(secret.protected_service);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = secret_clear(secret.kind);
+        }
+        let _ = write_private(&stamp, b"");
     }
 }
 
@@ -470,18 +441,6 @@ fn login_keychain_present(home: Option<&Path>) -> bool {
     dir.join("login.keychain-db").is_file() || dir.join("login.keychain").is_file()
 }
 
-fn load_dpapi_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    #[cfg(target_os = "windows")]
-    {
-        load_dpapi_key_windows(secret)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = secret;
-        Err("DPAPI secrets are only available on Windows".to_string())
-    }
-}
-
 fn announce(secret: &SecretId, place: &str) {
     eprintln!(
         "{}",
@@ -489,15 +448,6 @@ fn announce(secret: &SecretId, place: &str) {
             "saved a new {} in {place}. {}",
             secret.noun, secret.lost
         ))
-    );
-}
-
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
-fn moved(secret: &SecretId, from: &str, to: &str) {
-    eprintln!(
-        "{}",
-        crate::style::Style::stderr()
-            .dim(&format!("moved the {} from {from} to {to}", secret.noun))
     );
 }
 
@@ -832,24 +782,6 @@ fn hex_val(byte: u8, noun: &str) -> Result<u8, String> {
     }
 }
 
-#[cfg(target_os = "windows")]
-fn load_dpapi_key_windows(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    // DPAPI itself never asks: any program running as this user can unprotect the blob. dqlrs
-    // asks Windows Hello first, so dqlrs does not use the key without the person.
-    crate::presence::confirm()?;
-    let path = dpapi_key_path(secret.file_name);
-    if path.is_file() {
-        let blob = fs::read(&path).map_err(|err| err.to_string())?;
-        let raw = Zeroizing::new(dpapi_unprotect(&blob, secret.noun)?);
-        return key_from_exact(&raw, &path.display().to_string(), secret.noun);
-    }
-    let key = random_key()?;
-    let blob = dpapi_protect(&key, secret.noun)?;
-    write_private(&path, &blob).map_err(|err| err.to_string())?;
-    announce(secret, &path.display().to_string());
-    Ok(key)
-}
-
 #[cfg(any(target_os = "windows", test))]
 fn dpapi_key_path_from(local_app_data: Option<&std::ffi::OsStr>, file_name: &str) -> PathBuf {
     let base = match local_app_data {
@@ -862,43 +794,6 @@ fn dpapi_key_path_from(local_app_data: Option<&std::ffi::OsStr>, file_name: &str
 #[cfg(target_os = "windows")]
 fn dpapi_key_path(file_name: &str) -> PathBuf {
     dpapi_key_path_from(std::env::var_os("LOCALAPPDATA").as_deref(), file_name)
-}
-
-#[cfg(target_os = "windows")]
-fn dpapi_protect(data: &[u8], noun: &str) -> Result<Vec<u8>, String> {
-    use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
-    use windows_sys::Win32::Security::Cryptography::{
-        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-    };
-
-    unsafe {
-        let mut input = CRYPT_INTEGER_BLOB {
-            cbData: u32::try_from(data.len()).map_err(|_| format!("{noun} is too long"))?,
-            pbData: data.as_ptr() as *mut u8,
-        };
-        let mut output = CRYPT_INTEGER_BLOB {
-            cbData: 0,
-            pbData: std::ptr::null_mut(),
-        };
-        let ok = CryptProtectData(
-            &input,
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        );
-        if ok == 0 {
-            return Err(format!("CryptProtectData failed ({})", GetLastError()));
-        }
-        if output.pbData.is_null() || output.cbData == 0 {
-            return Err("CryptProtectData returned an empty blob".to_string());
-        }
-        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(output.pbData.cast());
-        Ok(bytes)
-    }
 }
 
 #[cfg(target_os = "windows")]

@@ -159,21 +159,18 @@ without a terminal `--yes` is required). Then it runs `git init`, copies
 `dqlrs-web/examples` (bundled into the binary without its ignored caches), and
 commits it as "Initialized dqlrs web examples".
 
-The cache key lives in the system's secret store, and each `dqlrs` process asks
-you once before using it:
+The cache key is wrapped. Each `dqlrs` process unwraps it once and keeps it in
+memory. The unwrap is the prompt:
 
-| System | Store | Prompt |
+| System | Wrap | Prompt |
 | --- | --- | --- |
-| macOS | Login keychain, item `dqlrs-cache-key-protected` | Touch ID or the login password |
-| Windows | DPAPI, under `%LOCALAPPDATA%\dqlrs` | Windows Hello (face, fingerprint or PIN) |
-| Linux desktop | A keyring collection named `dqlrs`, locked between uses | The collection's password |
-| WSL, headless Linux | `~/.config/dqlrs/cache.key`, `0600` | None |
+| macOS | Secure Enclave, or a user-presence keychain item | Touch ID or the login password, on every decrypt |
+| Windows | A Hello-gated CNG key | Windows Hello, or a consent dialog when Hello is unavailable |
+| Linux, including WSL | Argon2id plus AES-256-GCM, `0600` file | A password typed at the terminal |
 
-When the Linux keyring asks to unlock `dqlrs`, leave "Automatically unlock this
-keyring whenever I'm logged in" unticked. If it is ticked, the keyring opens
-without asking and `dqlrs` refuses to use it until the saved password is
-removed in Passwords and Keys. Over SSH, with no desktop, or when the prompt is
-cancelled, `dqlrs` runs without its caches.
+There is no raw `cache.key` and no keyring collection holding the key. No
+terminal, or a cancelled prompt, means `dqlrs` runs without its caches. A cache
+sealed with an older key misses until it is written again.
 
 DynamoDB Local is not bundled. `--init-examples` starts it through
 [`dqlrs dynamo start`](#dynamodb-local-dqlrs-dynamo) on port 8000. With Java it
