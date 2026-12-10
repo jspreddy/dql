@@ -13,7 +13,7 @@ An attribute named `size`, `not`, `contains`, `begins_with`, `attribute_exists`,
 | `size`, `not`, `contains`, `begins_with`, `attribute_exists`, `attribute_not_exists`, `attribute_type` | rejected | accepted |
 | `from`, `order`, `key`, `count`, `and`, `or`, `where`, `in`, `between`, `limit`, `using`, `desc`, `select`, `scan`, `keys` | accepted | accepted |
 
-`dqlrs-web/tests/test_table_query.mjs` asserts the browser builds `SCAN * FROM posts WHERE size = 1`, which only checks the string, not that it parses.
+`dqlrs-web/tests/table-query.test.mjs` asserts the browser builds `SCAN * FROM posts WHERE size = 1`, which only checks the string, not that it parses.
 
 ## Why
 
