@@ -8,6 +8,20 @@ Stop writing literal query values (`WHERE email = '…'`, `INSERT …`) to a wor
 `~/.dql/history` file, and stop passing newly generated hex secrets on `/usr/bin/security`'s
 command line (`argv`).
 
+## Status: partly implemented
+
+`history.rs` (`prep_history_file`) and `cache_seal.rs` (`keychain_store`,
+`keychain_store_line`), with tests in both. What shipped:
+
+- The history folder is set to `0700` and the file to `0600` on every write. An existing `0755`
+  folder or `0644` file is tightened.
+- `keychain_store` runs `security -i` and writes `add-generic-password -U -s … -a … -w …` to its
+  stdin, so the secret is not in any process's arguments. An error on stderr counts as a failure,
+  because `security -i` can exit 0 when its command failed. This was written on Linux and has not
+  been run on macOS.
+- **Not done.** Sealing the history with the cache key, keeping history in memory by default,
+  and Security.framework calls instead of the `security` CLI.
+
 ## Proposed change
 
 ### 1. Create `~/.dql` as `0700`/`0600` and seal (or opt-in) REPL history (`history.rs:42`, `:88`)
