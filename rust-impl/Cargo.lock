@@ -1165,6 +1165,7 @@ dependencies = [
  "humansize",
  "include_dir",
  "insta",
+ "libc",
  "notify",
  "ratatui",
  "regex",

@@ -148,7 +148,7 @@ pub(crate) fn detect(progress: &Progress) -> Detected {
 }
 
 pub(crate) fn detect_java() -> JavaState {
-    let output = match Command::new("java").arg("-version").output() {
+    let output = match crate::process_guard::command("java").arg("-version").output() {
         Ok(output) if output.status.success() => output,
         _ => return JavaState::Missing,
     };
@@ -180,13 +180,13 @@ pub(crate) fn parse_java_version(text: &str) -> Option<(String, u32)> {
 }
 
 pub(crate) fn detect_docker() -> DockerState {
-    let version = match Command::new("docker").arg("--version").output() {
+    let version = match crate::process_guard::command("docker").arg("--version").output() {
         Ok(output) if output.status.success() => {
             parse_docker_version(&String::from_utf8_lossy(&output.stdout))
         }
         _ => return DockerState::Missing,
     };
-    let daemon = Command::new("docker")
+    let daemon = crate::process_guard::command("docker")
         .args(["info", "--format", "{{.ServerVersion}}"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -195,7 +195,7 @@ pub(crate) fn detect_docker() -> DockerState {
         return DockerState::NotRunning(version);
     }
     let works = |program: &str, args: &[&str]| {
-        Command::new(program)
+        crate::process_guard::command(program)
             .args(args)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -405,7 +405,7 @@ pub(crate) fn install_java(install: &Path, progress: &Progress) -> color_eyre::R
     let archive = install.join(ARCHIVE_NAME);
     progress.step("Downloading DynamoDB Local", |detail| {
         let total = content_length(ARCHIVE_URL);
-        let mut child = Command::new("curl")
+        let mut child = crate::process_guard::command("curl")
             .args(["-fsSL", "-o"])
             .arg(&archive)
             .arg(ARCHIVE_URL)
@@ -455,7 +455,7 @@ pub(crate) fn install_java(install: &Path, progress: &Progress) -> color_eyre::R
         Ok(((), "Checksum matches AWS's SHA-256".to_string()))
     })?;
     progress.step("Unpacking DynamoDB Local", |_| {
-        let status = Command::new("tar")
+        let status = crate::process_guard::command("tar")
             .arg("-xzf")
             .arg(ARCHIVE_NAME)
             .current_dir(install)
@@ -525,7 +525,7 @@ pub(crate) fn wait_until_up(
 }
 
 fn content_length(url: &str) -> Option<u64> {
-    let output = Command::new("curl").args(["-fsSIL", url]).output().ok()?;
+    let output = crate::process_guard::command("curl").args(["-fsSIL", url]).output().ok()?;
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| {
@@ -538,7 +538,7 @@ fn content_length(url: &str) -> Option<u64> {
 }
 
 fn fetch_text(url: &str) -> color_eyre::Result<String> {
-    let output = Command::new("curl")
+    let output = crate::process_guard::command("curl")
         .args(["-fsSL", url])
         .output()
         .wrap_err("run curl")?;
