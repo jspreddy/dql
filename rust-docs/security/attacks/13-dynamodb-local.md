@@ -1,5 +1,12 @@
 # 13. DynamoDB Local: no auth, published on all interfaces, plaintext in the workspace
 
+> **Status: partly fixed** by [`13-fix`](../attack-fixes/13-fix-loopback-compose-and-private-local-storage.md).
+> Both compose files publish on `127.0.0.1` only (route 2). The instance records and logs are
+> `0600` in a `0700` folder, and the Java data folder is `0700` (route 4, and route 3 for other
+> users). **Still open:** DynamoDB Local has no authentication, so anything running as the person,
+> or anything that reaches the port, reads every table (route 1). Its data file is still
+> plaintext in the workspace.
+
 **Severity:** Medium. **Found by:** both; the all-interfaces publish by Claude, the workspace path,
 registry, and skip-list details by Cursor. **Needs:** a TCP connection to the port (from this
 machine, or from the network with Docker), or read access to the data folder. **Under `aws-vault
