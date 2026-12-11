@@ -29,6 +29,17 @@ DEFAULT_TIMEOUT = 120
 PTY_ROWS = 40
 PTY_COLS = 120
 # DynamoDB Local can report a table missing for a moment after CreateTable.
+# A release dqlrs keeps its cache key behind a password and asks at the terminal, which pexpect
+# provides. The harness answers like a person would, with one password for the isolated HOME.
+# The first run wraps the key conftest wrote, so it asks for a new password twice.
+CACHE_PASSWORD = "black-box cache password"
+CACHE_PROMPT_RE = re.compile(r"(?:New password|Password) for the dqlrs cache key: |Type it again: ")
+# One-time notes about the cache key. They are not the command's output.
+CACHE_NOTE_RE = re.compile(
+    r"^.*(?:dqlrs now keeps its cache key behind a password|dqlrs encrypts its workspace caches"
+    r"|wrapped the cache key with your password|saved a new cache key in ).*(?:\r?\n|$)",
+    re.MULTILINE,
+)
 ONESHOT_ATTEMPTS = 4
 TRANSIENT_TABLE_RE = re.compile(
     r"Table '[^']+' not found"
@@ -129,9 +140,13 @@ class Cli:
                 dimensions=(PTY_ROWS, PTY_COLS),
                 codec_errors="replace",
             )
-            child.expect(pexpect.EOF)
+            output = []
+            while child.expect([CACHE_PROMPT_RE, pexpect.EOF]) == 0:
+                output.append(child.before or "")
+                child.sendline(CACHE_PASSWORD)
+            output.append(child.before or "")
             child.close()
-            stdout = strip_ansi(child.before or "")
+            stdout = CACHE_NOTE_RE.sub("", strip_ansi("".join(output)))
             if child.exitstatus is not None:
                 rc = child.exitstatus
             elif child.signalstatus is not None:
