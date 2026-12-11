@@ -36,7 +36,7 @@ function dqlrsBinary() {
 // The cache key for a test server and its `dqlrs -c` runs. Debug builds read a raw key file from
 // DQLRS_CACHE_KEY_FILE, so most tests never meet the password form. `cacheLock` tests keep the
 // password-wrapped key in a file instead (DQLRS_CACHE_WRAP_FILE), with a cheap Argon2.
-function cacheKeyEnv(configHome, cacheLock = false) {
+export function cacheKeyEnv(configHome, cacheLock = false) {
   if (!configHome) return {};
   const dir = path.join(configHome, "dqlrs");
   if (cacheLock) {

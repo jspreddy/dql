@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { test, expect } from "../support/app.js";
+import { cacheKeyEnv, test, expect } from "../support/app.js";
 import { playwrightArtifact } from "../support/artifacts.js";
 import { openApp, openResultPane, pressMod, replaceEditor } from "../support/helpers.js";
 
@@ -30,6 +30,8 @@ function cli(app, cwd, command, extra = []) {
       AWS_REGION: "us-west-1",
       AWS_EC2_METADATA_DISABLED: "true",
       XDG_CONFIG_HOME: app.configHome,
+      // The server's raw test key, so these runs read the caches it sealed.
+      ...cacheKeyEnv(app.configHome),
     },
   });
   return `${result.stdout}${result.stderr}`;
