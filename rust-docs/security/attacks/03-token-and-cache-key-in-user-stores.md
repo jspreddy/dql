@@ -1,19 +1,17 @@
 # 03. The token and the cache key are readable by any process of the user
 
 > **Status: partly fixed** by [`03-fix`](../attack-fixes/03-fix-ephemeral-tokens-and-presence-gated-key.md)
-> and [`gated-cache-key`](../../plans/gated-cache-key.md).
+> and [`password-wrapped-cache-key`](../../plans/password-wrapped-cache-key.md).
 > The MCP token is no longer in any store: `dqlrs` keeps only its SHA-256 hash, and the MCP
 > menu's "New config" makes a new token and retires the old one. Release builds ignore
 > `DQLRS_CACHE_KEY_FILE`, and `DQLRS_API_TOKEN_FILE` is gone. `secret-tool` and `security` run
-> from system folders, not `PATH`. The cache key is wrapped. Unwrapping is the prompt: Secure
-> Enclave or a user-presence keychain item on macOS, a Hello-gated CNG decrypt on Windows, and a
-> passphrase from the terminal on Linux. The unwrapped key stays in the process. Old readable
-> copies are deleted and are not copied into the wrap. Reading the Secure Enclave keychain item
-> does not decipher the cache: that item is a hardware key, and opening `cache.key.wrap` asks for
-> Touch ID or the login password. The unsigned-binary fallback item `dqlrs-cache-key-presence` is
-> the cache key, so approving its prompt does. **Still open:** a same-user program reading the key
-> from a running dqlrs after unwrap, and that fallback item after the person approves it. Running
-> agents as another user
+> from system folders, not `PATH`. The cache key is no longer readable in any store: only a copy
+> encrypted with the person's password (Argon2id and AES-256-GCM) is kept, in the keychain, the
+> Secret Service, or a DPAPI file, with a file fallback. dqlrs asks for the password at the
+> terminal or in the `dqlrs web` page, and holds the unlocked key for the process. Older readable
+> copies are wrapped with the new password and deleted. **Still open:** a same-user program reading
+> the key from a running dqlrs after it is unlocked, or recording the password as it is typed.
+> Running agents as another user
 > ([`03-isolation`](../attack-fixes/03-isolation-separate-uid-and-keyring-bus.md)) closes both.
 
 **Severity:** Critical. **Found by:** both; key-path overrides by Cursor. **Needs:** a shell, or
@@ -58,8 +56,9 @@ its hex stdout as the server token. The macOS and DPAPI rows are from the code (
 
 ## Fix
 
-Shipped: the API token is only a hash, file overrides are test-only, and the cache key is
-wrapped so the prompt is the decrypt ([`gated-cache-key`](../../plans/gated-cache-key.md)).
+Shipped: the API token is only a hash, file overrides are test-only, and the cache key is kept
+only behind a password
+([`password-wrapped-cache-key`](../../plans/password-wrapped-cache-key.md)).
 
 Still required:
 

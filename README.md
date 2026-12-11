@@ -57,8 +57,8 @@ with `-H localhost -p 8000`. See [Credentials](#credentials).
   specific temp tables with `GRANT MCP READ ON TEMPTABLE`. See
   [MCP grants](rust-docs/README.md#mcp-grants).
 - **Secure by default.** Table and result caches are sealed with AES-256-GCM.
-  The key is wrapped, and unwrapping asks for Touch ID, Windows Hello, or a
-  password once per `dqlrs` process. Servers listen on loopback only and refuse
+  The key is kept only behind a password, which `dqlrs` asks for once per
+  process, at the terminal or in the web page. Servers listen on loopback only and refuse
   requests addressed to any other host name. The browser signs in through a
   single-use link. The token in an agent's MCP config works only on `/mcp`, and
   `dqlrs` keeps only its hash. TCP `--serve` uses a new token each time it starts.

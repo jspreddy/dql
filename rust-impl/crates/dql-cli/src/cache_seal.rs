@@ -6,11 +6,13 @@
 //!
 //! The 32-byte key is per OS user and it does not live next to the cache files.
 //!
-//! It is stored wrapped. Unwrapping is the prompt: a Secure Enclave decrypt or a
-//! user-presence keychain item on macOS, a Windows Hello (or consent-gated) CNG
-//! decrypt on Windows, and a passphrase from the terminal everywhere else. The
-//! unwrapped key is kept for the rest of this process. No terminal, or a
-//! cancelled prompt, leaves caches off. See `rust-docs/plans/gated-cache-key.md`.
+//! It is stored wrapped with a password (see [`unlock`] and `key_wrap`). The
+//! wrapped copy lives in the login keychain, the Secret Service, or a DPAPI
+//! file, with a file in the dqlrs config folder as the fallback. The password
+//! is asked for the first time a process needs the cache: at the terminal for
+//! the CLI and REPL, in the browser for `dqlrs web`. MCP over stdio and the
+//! notebook never ask, and run without caches. The unwrapped key is kept for
+//! the rest of the process. See `rust-docs/plans/password-wrapped-cache-key.md`.
 //!
 //! Older versions kept the MCP token as a second raw item in these stores. `api_token` now keeps
 //! only its hash; [`LegacyApiToken`] reads the old item once so it can be hashed, then deletes it.
@@ -27,6 +29,11 @@ use std::time::{Duration, Instant};
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use zeroize::Zeroizing;
+
+mod unlock;
+pub(crate) use unlock::{
+    set_prompt_mode, status as key_status, unlock_with_password, KeyStatus, PromptMode,
+};
 
 const VERSION: u8 = 1;
 const NONCE_LEN: usize = 12;
@@ -45,12 +52,9 @@ struct SecretId {
     env_var: &'static str,
     file_name: &'static str,
     kind: &'static str,
-    /// Where older versions kept it on macOS; moved once, then deleted.
+    /// Where older versions kept the raw key on macOS. Wrapped once, then deleted.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     keychain_service: &'static str,
-    /// The macOS item written by the previous presence check. Deleted, not copied.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    protected_service: &'static str,
     lost: &'static str,
 }
 
@@ -60,8 +64,8 @@ const CACHE_SECRET: SecretId = SecretId {
     file_name: "cache.key",
     kind: "cache-key",
     keychain_service: "dqlrs-cache-key",
-    protected_service: "dqlrs-cache-key-protected",
-    lost: "Losing it makes cached table definitions and query history unreadable.",
+    lost:
+        "A forgotten password makes the workspace caches unreadable; they fill again as dqlrs runs.",
 };
 
 /// Where older versions kept the raw MCP token. Read once to hash it, then deleted.
@@ -84,9 +88,20 @@ struct LegacyId {
 const SECRET_TOOL_DIRS: &[&str] = &["/usr/bin", "/bin", "/run/current-system/sw/bin"];
 const SECURITY_TOOL: &str = "/usr/bin/security";
 
-/// The process key, or why it could not be had. A failure is kept too, so a dismissed prompt
-/// is not asked again for every cache read in the same process.
-static KEY: Mutex<Option<Result<[u8; KEY_LEN], String>>> = Mutex::new(None);
+/// The process key, or why it could not be had. `None` means nobody has asked yet.
+static KEY: Mutex<Option<KeyState>> = Mutex::new(None);
+
+#[derive(Clone)]
+enum KeyState {
+    Unlocked([u8; KEY_LEN]),
+    /// Waiting for the `dqlrs web` unlock form. Asking again does not prompt.
+    Locked,
+    /// Off for the rest of the process: no way to ask, or the prompt failed. Kept, so a
+    /// dismissed prompt is not asked again for every cache read.
+    Off(String),
+}
+
+const LOCKED: &str = "the cache key is locked; unlock it in the dqlrs web page";
 static KEY_ERROR_LOGGED: AtomicBool = AtomicBool::new(false);
 static FILE_KEY: Mutex<()> = Mutex::new(());
 
@@ -102,40 +117,63 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-/// The process key. The first call loads or creates it. Later calls reuse it.
+/// The process key. The first call unlocks or creates it, and may ask for the password.
+/// Later calls reuse the answer.
 pub(crate) fn cache_key() -> Result<[u8; KEY_LEN], String> {
     let mut slot = lock(&KEY);
-    if let Some(found) = slot.as_ref() {
-        return found.clone();
+    if let Some(state) = slot.as_ref() {
+        return state_result(state);
     }
-    let found = load_platform_key(&CACHE_SECRET);
-    if let Err(err) = &found {
-        if !KEY_ERROR_LOGGED.swap(true, Ordering::Relaxed) {
-            eprintln!(
-                "{}",
-                crate::style::Style::stderr().warn(&format!(
-                    "dqlrs cache key: {err}; caches are off for this run"
-                ))
-            );
+    let state = load_platform_key(&CACHE_SECRET);
+    // An explicit DQLRS_NO_CACHE_PROMPT asked for no caches, so it gets no warning either.
+    if !unlock::prompt_disabled_by_env() && !KEY_ERROR_LOGGED.swap(true, Ordering::Relaxed) {
+        let note = match &state {
+            KeyState::Unlocked(_) => None,
+            KeyState::Locked => Some(format!("dqlrs cache key: {LOCKED}")),
+            KeyState::Off(err) => Some(format!(
+                "dqlrs cache key: {err}; caches are off for this run"
+            )),
+        };
+        if let Some(note) = note {
+            eprintln!("{}", crate::style::Style::stderr().warn(&note));
         }
     }
-    *slot = Some(found.clone());
-    found
+    let result = state_result(&state);
+    *slot = Some(state);
+    result
 }
 
-fn load_platform_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+fn state_result(state: &KeyState) -> Result<[u8; KEY_LEN], String> {
+    match state {
+        KeyState::Unlocked(key) => Ok(*key),
+        KeyState::Locked => Err(LOCKED.to_string()),
+        KeyState::Off(err) => Err(err.clone()),
+    }
+}
+
+fn load_platform_key(secret: &SecretId) -> KeyState {
     // Debug and test builds only. A release build never takes a key path from its environment,
     // which anything that starts dqlrs could set.
     #[cfg(any(test, debug_assertions))]
     if let Some(path) = std::env::var_os(secret.env_var) {
         if !path.is_empty() {
-            return load_or_create_file(Path::new(&path), secret);
+            return file_state(load_or_create_file(Path::new(&path), secret));
         }
     }
     if cfg!(test) {
-        return load_or_create_file(&test_key_path(secret.file_name), secret);
+        return file_state(load_or_create_file(
+            &test_key_path(secret.file_name),
+            secret,
+        ));
     }
-    load_os_key(secret)
+    unlock::load(secret)
+}
+
+fn file_state(found: Result<[u8; KEY_LEN], String>) -> KeyState {
+    match found {
+        Ok(key) => KeyState::Unlocked(key),
+        Err(err) => KeyState::Off(err),
+    }
 }
 
 fn test_key_path(file_name: &str) -> PathBuf {
@@ -265,23 +303,6 @@ fn legacy_dpapi() -> Result<Option<([u8; KEY_LEN], LegacyPlace)>, String> {
     Ok(None)
 }
 
-fn load_os_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    // The legacy token still uses `os_store`. The cache key does not: a prompt
-    // inside this process must not be followed by a silent read of an unlocked store.
-    #[cfg(target_os = "macos")]
-    {
-        return load_macos_key(secret);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        return load_windows_key(secret);
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        load_passphrase_key(secret)
-    }
-}
-
 fn current_os() -> &'static str {
     if cfg!(target_os = "macos") {
         "macos"
@@ -349,83 +370,6 @@ fn key_from_exact(bytes: &[u8], place: &str, noun: &str) -> Result<[u8; KEY_LEN]
     let mut key = [0u8; KEY_LEN];
     key.copy_from_slice(bytes);
     Ok(key)
-}
-
-/// Passphrase wrap. The blob is useless without the password typed at the terminal.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn load_passphrase_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    let path = default_key_file(crate::key_wrap::WRAP_FILE);
-    let key = if path.is_file() {
-        let blob = fs::read(&path).map_err(|err| err.to_string())?;
-        let passphrase = crate::key_wrap::prompt_existing()?;
-        crate::key_wrap::open(&blob, &passphrase)?
-    } else {
-        let passphrase = crate::key_wrap::prompt_new()?;
-        let key = random_key()?;
-        let blob = crate::key_wrap::seal(&key, &passphrase, crate::key_wrap::production())?;
-        write_private(&path, &blob).map_err(|err| err.to_string())?;
-        announce(secret, &path.display().to_string());
-        key
-    };
-    retire_old_cache_key(secret);
-    Ok(key)
-}
-
-/// Secure Enclave wrap, or a user-presence keychain item when the enclave is unavailable.
-#[cfg(target_os = "macos")]
-fn load_macos_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    finish_gated(secret, &default_key_file(crate::key_wrap::WRAP_FILE))
-}
-
-/// Windows Hello (or a consent dialog) as part of decrypting the wrap.
-#[cfg(target_os = "windows")]
-fn load_windows_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    finish_gated(secret, &dpapi_key_path(crate::key_wrap::WRAP_FILE))
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-fn finish_gated(secret: &SecretId, path: &Path) -> Result<[u8; KEY_LEN], String> {
-    let existing = if path.is_file() {
-        Some(fs::read(path).map_err(|err| err.to_string())?)
-    } else {
-        None
-    };
-    let opened = crate::gated_store::open_or_create(existing.as_deref())?;
-    if let Some(blob) = &opened.new_wrap {
-        write_private(path, blob).map_err(|err| err.to_string())?;
-        announce(secret, &path.display().to_string());
-    }
-    retire_old_cache_key(secret);
-    Ok(opened.key)
-}
-
-/// Delete copies any same-user process could read. The bytes are not copied forward.
-///
-/// The file deletes are cheap. Asking `security` or `secret-tool` can raise a
-/// store prompt, so that happens once and a stamp records it.
-fn retire_old_cache_key(secret: &SecretId) {
-    let _ = fs::remove_file(default_key_file(secret.file_name));
-    #[cfg(target_os = "windows")]
-    {
-        let _ = fs::remove_file(dpapi_key_path(secret.file_name));
-    }
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    {
-        let stamp = default_key_file("cache.key.retired");
-        if stamp.is_file() {
-            return;
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let _ = keychain_delete(secret.keychain_service);
-            let _ = keychain_delete(secret.protected_service);
-        }
-        #[cfg(target_os = "linux")]
-        {
-            let _ = secret_clear(secret.kind);
-        }
-        let _ = write_private(&stamp, b"");
-    }
 }
 
 /// The login keychain is a file under `$HOME`. A test home, or any home
@@ -621,12 +565,20 @@ fn secret_tool_command() -> Result<Command, String> {
 }
 
 fn secret_lookup(kind: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String> {
+    match secret_lookup_text(kind, noun)? {
+        Some(text) => decode_hex(&text, noun).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The text `secret-tool` holds for `kind`, trimmed.
+fn secret_lookup_text(kind: &str, noun: &str) -> Result<Option<Zeroizing<String>>, String> {
     let mut cmd = secret_tool_command()?;
     cmd.args(["lookup", "service", SECRET_SERVICE, "kind", kind]);
     let output = run_command(&mut cmd, None, noun)?;
     if output.status.success() {
-        let text = String::from_utf8_lossy(&output.stdout);
-        return decode_hex(&text, noun).map(Some);
+        let text = Zeroizing::new(String::from_utf8_lossy(&output.stdout).trim().to_string());
+        return Ok(Some(text));
     }
     if output.status.code() == Some(1) && output.stderr.is_empty() {
         return Ok(None);
@@ -637,6 +589,19 @@ fn secret_lookup(kind: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String
         return Ok(None);
     }
     Err(format!("secret-tool lookup failed: {err}"))
+}
+
+/// Store `text` for `kind`. `secret-tool store` reads it from stdin, never from arguments.
+fn secret_store_text(kind: &str, label: &str, noun: &str, text: &str) -> Result<(), String> {
+    let label_arg = format!("--label={label}");
+    let mut cmd = secret_tool_command()?;
+    cmd.args(["store", &label_arg, "service", SECRET_SERVICE, "kind", kind]);
+    let output = run_command(&mut cmd, Some(text.as_bytes()), noun)?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&output.stderr);
+    Err(format!("secret-tool store failed: {}", err.trim()))
 }
 
 fn secret_clear(kind: &str) -> Result<(), String> {
@@ -669,6 +634,14 @@ fn keychain_unavailable(err: &str) -> bool {
 }
 
 fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String> {
+    match keychain_lookup_text(service, noun)? {
+        Some(text) => decode_hex(&text, noun).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The password text of the generic item `service`, trimmed.
+fn keychain_lookup_text(service: &str, noun: &str) -> Result<Option<Zeroizing<String>>, String> {
     let mut cmd = crate::process_guard::command(SECURITY_TOOL);
     cmd.args([
         "find-generic-password",
@@ -680,8 +653,8 @@ fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, S
     ]);
     let output = run_command(&mut cmd, None, noun)?;
     if output.status.success() {
-        let text = String::from_utf8_lossy(&output.stdout);
-        return decode_hex(&text, noun).map(Some);
+        let text = Zeroizing::new(String::from_utf8_lossy(&output.stdout).trim().to_string());
+        return Ok(Some(text));
     }
     let err = String::from_utf8_lossy(&output.stderr);
     let err = err.trim();
@@ -692,6 +665,35 @@ fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, S
         return Ok(None);
     }
     Err(format!("keychain lookup failed: {err}"))
+}
+
+/// Store `text` as the generic item `service`, replacing an older one.
+///
+/// `security -i` reads the command from stdin, so the value is never in a process's
+/// arguments, where `ps` shows it to every user (attack 17).
+fn keychain_store_text(service: &str, noun: &str, text: &str) -> Result<(), String> {
+    let line = Zeroizing::new(keychain_store_line(service, text));
+    let mut cmd = crate::process_guard::command(SECURITY_TOOL);
+    cmd.arg("-i");
+    let output = run_command(&mut cmd, Some(line.as_bytes()), noun)?;
+    let err = String::from_utf8_lossy(&output.stderr);
+    // `security -i` can exit 0 when the command in it failed; its errors go to stderr.
+    if output.status.success() && err.trim().is_empty() {
+        Ok(())
+    } else {
+        Err(format!("keychain store failed: {}", err.trim()))
+    }
+}
+
+/// One `security -i` command line that stores `text` under `service`.
+fn keychain_store_line(service: &str, text: &str) -> String {
+    let quote = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    format!(
+        "add-generic-password -U -s {} -a {} -w {}\n",
+        quote(service),
+        quote(KEYCHAIN_ACCOUNT),
+        quote(text)
+    )
 }
 
 fn keychain_delete(service: &str) -> Result<(), String> {
@@ -773,6 +775,17 @@ fn decode_hex(text: &str, noun: &str) -> Result<[u8; KEY_LEN], String> {
     Ok(out)
 }
 
+/// Hex of any even length, as the wrapped key is stored in text-only stores.
+fn decode_hex_vec(text: &str, noun: &str) -> Result<Vec<u8>, String> {
+    let text = text.trim().as_bytes();
+    if !text.len().is_multiple_of(2) {
+        return Err(format!("{noun} is not hex"));
+    }
+    text.chunks(2)
+        .map(|pair| Ok((hex_val(pair[0], noun)? << 4) | hex_val(pair[1], noun)?))
+        .collect()
+}
+
 fn hex_val(byte: u8, noun: &str) -> Result<u8, String> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
@@ -794,6 +807,43 @@ fn dpapi_key_path_from(local_app_data: Option<&std::ffi::OsStr>, file_name: &str
 #[cfg(target_os = "windows")]
 fn dpapi_key_path(file_name: &str) -> PathBuf {
     dpapi_key_path_from(std::env::var_os("LOCALAPPDATA").as_deref(), file_name)
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_protect(data: &[u8], noun: &str) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+
+    unsafe {
+        let input = CRYPT_INTEGER_BLOB {
+            cbData: u32::try_from(data.len()).map_err(|_| format!("{noun} is too long"))?,
+            pbData: data.as_ptr() as *mut u8,
+        };
+        let mut output = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
+        let ok = CryptProtectData(
+            &input,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        );
+        if ok == 0 {
+            return Err(format!("CryptProtectData failed ({})", GetLastError()));
+        }
+        if output.pbData.is_null() || output.cbData == 0 {
+            return Err("CryptProtectData returned an empty blob".to_string());
+        }
+        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        LocalFree(output.pbData.cast());
+        Ok(bytes)
+    }
 }
 
 #[cfg(target_os = "windows")]

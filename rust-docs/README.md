@@ -159,18 +159,27 @@ without a terminal `--yes` is required). Then it runs `git init`, copies
 `dqlrs-web/examples` (bundled into the binary without its ignored caches), and
 commits it as "Initialized dqlrs web examples".
 
-The cache key is wrapped. Each `dqlrs` process unwraps it once and keeps it in
-memory. The unwrap is the prompt:
+The workspace caches (table definitions, local tables, and web query results)
+are sealed with a cache key that dqlrs keeps only behind a password. The first
+time a process needs the cache, dqlrs asks for that password:
 
-| System | Wrap | Prompt |
-| --- | --- | --- |
-| macOS | Secure Enclave wrap in `cache.key.wrap`. An unsigned binary stores the cache key itself as `dqlrs-cache-key-presence` | Touch ID or the login password. Reading the enclave item does not open the cache. Approving the fallback item does |
-| Windows | A Hello-gated CNG key | Windows Hello, or a consent dialog when Hello is unavailable |
-| Linux, including WSL | Argon2id plus AES-256-GCM, `0600` file | A password typed at the terminal |
+- **CLI and REPL:** at the terminal, when stdin is a terminal.
+- **`dqlrs web`:** in the page. A **Cache locked** pill reopens the form after
+  **Not now**.
+- **MCP over stdio, `--serve`, and the notebook:** never. They run without
+  caches.
+- **`DQLRS_NO_CACHE_PROMPT=1`:** never, in any mode. For scripts that run
+  `dqlrs` from a terminal and should not wait for a password.
 
-There is no raw `cache.key` and no keyring collection holding the key. No
-terminal, or a cancelled prompt, means `dqlrs` runs without its caches. A cache
-sealed with an older key misses until it is written again.
+The first run asks you to choose a password (at least 8 characters). An older
+readable cache key is wrapped with it and then deleted, so existing caches stay
+readable. The wrapped key is kept in the login keychain on macOS, the Secret
+Service on Linux, or a DPAPI-protected file on Windows, with a file in the
+dqlrs config folder as the fallback. The files on disk stay encrypted while
+dqlrs runs. If you forget the password, delete `cache.key.wrap` (or the
+`dqlrs-cache-key-wrap` keychain item, or the Secret Service item) to start
+over; the caches fill again as you work. See
+[`password-wrapped-cache-key`](plans/password-wrapped-cache-key.md).
 
 DynamoDB Local is not bundled. `--init-examples` starts it through
 [`dqlrs dynamo start`](#dynamodb-local-dqlrs-dynamo) on port 8000. With Java it

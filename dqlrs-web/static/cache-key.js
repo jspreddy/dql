@@ -1,0 +1,166 @@
+// The cache key unlock form. dqlrs keeps its workspace caches encrypted with a key that is
+// stored only behind a password. `dqlrs web` asks for it here, not at the terminal.
+//
+// GET /api/cache-key says "unlocked", "locked" (a password exists), "new" (choose one),
+// "upgrade" (wrap an older readable key with a new password), or "off". POST /api/cache-key
+// with { password } unlocks or creates. The header pill reopens the form after "Not now".
+
+const MIN_PASSWORD = 8;
+
+const COPY = {
+  locked: {
+    title: "Unlock the cache",
+    text: "dqlrs keeps its workspace caches encrypted. Enter the cache password to use them in this session.",
+    ok: "Unlock",
+  },
+  new: {
+    title: "Choose a cache password",
+    text: "dqlrs encrypts its workspace caches with a key kept behind this password. If you forget it, the caches can't be read and fill again as you work.",
+    ok: "Save password",
+  },
+  upgrade: {
+    title: "Protect the cache with a password",
+    text: "dqlrs now keeps its cache key behind a password. Choose one. The caches you have stay readable.",
+    ok: "Save password",
+  },
+};
+
+function element(tag, props = {}, children = []) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") el.className = value;
+    else if (key === "hidden") el.hidden = value;
+    else el.setAttribute(key, value);
+  }
+  el.append(...children);
+  return el;
+}
+
+// The server's errors are lowercase clauses ("the cache key password was not accepted").
+function sentence(message) {
+  const text = String(message || "").trim();
+  if (!text) return "";
+  const capital = text[0].toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}
+
+function field(id, label) {
+  const input = element("input", {
+    id,
+    type: "password",
+    class: "cache-key-input",
+    autocomplete: "off",
+    spellcheck: "false",
+  });
+  return { input, row: element("label", { class: "cache-key-field", for: id }, [label, input]) };
+}
+
+/**
+ * `startCacheKey({ api, pill, onUnlocked })` checks the key once and opens the form when it is
+ * locked. `api(url, options)` is the page's fetch helper. Returns `{ unlocked() }`, which a
+ * "cache-key" server event calls so every tab drops the form.
+ */
+export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = document.body }) {
+  const title = element("h2", { id: "cache-key-title", class: "dialog-title" });
+  const text = element("p", { id: "cache-key-text", class: "cache-key-text" });
+  const password = field("cache-key-password", "Password");
+  const confirm = field("cache-key-confirm", "Type it again");
+  const error = element("p", { id: "cache-key-error", class: "cache-key-error", role: "alert", hidden: true });
+  const later = element("button", { type: "button", id: "cache-key-later", class: "btn" }, ["Not now"]);
+  const ok = element("button", { type: "submit", id: "cache-key-ok", class: "btn btn-primary" }, ["Unlock"]);
+  const form = element("form", { class: "dialog-card cache-key-card", id: "cache-key-form" }, [
+    title,
+    text,
+    password.row,
+    confirm.row,
+    error,
+    element("div", { class: "dialog-actions" }, [later, ok]),
+  ]);
+  const dialog = element(
+    "dialog",
+    { id: "cache-key-pop", class: "dialog", "aria-labelledby": "cache-key-title", "aria-describedby": "cache-key-text" },
+    [form],
+  );
+  parent.append(dialog);
+  let state = "unlocked";
+
+  function showError(message) {
+    error.textContent = message;
+    error.hidden = !message;
+  }
+
+  function paint(next) {
+    state = next;
+    const asks = Object.hasOwn(COPY, state);
+    pill.hidden = !asks;
+    if (!asks) {
+      if (dialog.open) dialog.close();
+      return;
+    }
+    const copy = COPY[state];
+    title.textContent = copy.title;
+    text.textContent = copy.text;
+    ok.textContent = copy.ok;
+    confirm.row.hidden = state === "locked";
+    password.input.autocomplete = state === "locked" ? "current-password" : "new-password";
+  }
+
+  function open() {
+    if (!Object.hasOwn(COPY, state)) return;
+    password.input.value = "";
+    confirm.input.value = "";
+    showError("");
+    if (!dialog.open) dialog.showModal();
+    password.input.focus();
+  }
+
+  function unlocked() {
+    paint("unlocked");
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const value = password.input.value;
+    if (state !== "locked") {
+      if ([...value].length < MIN_PASSWORD) {
+        showError(`Use at least ${MIN_PASSWORD} characters.`);
+        password.input.focus();
+        return;
+      }
+      if (value !== confirm.input.value) {
+        showError("The two passwords don't match.");
+        confirm.input.focus();
+        return;
+      }
+    }
+    ok.disabled = true;
+    showError("");
+    try {
+      const reply = await api("/api/cache-key", { method: "POST", body: { password: value } });
+      password.input.value = "";
+      confirm.input.value = "";
+      paint(reply.state || "unlocked");
+      onUnlocked();
+    } catch (failure) {
+      showError(sentence(failure?.message) || "That password didn't unlock the cache.");
+      password.input.select();
+    } finally {
+      ok.disabled = false;
+    }
+  });
+  later.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    dialog.close();
+  });
+  pill.addEventListener("click", open);
+
+  api("/api/cache-key")
+    .then((reply) => {
+      paint(reply.state || "unlocked");
+      open();
+    })
+    .catch(() => paint("unlocked"));
+
+  return { unlocked };
+}

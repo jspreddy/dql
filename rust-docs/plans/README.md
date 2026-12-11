@@ -26,7 +26,7 @@ Keep these current when the code changes.
 | --- | --- |
 | [`architecture.md`](architecture.md) | Workspace crates, module boundaries, known boundary gaps |
 | [`testing-strategy.md`](testing-strategy.md) | Parser, expression, planner, Local, CLI, and black-box test layers |
-| [`gated-cache-key.md`](gated-cache-key.md) | Cache key wrapped to a presence-gated hardware key, or a passphrase |
+| [`password-wrapped-cache-key.md`](password-wrapped-cache-key.md) | Cache key kept only behind a password, asked for at the terminal or in the web page |
 
 ## Open: design debt (`todo/`)
 

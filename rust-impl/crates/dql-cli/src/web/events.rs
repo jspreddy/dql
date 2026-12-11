@@ -101,6 +101,14 @@ impl Hub {
         );
     }
 
+    /// The cache key was unlocked, so every tab can drop its unlock prompt.
+    pub(crate) fn cache_key(&self) {
+        publish(
+            &mut self.lock(),
+            frame("cache-key", &json!({ "state": "unlocked" })),
+        );
+    }
+
     /// An agent asked to run a query, or that request changed.
     pub(crate) fn grant_request(&self, requests: &Value) {
         publish(

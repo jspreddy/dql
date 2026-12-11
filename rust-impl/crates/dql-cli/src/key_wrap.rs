@@ -1,11 +1,9 @@
 //! Passphrase wrap for the cache key.
 //!
 //! The blob is magic, a version, Argon2id parameters, a salt, a nonce, then
-//! AES-256-GCM ciphertext of the 32-byte key. The passphrase is read from the
-//! terminal. It never goes onto a session bus. No terminal means the caller
-//! runs without caches.
-
-use std::io::{BufRead, Write};
+//! AES-256-GCM ciphertext of the 32-byte key. The password comes from the
+//! terminal or from the `dqlrs web` unlock form. Without the password the blob
+//! is useless, so where it is stored does not matter for its secrecy.
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -30,11 +28,17 @@ pub(crate) struct Kdf {
     pub p: u32,
 }
 
-/// Interactive cost. Tests use a tiny [`Kdf`] so they stay fast.
+/// Upper bounds for the settings read from a wrap: 1 GiB, 16 passes, 8 lanes.
+const MAX_M_KIB: u32 = 1024 * 1024;
+const MAX_T: u32 = 16;
+const MAX_P: u32 = 8;
+
+/// The cost of a new wrap: 64 MiB and 3 passes, well above OWASP's Argon2id minimum. It runs
+/// once per process. Tests use a tiny [`Kdf`] so they stay fast.
 pub(crate) fn production() -> Kdf {
     Kdf {
-        m_kib: 19 * 1024,
-        t: 2,
+        m_kib: 64 * 1024,
+        t: 3,
         p: 1,
     }
 }
@@ -77,14 +81,17 @@ pub(crate) fn open(blob: &[u8], passphrase: &str) -> Result<[u8; KEY_LEN], Strin
         t: u32::from_le_bytes(blob[10..14].try_into().unwrap()),
         p: u32::from_le_bytes(blob[14..18].try_into().unwrap()),
     };
+    check_kdf(kdf)?;
     let salt: [u8; SALT_LEN] = blob[18..18 + SALT_LEN].try_into().unwrap();
     let nonce: [u8; NONCE_LEN] = blob[18 + SALT_LEN..HEADER_LEN].try_into().unwrap();
     let mut derived = derive(passphrase, &salt, kdf)?;
     let cipher = Aes256Gcm::new_from_slice(&derived).map_err(|_| "wrap key".to_string())?;
     derived.zeroize();
-    let plain = cipher
-        .decrypt(Nonce::from_slice(&nonce), &blob[HEADER_LEN..])
-        .map_err(|_| "the cache key password was not accepted".to_string())?;
+    let plain = zeroize::Zeroizing::new(
+        cipher
+            .decrypt(Nonce::from_slice(&nonce), &blob[HEADER_LEN..])
+            .map_err(|_| WRONG_PASSWORD.to_string())?,
+    );
     if plain.len() != KEY_LEN {
         return Err("wrapped cache key is not 32 bytes".to_string());
     }
@@ -93,77 +100,60 @@ pub(crate) fn open(blob: &[u8], passphrase: &str) -> Result<[u8; KEY_LEN], Strin
     Ok(key)
 }
 
-/// Password for a wrap that already exists.
-#[cfg(unix)]
-pub(crate) fn prompt_existing() -> Result<zeroize::Zeroizing<String>, String> {
-    prompt("Password for the dqlrs cache key: ")
-}
+/// The shortest password accepted for a new wrap.
+pub(crate) const MIN_NEW_PASSWORD: usize = 8;
 
-/// Password for a new wrap, typed twice.
-#[cfg(unix)]
-pub(crate) fn prompt_new() -> Result<zeroize::Zeroizing<String>, String> {
-    let first = prompt("New password for the dqlrs cache key: ")?;
-    let second = prompt("Again: ")?;
-    if first.as_str() != second.as_str() {
-        return Err("the cache key passwords did not match".to_string());
+/// Read a password from the terminal with echo off.
+///
+/// Unix reads `/dev/tty` and Windows reads the console, so piped stdin is left alone. The
+/// REPL runs in raw mode, where Enter never ends a line, so raw mode is switched off for the
+/// prompt and back on afterwards.
+pub(crate) fn prompt(text: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    let raw = crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
+    if raw {
+        let _ = crossterm::terminal::disable_raw_mode();
+        eprintln!();
     }
-    Ok(first)
-}
-
-#[cfg(unix)]
-fn prompt(text: &str) -> Result<zeroize::Zeroizing<String>, String> {
-    let mut tty = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")
-        .map_err(|_| "there is no terminal to ask for the cache key password".to_string())?;
-    write!(tty, "{text}").map_err(|err| err.to_string())?;
-    tty.flush().map_err(|err| err.to_string())?;
-    let line = read_hidden(&mut tty)?;
+    let read = rpassword::prompt_password(text);
+    if raw {
+        let _ = crossterm::terminal::enable_raw_mode();
+    }
+    let line = zeroize::Zeroizing::new(
+        read.map_err(|err| format!("the cache key password could not be read ({err})"))?,
+    );
     check_passphrase(&line)?;
-    Ok(zeroize::Zeroizing::new(line))
-}
-
-#[cfg(unix)]
-fn read_hidden(tty: &mut std::fs::File) -> Result<String, String> {
-    use std::os::fd::AsRawFd;
-    let fd = tty.as_raw_fd();
-    let mut old = std::mem::MaybeUninit::<libc::termios>::uninit();
-    if unsafe { libc::tcgetattr(fd, old.as_mut_ptr()) } != 0 {
-        return Err("the terminal could not hide the cache key password".to_string());
-    }
-    let old = unsafe { old.assume_init() };
-    let mut hidden = old;
-    hidden.c_lflag &= !libc::ECHO;
-    hidden.c_lflag |= libc::ECHONL;
-    if unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &hidden) } != 0 {
-        return Err("the terminal could not hide the cache key password".to_string());
-    }
-    let restored = Echo(fd, old);
-    let mut line = String::new();
-    std::io::BufReader::new(&mut *tty)
-        .read_line(&mut line)
-        .map_err(|err| err.to_string())?;
-    drop(restored);
-    if line.ends_with('\n') {
-        line.pop();
-    }
-    if line.ends_with('\r') {
-        line.pop();
-    }
     Ok(line)
 }
 
-#[cfg(unix)]
-struct Echo(i32, libc::termios);
-
-#[cfg(unix)]
-impl Drop for Echo {
-    fn drop(&mut self) {
-        unsafe {
-            libc::tcsetattr(self.0, libc::TCSAFLUSH, &self.1);
-        }
+/// Why a new password is refused, if it is.
+pub(crate) fn new_password_problem(passphrase: &str) -> Option<String> {
+    if passphrase.chars().count() < MIN_NEW_PASSWORD {
+        return Some(format!(
+            "the cache key password needs at least {MIN_NEW_PASSWORD} characters"
+        ));
     }
+    check_passphrase(passphrase).err()
+}
+
+/// The error `open` gives for a password that does not open the wrap.
+pub(crate) const WRONG_PASSWORD: &str = "the cache key password was not accepted";
+
+/// The Argon2id settings come from the file, so a crafted file must not be able to ask for
+/// gigabytes of memory or hours of work before the password is even checked.
+fn check_kdf(kdf: Kdf) -> Result<(), String> {
+    let memory = (8..=MAX_M_KIB).contains(&kdf.m_kib);
+    let passes = (1..=MAX_T).contains(&kdf.t);
+    let lanes = (1..=MAX_P).contains(&kdf.p);
+    if memory && passes && lanes {
+        Ok(())
+    } else {
+        Err("the wrapped cache key asks for Argon2 settings out of range".to_string())
+    }
+}
+
+/// Whether `bytes` is a wrap this module wrote (by its magic), as opposed to, say, DPAPI output.
+pub(crate) fn is_wrap(bytes: &[u8]) -> bool {
+    bytes.len() >= 4 && &bytes[..4] == MAGIC
 }
 
 fn check_passphrase(passphrase: &str) -> Result<(), String> {
@@ -233,9 +223,32 @@ mod tests {
     #[test]
     fn production_kdf_is_the_interactive_cost() {
         let kdf = production();
-        assert!(kdf.m_kib >= 19 * 1024);
-        assert!(kdf.t >= 2);
+        assert!(kdf.m_kib >= 64 * 1024);
+        assert!(kdf.t >= 3);
         assert_eq!(kdf.p, 1);
+        assert!(check_kdf(kdf).is_ok());
+    }
+
+    #[test]
+    fn a_wrap_that_asks_for_too_much_work_is_refused_before_hashing() {
+        let key = [3u8; KEY_LEN];
+        let mut blob = seal(&key, "pw", fast()).unwrap();
+        blob[6..10].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(open(&blob, "pw").unwrap_err().contains("out of range"));
+        let mut blob = seal(&key, "pw", fast()).unwrap();
+        blob[10..14].copy_from_slice(&1000u32.to_le_bytes());
+        assert!(open(&blob, "pw").unwrap_err().contains("out of range"));
+        let mut blob = seal(&key, "pw", fast()).unwrap();
+        blob[14..18].copy_from_slice(&0u32.to_le_bytes());
+        assert!(open(&blob, "pw").unwrap_err().contains("out of range"));
+    }
+
+    #[test]
+    fn new_passwords_need_eight_characters() {
+        assert!(new_password_problem("short").is_some());
+        assert!(new_password_problem("").is_some());
+        assert!(new_password_problem("eight ch").is_none());
+        assert!(new_password_problem(&"x".repeat(2000)).is_some());
     }
 
     #[test]

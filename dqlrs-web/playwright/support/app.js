@@ -33,6 +33,18 @@ function dqlrsBinary() {
 }
 
 // Run one command with `dqlrs -c` against DynamoDB Local, outside the web server.
+// The cache key for a test server and its `dqlrs -c` runs. Debug builds read a raw key file from
+// DQLRS_CACHE_KEY_FILE, so most tests never meet the password form. `cacheLock` tests keep the
+// password-wrapped key in a file instead (DQLRS_CACHE_WRAP_FILE), with a cheap Argon2.
+function cacheKeyEnv(configHome, cacheLock = false) {
+  if (!configHome) return {};
+  const dir = path.join(configHome, "dqlrs");
+  if (cacheLock) {
+    return { DQLRS_CACHE_KEY_FILE: "", DQLRS_CACHE_WRAP_FILE: path.join(dir, "cache.key.wrap") };
+  }
+  return { DQLRS_CACHE_KEY_FILE: path.join(dir, "cache.key"), DQLRS_CACHE_WRAP_FILE: "" };
+}
+
 // `configHome` is the server's config folder, so a command reads the caches the server sealed.
 function runCommand(binary, command, configHome) {
   // dqlrs keeps its cache in <working directory>/.dqlrs-cache, so run it in a throwaway folder.
@@ -49,6 +61,7 @@ function runCommand(binary, command, configHome) {
         AWS_REGION: "us-west-1",
         AWS_EC2_METADATA_DISABLED: "true",
         ...(configHome ? { XDG_CONFIG_HOME: configHome } : {}),
+        ...cacheKeyEnv(configHome),
       },
     });
   } finally {
@@ -157,6 +170,12 @@ export const test = base.extend({
   mcp: [false, { option: true }],
   // An MCP token from an earlier start: the server finds only its hash and cannot show the config.
   storedMcpToken: [null, { option: true }],
+  // Keep the cache key behind the password form instead of a raw test key file.
+  cacheLock: [false, { option: true }],
+  // Hex of a password-wrapped cache key from an earlier start (needs cacheLock).
+  storedCacheWrap: [null, { option: true }],
+  // Hex of a readable 32-byte cache key an older version left (needs cacheLock).
+  storedLegacyKey: [null, { option: true }],
   artifactShots: [async ({ page }, use) => {
     const restore = installScreenshotGate(page);
     try {
@@ -179,7 +198,7 @@ export const test = base.extend({
     }
     await use();
   }, { auto: true }],
-  app: async ({ isolateCwd, workspaceSource, mcp, storedMcpToken, context }, use) => {
+  app: async ({ isolateCwd, workspaceSource, mcp, storedMcpToken, cacheLock, storedCacheWrap, storedLegacyKey, context }, use) => {
     // The server reports paths under its canonical root, and macOS links /var to /private/var.
     const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dqlrs-web-")));
     copyWorkspace(workspaceSource, workspace);
@@ -190,6 +209,11 @@ export const test = base.extend({
       fs.mkdirSync(path.join(configHome, "dqlrs"), { mode: 0o700 });
       const hash = createHash("sha256").update(storedMcpToken).digest("hex");
       fs.writeFileSync(path.join(configHome, "dqlrs", "mcp-token.sha256"), `${hash}\n`, { mode: 0o600 });
+    }
+    for (const [hex, name] of [[storedCacheWrap, "cache.key.wrap"], [storedLegacyKey, "cache.key"]]) {
+      if (!hex) continue;
+      fs.mkdirSync(path.join(configHome, "dqlrs"), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(configHome, "dqlrs", name), Buffer.from(hex, "hex"), { mode: 0o600 });
     }
     const port = await freePort();
     const binary = dqlrsBinary();
@@ -211,6 +235,7 @@ export const test = base.extend({
           AWS_REGION: "us-west-1",
           AWS_EC2_METADATA_DISABLED: "true",
           XDG_CONFIG_HOME: configHome,
+          ...cacheKeyEnv(configHome, cacheLock),
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
