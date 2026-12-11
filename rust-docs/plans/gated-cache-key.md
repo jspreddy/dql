@@ -33,12 +33,19 @@ Encrypt the cache key to the public key with ECIES. That does not prompt.
 Decrypt with the private key. That prompts for Touch ID or the login password,
 and the private key is not exportable.
 
-The data-protection keychain requires a signed binary. When enclave key creation
-fails, store the cache key as a generic password whose access control is
-`kSecAccessControlUserPresence` (`dqlrs-cache-key-presence`). Every read prompts,
-including a read by another program. There is no silent
-`security find-generic-password` path. Do not lock the login keychain after the
-read. That would lock every other app. The item itself is the lock.
+The data-protection keychain requires a signed binary. The enclave item is not
+the cache key. Another process that reads it cannot decipher the cache. The
+cache key is the ciphertext in `cache.key.wrap`. Decrypting that file with the
+enclave key prompts. If the person approves the prompt for that process, it
+receives the cache key.
+
+When enclave key creation fails, store the cache key itself as a generic
+password whose access control is `kSecAccessControlUserPresence`
+(`dqlrs-cache-key-presence`). Every read prompts, including a read by another
+program. There is no silent `security find-generic-password` path. Once the
+person approves, the reader has the cache key in the clear and can decipher the
+cache. Do not lock the login keychain after the read. That would lock every
+other app. The item itself is the lock.
 
 `SecKeychainAddGenericPassword` cannot express user presence. Do not use it for
 this key.

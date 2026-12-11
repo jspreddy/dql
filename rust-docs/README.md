@@ -164,7 +164,7 @@ memory. The unwrap is the prompt:
 
 | System | Wrap | Prompt |
 | --- | --- | --- |
-| macOS | Secure Enclave, or a user-presence keychain item | Touch ID or the login password, on every decrypt |
+| macOS | Secure Enclave wrap in `cache.key.wrap`. An unsigned binary stores the cache key itself as `dqlrs-cache-key-presence` | Touch ID or the login password. Reading the enclave item does not open the cache. Approving the fallback item does |
 | Windows | A Hello-gated CNG key | Windows Hello, or a consent dialog when Hello is unavailable |
 | Linux, including WSL | Argon2id plus AES-256-GCM, `0600` file | A password typed at the terminal |
 

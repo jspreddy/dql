@@ -8,10 +8,13 @@
 > from system folders, not `PATH`. The cache key is wrapped. Unwrapping is the prompt: Secure
 > Enclave or a user-presence keychain item on macOS, a Hello-gated CNG decrypt on Windows, and a
 > passphrase from the terminal on Linux. The unwrapped key stays in the process. Old readable
-> copies are deleted and are not copied into the wrap. **Still open:** a same-user program
-> reading the key from a running dqlrs after the person has unwrapped it. Running agents as
-> another user ([`03-isolation`](../attack-fixes/03-isolation-separate-uid-and-keyring-bus.md))
-> closes that.
+> copies are deleted and are not copied into the wrap. Reading the Secure Enclave keychain item
+> does not decipher the cache: that item is a hardware key, and opening `cache.key.wrap` asks for
+> Touch ID or the login password. The unsigned-binary fallback item `dqlrs-cache-key-presence` is
+> the cache key, so approving its prompt does. **Still open:** a same-user program reading the key
+> from a running dqlrs after unwrap, and that fallback item after the person approves it. Running
+> agents as another user
+> ([`03-isolation`](../attack-fixes/03-isolation-separate-uid-and-keyring-bus.md)) closes both.
 
 **Severity:** Critical. **Found by:** both; key-path overrides by Cursor. **Needs:** a shell, or
 any file or command tool, as the person's OS user. **Under `aws-vault exec`:** unchanged.
