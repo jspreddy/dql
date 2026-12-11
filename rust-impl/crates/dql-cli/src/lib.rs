@@ -4,8 +4,11 @@ mod cache_seal;
 pub mod config;
 pub mod dynamo;
 pub mod error;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod gated_store;
 pub mod help;
 pub mod history;
+mod key_wrap;
 mod local_tables;
 pub mod mcp;
 pub mod meta;

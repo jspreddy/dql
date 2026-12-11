@@ -6,6 +6,12 @@
 //!
 //! The 32-byte key is per OS user and it does not live next to the cache files.
 //!
+//! It is stored wrapped. Unwrapping is the prompt: a Secure Enclave decrypt or a
+//! user-presence keychain item on macOS, a Windows Hello (or consent-gated) CNG
+//! decrypt on Windows, and a passphrase from the terminal everywhere else. The
+//! unwrapped key is kept for the rest of this process. No terminal, or a
+//! cancelled prompt, leaves caches off. See `rust-docs/plans/gated-cache-key.md`.
+//!
 //! Older versions kept the MCP token as a second raw item in these stores. `api_token` now keeps
 //! only its hash; [`LegacyApiToken`] reads the old item once so it can be hashed, then deletes it.
 
@@ -39,8 +45,12 @@ struct SecretId {
     env_var: &'static str,
     file_name: &'static str,
     kind: &'static str,
+    /// Where older versions kept it on macOS; moved once, then deleted.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     keychain_service: &'static str,
-    label: &'static str,
+    /// The macOS item written by the previous presence check. Deleted, not copied.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    protected_service: &'static str,
     lost: &'static str,
 }
 
@@ -50,7 +60,7 @@ const CACHE_SECRET: SecretId = SecretId {
     file_name: "cache.key",
     kind: "cache-key",
     keychain_service: "dqlrs-cache-key",
-    label: "dqlrs cache key",
+    protected_service: "dqlrs-cache-key-protected",
     lost: "Losing it makes cached table definitions and query history unreadable.",
 };
 
@@ -74,7 +84,9 @@ struct LegacyId {
 const SECRET_TOOL_DIRS: &[&str] = &["/usr/bin", "/bin", "/run/current-system/sw/bin"];
 const SECURITY_TOOL: &str = "/usr/bin/security";
 
-static KEY: Mutex<Option<[u8; KEY_LEN]>> = Mutex::new(None);
+/// The process key, or why it could not be had. A failure is kept too, so a dismissed prompt
+/// is not asked again for every cache read in the same process.
+static KEY: Mutex<Option<Result<[u8; KEY_LEN], String>>> = Mutex::new(None);
 static KEY_ERROR_LOGGED: AtomicBool = AtomicBool::new(false);
 static FILE_KEY: Mutex<()> = Mutex::new(());
 
@@ -93,24 +105,22 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The process key. The first call loads or creates it. Later calls reuse it.
 pub(crate) fn cache_key() -> Result<[u8; KEY_LEN], String> {
     let mut slot = lock(&KEY);
-    if let Some(key) = *slot {
-        return Ok(key);
+    if let Some(found) = slot.as_ref() {
+        return found.clone();
     }
-    match load_platform_key(&CACHE_SECRET) {
-        Ok(key) => {
-            *slot = Some(key);
-            Ok(key)
-        }
-        Err(err) => {
-            if !KEY_ERROR_LOGGED.swap(true, Ordering::Relaxed) {
-                eprintln!(
-                    "{}",
-                    crate::style::Style::stderr().warn(&format!("dqlrs cache key: {err}"))
-                );
-            }
-            Err(err)
+    let found = load_platform_key(&CACHE_SECRET);
+    if let Err(err) = &found {
+        if !KEY_ERROR_LOGGED.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "{}",
+                crate::style::Style::stderr().warn(&format!(
+                    "dqlrs cache key: {err}; caches are off for this run"
+                ))
+            );
         }
     }
+    *slot = Some(found.clone());
+    found
 }
 
 fn load_platform_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
@@ -256,11 +266,19 @@ fn legacy_dpapi() -> Result<Option<([u8; KEY_LEN], LegacyPlace)>, String> {
 }
 
 fn load_os_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    match os_store() {
-        Store::File => load_or_create_file(&default_key_file(secret.file_name), secret),
-        Store::SecretService => load_secret_service_key(secret),
-        Store::Keychain => load_keychain_key(secret),
-        Store::Dpapi => load_dpapi_key(secret),
+    // The legacy token still uses `os_store`. The cache key does not: a prompt
+    // inside this process must not be followed by a silent read of an unlocked store.
+    #[cfg(target_os = "macos")]
+    {
+        return load_macos_key(secret);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return load_windows_key(secret);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        load_passphrase_key(secret)
     }
 }
 
@@ -333,60 +351,80 @@ fn key_from_exact(bytes: &[u8], place: &str, noun: &str) -> Result<[u8; KEY_LEN]
     Ok(key)
 }
 
-fn load_secret_service_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    match secret_lookup(secret.kind, secret.noun)? {
-        Some(key) => Ok(key),
-        None => {
-            let key = random_key()?;
-            if let Err(err) = secret_store(secret.kind, secret.label, secret.noun, &key) {
-                eprintln!(
-                    "{}",
-                    crate::style::Style::stderr().warn(&format!(
-                        "dqlrs {}: secret service store failed ({err}); using the file fallback",
-                        secret.noun
-                    ))
-                );
-                return load_or_create_file(&default_key_file(secret.file_name), secret);
-            }
-            announce(secret, "the desktop secret service");
-            Ok(key)
-        }
-    }
+/// Passphrase wrap. The blob is useless without the password typed at the terminal.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn load_passphrase_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+    let path = default_key_file(crate::key_wrap::WRAP_FILE);
+    let key = if path.is_file() {
+        let blob = fs::read(&path).map_err(|err| err.to_string())?;
+        let passphrase = crate::key_wrap::prompt_existing()?;
+        crate::key_wrap::open(&blob, &passphrase)?
+    } else {
+        let passphrase = crate::key_wrap::prompt_new()?;
+        let key = random_key()?;
+        let blob = crate::key_wrap::seal(&key, &passphrase, crate::key_wrap::production())?;
+        write_private(&path, &blob).map_err(|err| err.to_string())?;
+        announce(secret, &path.display().to_string());
+        key
+    };
+    retire_old_cache_key(secret);
+    Ok(key)
 }
 
-fn load_keychain_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    if !login_keychain_present(home.as_deref()) {
-        return load_or_create_file(&default_key_file(secret.file_name), secret);
+/// Secure Enclave wrap, or a user-presence keychain item when the enclave is unavailable.
+#[cfg(target_os = "macos")]
+fn load_macos_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+    finish_gated(secret, &default_key_file(crate::key_wrap::WRAP_FILE))
+}
+
+/// Windows Hello (or a consent dialog) as part of decrypting the wrap.
+#[cfg(target_os = "windows")]
+fn load_windows_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+    finish_gated(secret, &dpapi_key_path(crate::key_wrap::WRAP_FILE))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn finish_gated(secret: &SecretId, path: &Path) -> Result<[u8; KEY_LEN], String> {
+    let existing = if path.is_file() {
+        Some(fs::read(path).map_err(|err| err.to_string())?)
+    } else {
+        None
+    };
+    let opened = crate::gated_store::open_or_create(existing.as_deref())?;
+    if let Some(blob) = &opened.new_wrap {
+        write_private(path, blob).map_err(|err| err.to_string())?;
+        announce(secret, &path.display().to_string());
     }
-    match keychain_lookup(secret.keychain_service, secret.noun) {
-        Ok(Some(key)) => Ok(key),
-        Ok(None) => {
-            let key = random_key()?;
-            if let Err(err) = keychain_store(secret.keychain_service, secret.noun, &key) {
-                eprintln!(
-                    "{}",
-                    crate::style::Style::stderr().warn(&format!(
-                        "dqlrs {}: keychain store failed ({err}); using the file fallback",
-                        secret.noun
-                    ))
-                );
-                return load_or_create_file(&default_key_file(secret.file_name), secret);
-            }
-            announce(secret, "the login keychain");
-            Ok(key)
+    retire_old_cache_key(secret);
+    Ok(opened.key)
+}
+
+/// Delete copies any same-user process could read. The bytes are not copied forward.
+///
+/// The file deletes are cheap. Asking `security` or `secret-tool` can raise a
+/// store prompt, so that happens once and a stamp records it.
+fn retire_old_cache_key(secret: &SecretId) {
+    let _ = fs::remove_file(default_key_file(secret.file_name));
+    #[cfg(target_os = "windows")]
+    {
+        let _ = fs::remove_file(dpapi_key_path(secret.file_name));
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let stamp = default_key_file("cache.key.retired");
+        if stamp.is_file() {
+            return;
         }
-        Err(err) if keychain_unavailable(&err) => {
-            eprintln!(
-                "{}",
-                crate::style::Style::stderr().warn(&format!(
-                    "dqlrs {}: keychain lookup failed ({err}); using the file fallback",
-                    secret.noun
-                ))
-            );
-            load_or_create_file(&default_key_file(secret.file_name), secret)
+        #[cfg(target_os = "macos")]
+        {
+            let _ = keychain_delete(secret.keychain_service);
+            let _ = keychain_delete(secret.protected_service);
         }
-        Err(err) => Err(err),
+        #[cfg(target_os = "linux")]
+        {
+            let _ = secret_clear(secret.kind);
+        }
+        let _ = write_private(&stamp, b"");
     }
 }
 
@@ -401,18 +439,6 @@ fn login_keychain_present(home: Option<&Path>) -> bool {
     }
     let dir = home.join("Library").join("Keychains");
     dir.join("login.keychain-db").is_file() || dir.join("login.keychain").is_file()
-}
-
-fn load_dpapi_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    #[cfg(target_os = "windows")]
-    {
-        load_dpapi_key_windows(secret)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = secret;
-        Err("DPAPI secrets are only available on Windows".to_string())
-    }
 }
 
 fn announce(secret: &SecretId, place: &str) {
@@ -613,19 +639,6 @@ fn secret_lookup(kind: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String
     Err(format!("secret-tool lookup failed: {err}"))
 }
 
-fn secret_store(kind: &str, label: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), String> {
-    let hex = Zeroizing::new(encode_hex(key));
-    let label_arg = format!("--label={label}");
-    let mut cmd = secret_tool_command()?;
-    cmd.args(["store", &label_arg, "service", SECRET_SERVICE, "kind", kind]);
-    let output = run_command(&mut cmd, Some(hex.as_bytes()), noun)?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let err = String::from_utf8_lossy(&output.stderr);
-    Err(format!("secret-tool store failed: {}", err.trim()))
-}
-
 fn secret_clear(kind: &str) -> Result<(), String> {
     let mut cmd = secret_tool_command()?;
     cmd.args(["clear", "service", SECRET_SERVICE, "kind", kind]);
@@ -679,34 +692,6 @@ fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, S
         return Ok(None);
     }
     Err(format!("keychain lookup failed: {err}"))
-}
-
-fn keychain_store(service: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), String> {
-    // `security -i` reads the command from stdin, so the secret is never in a process's
-    // arguments, where `ps` shows it to every user (attack 17).
-    let hex = Zeroizing::new(encode_hex(key));
-    let line = Zeroizing::new(keychain_store_line(service, &hex));
-    let mut cmd = crate::process_guard::command(SECURITY_TOOL);
-    cmd.arg("-i");
-    let output = run_command(&mut cmd, Some(line.as_bytes()), noun)?;
-    let err = String::from_utf8_lossy(&output.stderr);
-    // `security -i` can exit 0 when the command in it failed; its errors go to stderr.
-    if output.status.success() && err.trim().is_empty() {
-        Ok(())
-    } else {
-        Err(format!("keychain store failed: {}", err.trim()))
-    }
-}
-
-/// One `security -i` command line that stores `hex` under `service`.
-fn keychain_store_line(service: &str, hex: &str) -> String {
-    let quote = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
-    format!(
-        "add-generic-password -U -s {} -a {} -w {}\n",
-        quote(service),
-        quote(KEYCHAIN_ACCOUNT),
-        quote(hex)
-    )
 }
 
 fn keychain_delete(service: &str) -> Result<(), String> {
@@ -797,21 +782,6 @@ fn hex_val(byte: u8, noun: &str) -> Result<u8, String> {
     }
 }
 
-#[cfg(target_os = "windows")]
-fn load_dpapi_key_windows(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    let path = dpapi_key_path(secret.file_name);
-    if path.is_file() {
-        let blob = fs::read(&path).map_err(|err| err.to_string())?;
-        let raw = Zeroizing::new(dpapi_unprotect(&blob, secret.noun)?);
-        return key_from_exact(&raw, &path.display().to_string(), secret.noun);
-    }
-    let key = random_key()?;
-    let blob = dpapi_protect(&key, secret.noun)?;
-    write_private(&path, &blob).map_err(|err| err.to_string())?;
-    announce(secret, &path.display().to_string());
-    Ok(key)
-}
-
 #[cfg(any(target_os = "windows", test))]
 fn dpapi_key_path_from(local_app_data: Option<&std::ffi::OsStr>, file_name: &str) -> PathBuf {
     let base = match local_app_data {
@@ -824,43 +794,6 @@ fn dpapi_key_path_from(local_app_data: Option<&std::ffi::OsStr>, file_name: &str
 #[cfg(target_os = "windows")]
 fn dpapi_key_path(file_name: &str) -> PathBuf {
     dpapi_key_path_from(std::env::var_os("LOCALAPPDATA").as_deref(), file_name)
-}
-
-#[cfg(target_os = "windows")]
-fn dpapi_protect(data: &[u8], noun: &str) -> Result<Vec<u8>, String> {
-    use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
-    use windows_sys::Win32::Security::Cryptography::{
-        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-    };
-
-    unsafe {
-        let mut input = CRYPT_INTEGER_BLOB {
-            cbData: u32::try_from(data.len()).map_err(|_| format!("{noun} is too long"))?,
-            pbData: data.as_ptr() as *mut u8,
-        };
-        let mut output = CRYPT_INTEGER_BLOB {
-            cbData: 0,
-            pbData: std::ptr::null_mut(),
-        };
-        let ok = CryptProtectData(
-            &input,
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        );
-        if ok == 0 {
-            return Err(format!("CryptProtectData failed ({})", GetLastError()));
-        }
-        if output.pbData.is_null() || output.cbData == 0 {
-            return Err("CryptProtectData returned an empty blob".to_string());
-        }
-        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(output.pbData.cast());
-        Ok(bytes)
-    }
 }
 
 #[cfg(target_os = "windows")]
@@ -1109,19 +1042,6 @@ mod tests {
     }
 
     #[test]
-    fn the_keychain_secret_goes_on_stdin_not_in_arguments() {
-        let line = keychain_store_line("dqlrs-cache", "ab12");
-        assert_eq!(
-            line,
-            "add-generic-password -U -s \"dqlrs-cache\" -a \"dqlrs\" -w \"ab12\"\n"
-        );
-        assert_eq!(
-            keychain_store_line("a\"b", "x"),
-            "add-generic-password -U -s \"a\\\"b\" -a \"dqlrs\" -w \"x\"\n"
-        );
-    }
-
-    #[test]
     fn a_home_without_a_login_keychain_is_not_the_keychain_store() {
         let dir = tempfile::tempdir().unwrap();
         assert!(!login_keychain_present(None));
@@ -1170,30 +1090,5 @@ mod tests {
         assert!(decode_hex("zz", "api token")
             .unwrap_err()
             .contains("api token"));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn secret_service_round_trip_when_present() {
-        if is_wsl()
-            || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
-            || secret_tool().is_none()
-        {
-            return;
-        }
-        if secret_lookup("cache-key-absent-probe", "cache key").is_err() {
-            return;
-        }
-        let kind = format!("cache-key-test-{}", std::process::id());
-        let key = random_key().unwrap();
-        struct Clear(String);
-        impl Drop for Clear {
-            fn drop(&mut self) {
-                let _ = secret_clear(&self.0);
-            }
-        }
-        let _clear = Clear(kind.clone());
-        secret_store(&kind, "dqlrs cache key", "cache key", &key).unwrap();
-        assert_eq!(secret_lookup(&kind, "cache key").unwrap().unwrap(), key);
     }
 }

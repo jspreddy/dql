@@ -159,6 +159,19 @@ without a terminal `--yes` is required). Then it runs `git init`, copies
 `dqlrs-web/examples` (bundled into the binary without its ignored caches), and
 commits it as "Initialized dqlrs web examples".
 
+The cache key is wrapped. Each `dqlrs` process unwraps it once and keeps it in
+memory. The unwrap is the prompt:
+
+| System | Wrap | Prompt |
+| --- | --- | --- |
+| macOS | Secure Enclave wrap in `cache.key.wrap`. An unsigned binary stores the cache key itself as `dqlrs-cache-key-presence` | Touch ID or the login password. Reading the enclave item does not open the cache. Approving the fallback item does |
+| Windows | A Hello-gated CNG key | Windows Hello, or a consent dialog when Hello is unavailable |
+| Linux, including WSL | Argon2id plus AES-256-GCM, `0600` file | A password typed at the terminal |
+
+There is no raw `cache.key` and no keyring collection holding the key. No
+terminal, or a cancelled prompt, means `dqlrs` runs without its caches. A cache
+sealed with an older key misses until it is written again.
+
 DynamoDB Local is not bundled. `--init-examples` starts it through
 [`dqlrs dynamo start`](#dynamodb-local-dqlrs-dynamo) on port 8000. With Java it
 downloads AWS's `dynamodb_local_latest.tar.gz` once into the shared folder,

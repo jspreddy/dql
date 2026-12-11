@@ -31,10 +31,35 @@ proposal below:
 - **`secret-tool` runs from `/usr/bin`, `/bin`, or `/run/current-system/sw/bin`**, and `security`
   from `/usr/bin/security`. A program earlier on `PATH` is never asked for a key.
 
-Not done: the cache key is still readable by any process of the user. Presence gating (the
-Security framework with `kSecAccessControlUserPresence`, Windows Hello, polkit) needs platform
-work that cannot be tested on Linux CI, and the keychain store still passes the hex key in
-`security`'s arguments (`17`). Memory-only results are [`05-fix`](05-fix-memory-only-results-by-default.md).
+- **The cache key is wrapped, and the unwrap is the prompt.** `key_wrap.rs` and
+  `gated_store.rs`, with the unwrapped key held once per process (a refusal is kept too, so a
+  dismissed prompt is not asked again for every cache read). Design:
+  [`gated-cache-key`](../../plans/gated-cache-key.md).
+  - **macOS:** the cache key is ECIES ciphertext in `cache.key.wrap`. The keychain item
+    `dqlrs-cache-wrap` is a Secure Enclave private key, and that key is not exportable. Another
+    process that reads the keychain item does not receive the cache key and cannot decipher the
+    cache. Deciphering means decrypting the wrap, which asks for Touch ID or the login password.
+    If the person approves that prompt for the other process, it receives the 32-byte key and can
+    open the caches. An unsigned binary cannot use the data-protection keychain, so it stores the
+    cache key itself as the generic password `dqlrs-cache-key-presence`
+    (`kSecAccessControlUserPresence`). That read also prompts. Once the person approves, the other
+    process has the cache key in the clear and can decipher the cache. The older `dqlrs-cache-key`
+    and `dqlrs-cache-key-protected` items are deleted and are not copied forward.
+  - **Windows:** `NCryptDecrypt` of a non-exportable RSA key in the Passport provider asks for
+    Windows Hello. Without that provider, the software key storage provider asks for consent.
+    The wrap is `%LOCALAPPDATA%\dqlrs\cache.key.wrap`. DPAPI is not the cache key.
+  - **Linux, including WSL:** Argon2id and AES-256-GCM. The passphrase is read from `/dev/tty`.
+    No terminal means caches stay off. The Secret Service collection is not used for this key.
+  - **Tests:** `key_wrap` round-trips the passphrase blob. The macOS and Windows decrypt paths
+    have not been run on those systems.
+
+What this does not stop: a program running as the person can still read the unwrapped key from a
+dqlrs process, or get the person to approve a prompt that a process it started raised. On the
+Secure Enclave path that approval decrypts `cache.key.wrap`; the keychain item itself is not the
+cache key. On the unsigned-binary fallback the approval returns the cache key from
+`dqlrs-cache-key-presence`. Running agents as another user
+([`03-isolation`](03-isolation-separate-uid-and-keyring-bus.md)) still closes both.
+Memory-only results are [`05-fix`](05-fix-memory-only-results-by-default.md).
 
 ## Goal
 
