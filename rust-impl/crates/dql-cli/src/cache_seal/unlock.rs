@@ -77,6 +77,26 @@ pub(super) fn prompt_disabled_by_env() -> bool {
     std::env::var_os("DQLRS_NO_CACHE_PROMPT").is_some_and(|value| !value.is_empty() && value != "0")
 }
 
+/// Whether a prompt could unlock the key in this process. It never prompts itself.
+pub(super) fn can_ask() -> bool {
+    can_ask_with(
+        prompt_disabled_by_env(),
+        prompt_mode(),
+        std::io::stdin().is_terminal(),
+    )
+}
+
+fn can_ask_with(disabled: bool, mode: PromptMode, stdin_is_terminal: bool) -> bool {
+    if disabled {
+        return false;
+    }
+    match mode {
+        PromptMode::Never => false,
+        PromptMode::Browser => true,
+        PromptMode::Terminal => stdin_is_terminal,
+    }
+}
+
 /// The first `cache_key` call in a process lands here.
 pub(super) fn load(secret: &SecretId) -> KeyState {
     if prompt_disabled_by_env() {
@@ -559,6 +579,20 @@ mod tests {
             pick_wrap(Err("store down".to_string()), None).unwrap_err(),
             "store down"
         );
+    }
+
+    #[test]
+    fn caches_are_skipped_when_nothing_can_ask() {
+        // MCP over stdio, --serve, and the notebook.
+        assert!(!can_ask_with(false, PromptMode::Never, true));
+        // The CLI with piped stdin.
+        assert!(!can_ask_with(false, PromptMode::Terminal, false));
+        // DQLRS_NO_CACHE_PROMPT wins in every mode.
+        assert!(!can_ask_with(true, PromptMode::Terminal, true));
+        assert!(!can_ask_with(true, PromptMode::Browser, true));
+        // A terminal, or the dqlrs web page, can still ask on first use.
+        assert!(can_ask_with(false, PromptMode::Terminal, true));
+        assert!(can_ask_with(false, PromptMode::Browser, false));
     }
 
     #[test]

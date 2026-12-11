@@ -54,6 +54,13 @@ second, different key.
 included, and the run goes without disk caches and without a warning. Scripts
 and test harnesses that run dqlrs under a terminal set it.
 
+When nothing can ask (MCP over stdio, `--serve`, the notebook, a CLI whose
+stdin is not a terminal, or `DQLRS_NO_CACHE_PROMPT`), the session skips its
+disk caches entirely, as an in-memory session does: no `.dqlrs-cache` folder,
+no sealed files, and no failed writes. `cache_seal::disk_cache_available`
+decides this without prompting, so the CLI and REPL still ask only when the
+cache is first needed.
+
 The answer is kept for the process. A failed terminal prompt turns caches off
 for that run instead of asking again on every read.
 

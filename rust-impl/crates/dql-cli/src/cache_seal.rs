@@ -143,6 +143,38 @@ pub(crate) fn cache_key() -> Result<[u8; KEY_LEN], String> {
     result
 }
 
+/// Whether this process can have the cache key, without asking for it yet.
+///
+/// False when the key is already off, or when nothing could ask for the password. Then the
+/// session skips its disk caches: no folders, no sealed files, no failed writes. The one-time
+/// note says why. True when the key is unlocked, a test key file stands in, or a prompt could
+/// still unlock it (the terminal on first use, or the `dqlrs web` page).
+pub(crate) fn disk_cache_available() -> bool {
+    match lock(&KEY).as_ref() {
+        Some(KeyState::Unlocked(_)) | Some(KeyState::Locked) => return true,
+        Some(KeyState::Off(_)) => return false,
+        None => {}
+    }
+    if key_file_override() || unlock::can_ask() {
+        return true;
+    }
+    // Nothing can ask, so this settles the key as off without prompting, and notes it once.
+    let _ = cache_key();
+    false
+}
+
+/// Debug and test builds: a raw key file stands in for the password wrap.
+fn key_file_override() -> bool {
+    if cfg!(test) {
+        return true;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::var_os(CACHE_SECRET.env_var).is_some_and(|path| !path.is_empty()) {
+        return true;
+    }
+    false
+}
+
 fn state_result(state: &KeyState) -> Result<[u8; KEY_LEN], String> {
     match state {
         KeyState::Unlocked(key) => Ok(*key),

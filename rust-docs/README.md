@@ -171,6 +171,9 @@ time a process needs the cache, dqlrs asks for that password:
 - **`DQLRS_NO_CACHE_PROMPT=1`:** never, in any mode. For scripts that run
   `dqlrs` from a terminal and should not wait for a password.
 
+When nothing can ask, `dqlrs` skips its disk caches for that run and writes
+nothing to `.dqlrs-cache`. A CLI run with piped stdin is one of those.
+
 The first run asks you to choose a password (at least 8 characters). An older
 readable cache key is wrapped with it and then deleted, so existing caches stay
 readable. The wrapped key is kept in the login keychain on macOS, the Secret

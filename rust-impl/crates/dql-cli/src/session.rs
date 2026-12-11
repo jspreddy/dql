@@ -616,7 +616,9 @@ impl Session {
             port,
             &identity,
         );
-        if self.engine.is_memory() {
+        // No way to ask for the cache key password (MCP over stdio, --serve, the notebook, no
+        // terminal, DQLRS_NO_CACHE_PROMPT): skip the disk caches, as an in-memory session does.
+        if self.engine.is_memory() || !crate::cache_seal::disk_cache_available() {
             self.table_disk = None;
             self.engine.set_table_cache(None);
             self.engine.set_local_store(None);
