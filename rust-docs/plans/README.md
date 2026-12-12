@@ -58,6 +58,7 @@ None are done yet.
 | [`mcp_grant_sensitivity.md`](todo/mcp_grant_sensitivity.md) | Medium | On that result, name sensitive attributes and values before the user grants |
 | [`cache_key_first_run_race.md`](todo/cache_key_first_run_race.md) | Low | Two first runs at once each make a cache key; only one survives. Lock across processes, look again, create only if missing |
 | [`cache_key_password_copies.md`](todo/cache_key_password_copies.md) | Low | The web unlock password's raw body and parsed JSON copies are freed but not wiped |
+| [`cache_key_failed_unlock_fallback.md`](todo/cache_key_failed_unlock_fallback.md) | Low | After a failed terminal unlock, empty cache folders stay and table definitions aren't cached even in memory |
 
 ## Archive
 
