@@ -173,15 +173,15 @@
 <body>
 <header>
   <p class="kicker">dqlrs code review</p>
-  <h1>Review of <code>feat/security</code> and <code>security/fix-18-keychain-presence</code> against <code>v-rust</code></h1>
-  <p>Functional architecture, concrete code-review findings, test coverage, and the complete commit and file inventory from <code>origin/v-rust</code> (<code>0943b174</code>) through <code>origin/feat/security</code> (<code>2741151d</code>) to <code>origin/security/fix-18-keychain-presence</code> (<code>fd1039a7</code>).</p>
+  <h1>Review of <code>feat/security</code> against <code>v-rust</code></h1>
+  <p>Functional architecture, code-review findings, test coverage, and the complete commit and file inventory from <code>origin/v-rust</code> (<code>0943b174</code>) to <code>origin/feat/security</code> (<code>ec094b5</code>), after PRs <a href="https://github.com/jspreddy/dql/pull/366">#366</a> (password-wrapped cache key) and <a href="https://github.com/jspreddy/dql/pull/367">#367</a> (its review fixes) were merged.</p>
 </header>
 
 <nav>
   <a href="#overview">1. Overview</a>
   <a href="#session-auth">2. Sessions &amp; MCP Auth</a>
   <a href="#query-grants">3. Splitter &amp; Grants</a>
-  <a href="#keychain-presence">4. Presence &amp; Keystores</a>
+  <a href="#cache-key">4. Password-Wrapped Cache Key</a>
   <a href="#process-isolation">5. Process &amp; Helpers</a>
   <a href="#findings">6. Review Findings</a>
   <a href="#coverage">7. Test Coverage</a>
@@ -193,14 +193,14 @@
 <section id="overview">
   <figure>
     <figcaption>
-      <h2>1. Whole-stack overview across all 41 commits and 131 changed files</h2>
-      <p>The stack splits cleanly into two halves above <code>v-rust</code> (<code>0943b174</code>): 21 documentation and binary-verification commits on <code>feat/security</code> (<code>2741151d</code>, PR <a href="https://github.com/jspreddy/dql/pull/339">#339</a>), followed by 20 Rust and web implementation commits across PRs <a href="https://github.com/jspreddy/dql/pull/341">#341</a>–<a href="https://github.com/jspreddy/dql/pull/358">#358</a> ending at <code>security/fix-18-keychain-presence</code> (<code>fd1039a7</code>).</p>
+      <h2>1. Whole-stack overview: 66 commits and 145 changed files</h2>
+      <p>Above <code>v-rust</code> (<code>0943b174</code>), <code>feat/security</code> (<code>ec094b5</code>) holds 21 documentation and binary-verification commits ending at <code>2741151d</code>, then 31 implementation and follow-up commits, plus 14 merge commits for PRs <a href="https://github.com/jspreddy/dql/pull/341">#341</a>–<a href="https://github.com/jspreddy/dql/pull/357">#357</a>. #366 and #367 were fast-forwarded, so they add no merge commits. Three planned fixes are <strong>not</strong> in <code>feat/security</code>: 05 (in-memory results, <a href="https://github.com/jspreddy/dql/pull/345">#345</a> closed without merging), 11 (hide ungranted temp tables, <a href="https://github.com/jspreddy/dql/pull/351">#351</a> open), and 13 (DynamoDB Local on loopback, <a href="https://github.com/jspreddy/dql/pull/353">#353</a> open). They are shown dashed below and in later sections.</p>
     </figcaption>
     <div class="diagram">
 <pre class="mermaid">
 mindmap
-  root((v-rust to fix-18))
-    feat/security Docs 21 commits
+  root((v-rust to feat/security))
+    Docs 21 commits
       17 Verified Attacks
         Binary PoCs under aws-vault
         6-turn Cursor and Claude audit
@@ -210,53 +210,55 @@ mindmap
         17 OS sandbox boundaries
       Interactive Summary
         summary.html with 35 diagrams
-    Web Auth and MCP 01 02 03 10 11
+    Web Auth and MCP 01 02 03 10
       browser_session.rs launch code
       HttpOnly cookie plus CSRF
       mcp-token.sha256 digest store
       Session-bound requests and grants
-      Hidden ungranted virtual metadata
-    Engine and Grants 05 06 07 08 09
+      11 hidden metadata NOT MERGED
+    Engine and Grants 06 07 08 09
       dql_parser split_spans lexer
       FileBase confined workspace paths
       GRANT MCP run confirmation
       Frozen granted temp tables
       1000-row cap and binary classifier
-      In-memory query_cache default
-    Keychain Presence 03 17 18
-      presence.rs Touch ID and Hello
-      mac_keychain SecKeychain FFI
-      locked_collection.rs D-Bus prompt
+      05 in-memory results NOT MERGED
+    Cache Key 03 17 18 19 20
+      key_wrap.rs Argon2id plus AES-GCM
+      Wrap in keychain or Secret Service or DPAPI
+      Terminal prompt or web unlock form
+      No prompt possible means no disk cache
       0700 and 0600 REPL history
-    Process and Runtime 04 12 13 14 15 16
+    Process and Runtime 04 12 14 15 16
       process_guard PR_SET_DUMPABLE
       Sanitized child env and /usr/bin
       Environment and aws-vault warnings
       Locked-down JupyterLab config
-      Loopback DynamoDB Local compose
+      13 loopback DynamoDB NOT MERGED
 </pre>
     </div>
   </figure>
 
-  <p><code>feat/security</code> itself modifies zero Rust or JavaScript files: it establishes the threat model, empirical reproductions on the release binary, the 51 mitigation specifications, and <a href="summary.html"><code>summary.html</code></a>. The 18 stacked implementation branches on top translate each specification into self-contained commits across <code>dql-parser</code>, <code>dql-engine</code>, <code>dql-cli</code>, and <code>dqlrs-web</code>, adding three new subsystems in <code>dql-cli</code> (<code>web/browser_session.rs</code>, <code>process_guard.rs</code>, and <code>presence.rs</code> + <code>locked_collection.rs</code>).</p>
+  <p>The 21 documentation commits change no Rust or JavaScript. They set the threat model, reproduce each attack on the release binary, and write the 51 mitigation specs and <a href="summary.html"><code>summary.html</code></a>. The implementation commits turn those specs into changes across <code>dql-parser</code>, <code>dql-engine</code>, <code>dql-cli</code> and <code>dqlrs-web</code>. They add four new modules in <code>dql-cli</code>: <code>web/browser_session.rs</code>, <code>process_guard.rs</code>, <code>key_wrap.rs</code> and <code>cache_seal/unlock.rs</code>. The presence-gated key from the first fix-18 commit (<code>presence.rs</code>, <code>locked_collection.rs</code>, macOS and Windows FFI) was replaced by the password wrap before merging, so none of that code is in <code>feat/security</code>.</p>
 
   <figure id="volume">
     <figcaption>
-      <h3>Line-volume distribution across the two branch ranges (+11,016 / -680 lines)</h3>
-      <p>Documentation accounts for 43% of added lines, web server and grant logic for 27%, keystore and presence modules for 13%, engine and parser guards for 4%, process/notebook/Dynamo hardening for 5%, and Playwright plus shell test harnesses for 8%.</p>
+      <h3>Lines added by area (docs range +4,710; implementation range +7,636 / −988)</h3>
+      <p>Documentation, including the plan and status notes added with the fixes, is 47% of added lines. Web server and grant logic is 21%, the cache key and MCP token storage (with <code>Cargo.lock</code>) 21%, process, notebook and session hardening 5%, Playwright, black-box and shell tests 4%, and parser and engine guards 3%.</p>
     </figcaption>
     <div class="diagram">
 <pre class="mermaid">
 sankey-beta
 
-v-rust to feat/security,Attack catalog (18 files),1097
-v-rust to feat/security,Fix/setup/isolation specs (52 files),2617
-v-rust to feat/security,summary.html + doc index (3 files),996
-feat/security to fix-18,Web server + sessions + UI,2486
-feat/security to fix-18,Keystore + presence + token hash,1390
-feat/security to fix-18,Process + notebook + Dynamo + env,872
-feat/security to fix-18,Parser + engine + confined FileBase,434
-feat/security to fix-18,Playwright + keyring-test + Cargo.lock,1124
+v-rust to 2741151d,Attack catalog (18 files),1064
+v-rust to 2741151d,Fix/setup/isolation specs (52 files),2650
+v-rust to 2741151d,summary.html + doc index (3 files),996
+2741151d to ec094b5,Web server + sessions + UI,2540
+2741151d to ec094b5,Cache key wrap + token hash + Cargo.lock,2560
+2741151d to ec094b5,Plans + status notes + README,1073
+2741151d to ec094b5,Process + notebook + session + caches,608
+2741151d to ec094b5,Playwright + black-box + scripts,439
+2741151d to ec094b5,Parser + engine + confined FileBase,416
 </pre>
     </div>
   </figure>
@@ -266,7 +268,7 @@ feat/security to fix-18,Playwright + keyring-test + Cargo.lock,1124
   <figure>
     <figcaption>
       <h2>2. Web bootstrap, credential separation, and session-scoped MCP</h2>
-      <p>Commits <code>1dd76b2d</code> (01), <code>0774103e</code> (02), <code>53e4ee44</code> (03), <code>40574e6b</code> (10), and <code>7f6ec5ff</code> (11) split one shared bearer token into three non-interchangeable credentials and bind grants to server-issued MCP sessions.</p>
+      <p>Commits <code>1dd76b2</code> (01), <code>0774103</code> (02), <code>53e4ee4</code> (03) and <code>97bc54f</code> (10) split one shared bearer token into three credentials that can't stand in for each other, and bind grants to server-issued MCP sessions. Fix 11, which would hide ungranted temp tables from MCP metadata, is still open as <a href="https://github.com/jspreddy/dql/pull/351">#351</a> (dashed node).</p>
     </figcaption>
     <div class="diagram flow">
 <pre class="mermaid">
@@ -288,7 +290,7 @@ flowchart LR
   subgraph datag [Scoped Resources]
     fileGate["files::resolve_inside (no dot or SKIP_DIRS)"]
     accessStore["access::Store bound to session"]
-    virtMeta["list_tables / describe_tables / lint"]
+    virtMeta["list_tables / describe_tables / lint (fix-11 not merged)"]
   end
   reqIn --> hostGate
   hostGate --> launchUrl
@@ -304,24 +306,25 @@ flowchart LR
   hashAuth --> mcpSess
   mcpSess --> fileGate
   mcpSess --> accessStore
-  mcpSess --> virtMeta
+  mcpSess -.-> virtMeta
+  style virtMeta stroke-dasharray: 5 4
 </pre>
     </div>
-    <p class="hint">Hover any node to trace its upstream callers and downstream targets; click a node to pin the chain.</p>
+    <p class="hint">Hover any node to trace its callers and callees; click a node to pin the chain.</p>
   </figure>
 
   <ul class="compact">
-    <li><strong>Single-use launch bootstrap (<code>web/browser_session.rs</code>):</strong> Startup prints <code>http://127.0.0.1:&lt;port&gt;/?launch=&lt;64-hex&gt;</code> instead of a raw token, and <code>GET /</code> serves plain static HTML with <code>&lt;meta name="dqlrs-token"&gt;</code> removed. Redeeming the code returns <code>303 See Other</code> to <code>/</code> with <code>Set-Cookie: dqlrs_session_&lt;port&gt;=…; HttpOnly; SameSite=Strict; Path=/</code>; pressing <code>Enter</code> on the terminal mints a fresh link.</li>
-    <li><strong>Hashed MCP token &amp; kill switch (<code>api_token.rs</code>, <code>web/server.rs</code>):</strong> Only <code>sha256(token)</code> is persisted on disk in <code>mcp-token.sha256</code> (mode <code>0600</code>), with automatic one-time migration and deletion of legacy raw tokens via <code>LegacyApiToken</code>. Bearer tokens are rejected on <code>/api/*</code> with <code>401</code>, so an MCP client can neither run arbitrary DQL nor re-enable <code>POST /api/mcp</code> once toggled off.</li>
-    <li><strong>Session isolation &amp; virtual-table privacy (<code>mcp.rs</code>, <code>web/lint.rs</code>):</strong> Unrecognized <code>Mcp-Session-Id</code> headers get <code>404</code>; <code>request_access</code>, <code>list_granted_tables</code>, and <code>read_granted_table</code> check the caller's session ID; ungranted temp tables are omitted from MCP <code>list_tables</code>, <code>describe_tables</code>, and <code>lint_query</code> suggestions; local tables expose keys only.</li>
+    <li><strong>Single-use launch bootstrap (<code>web/browser_session.rs</code>):</strong> Startup prints <code>http://127.0.0.1:&lt;port&gt;/?launch=&lt;64-hex&gt;</code> instead of a raw token, and <code>GET /</code> serves static HTML with no <code>&lt;meta name="dqlrs-token"&gt;</code>. Redeeming the code returns <code>303 See Other</code> to <code>/</code> with <code>Set-Cookie: dqlrs_session_&lt;port&gt;=…; HttpOnly; SameSite=Strict; Path=/</code>. Pressing <code>Enter</code> in the terminal prints a fresh link.</li>
+    <li><strong>Hashed MCP token and kill switch (<code>api_token.rs</code>, <code>web/server.rs</code>):</strong> Only <code>sha256(token)</code> is kept on disk, in <code>mcp-token.sha256</code> (mode <code>0600</code>). Legacy raw tokens are migrated once and deleted. Bearer tokens get <code>401</code> on <code>/api/*</code>, so an MCP client can neither run arbitrary DQL nor turn <code>POST /api/mcp</code> back on.</li>
+    <li><strong>Session isolation (<code>mcp.rs</code>):</strong> An unknown <code>Mcp-Session-Id</code> gets <code>404</code>. <code>request_access</code>, <code>list_granted_tables</code> and <code>read_granted_table</code> check the caller's session. Because fix 11 isn't merged, MCP <code>list_tables</code>, <code>describe_tables</code> and <code>lint_query</code> still show ungranted temp tables and local-table columns (attack 11 stays open).</li>
   </ul>
 </section>
 
 <section id="query-grants">
   <figure>
     <figcaption>
-      <h2>3. Lexer-driven splitting, confined paths, and frozen/bounded grants</h2>
-      <p>Commits <code>ca1ce4ae</code>/<code>dedca397</code> (05), <code>0c0a754d</code> (06), <code>a1951a3d</code> (07), <code>85170d5c</code> (08), and <code>0e230320</code> (09) unify statement boundaries with the parser, confine workspace file I/O, and lock granted temp tables to the exact rows classified and shown.</p>
+      <h2>3. Lexer-driven splitting, confined paths, and frozen, bounded grants</h2>
+      <p>Commits <code>b7f272f</code> (06), <code>35cfab4</code> (07), <code>ae15c53</code> (08) and <code>cc43456</code> (09) make statement boundaries match the parser, keep workspace file access inside the workspace, and lock a granted temp table to the exact rows that were classified and shown. Fix 05 (results in memory by default) was closed without merging, so results are still written to disk, sealed with the cache key (dashed node).</p>
     </figcaption>
     <div class="diagram flow">
 <pre class="mermaid">
@@ -332,7 +335,7 @@ flowchart LR
     grantAsk["Confirm modal if GRANT MCP present"]
     execStep["parse_statement (1 per step)"]
     confBase["FileBase::confined (--dir)"]
-    memCache["query_cache::Memory (50/file)"]
+    diskCache["query_cache sealed on disk (50/file)"]
   end
   subgraph mcpGrant [MCP request_access Flow]
     reqOpen["Store::check_query"]
@@ -348,79 +351,85 @@ flowchart LR
   grantAsk --> execStep
   execStep --> confBase
   execStep --> mutGuard
-  execStep --> memCache
+  execStep -.-> diskCache
   reqOpen --> runAccess
   runAccess --> rowCap
   rowCap --> classifyAll
   classifyAll --> fullPanel
   fullPanel --> freezeGrant
   freezeGrant --> mutGuard
+  style diskCache stroke-dasharray: 5 4
 </pre>
     </div>
   </figure>
 
   <ul class="compact">
-    <li><strong>One statement splitter (<code>dql-parser/src/lib.rs</code>, <code>web/shape.rs</code>, <code>web/lint.rs</code>, <code>web/search.rs</code>):</strong> <code>dql_parser::split_spans</code> uses the lexer's own token stream so strings ending in <code>'\\'</code> can no longer smuggle trailing <code>CREATE TEMPTABLE</code> or <code>GRANT</code> statements inside a single UI card. Browser helpers in <code>app.js</code> and <code>statement-text.js</code> count consecutive preceding backslashes.</li>
-    <li><strong>Grant integrity (<code>dql-engine/src/virtual_tables.rs</code>, <code>web/classify.rs</code>):</strong> <code>ensure_mutable</code> refuses <code>INSERT</code>, <code>LOAD … INTO</code>, <code>UPDATE</code>, and <code>DELETE</code> while a temp table has a live grant, backed up by a row-content digest check at read time. <code>run_access</code> drops results above 1,000 rows, scans every remaining row (decoding <code>Value::Binary</code> and base64 payloads and flagging high-entropy opaque strings), and renders all rows in the grant panel.</li>
-    <li><strong>In-memory results by default (<code>web/query_cache.rs</code>):</strong> Query results stay in <code>query_cache::Memory</code> with monotonic timestamps unless <code>--persist-results</code> is passed; starting without <code>--persist-results</code> purges leftover <code>.dqlrs-cache/*/results/</code> blobs while keeping cached table definitions.</li>
+    <li><strong>One statement splitter (<code>dql-parser/src/lib.rs</code>, <code>web/shape.rs</code>, <code>web/lint.rs</code>, <code>web/search.rs</code>):</strong> <code>dql_parser::split_spans</code> uses the lexer's own tokens, so a string ending in <code>'\\'</code> can no longer hide a trailing <code>CREATE TEMPTABLE</code> or <code>GRANT</code> inside one UI card. The browser helpers in <code>app.js</code> and <code>statement-text.js</code> now count consecutive backslashes.</li>
+    <li><strong>Grant integrity (<code>dql-engine/src/virtual_tables.rs</code>, <code>web/classify.rs</code>):</strong> <code>ensure_mutable</code> refuses <code>INSERT</code>, <code>LOAD … INTO</code>, <code>UPDATE</code> and <code>DELETE</code> while a temp table has a live grant, and a row digest is checked again at read time. <code>run_access</code> drops results over 1,000 rows, classifies every remaining row (decoding <code>Value::Binary</code> and base64 and flagging high-entropy strings), and shows all rows in the grant panel.</li>
+    <li><strong>Results on disk (<code>web/query_cache.rs</code>):</strong> Without fix 05, each result is written as <code>.dqlrs-cache/&lt;connection&gt;/results/…/query_result_&lt;ms&gt;.json</code>, sealed with AES-256-GCM. Since #366, that key is behind the cache password, and when nothing can ask for the password no result is written at all. Someone who learns the password, or reads it from a running dqlrs, can decrypt every stored result offline, which is what attack 05 described.</li>
   </ul>
 </section>
 
-<section id="keychain-presence">
+<section id="cache-key">
   <figure>
     <figcaption>
-      <h2>4. Presence-gated cache keys and OS secret stores (<code>fix-18-keychain-presence</code>)</h2>
-      <p>Commits <code>6d14cfa6</code> (17) and <code>7a992a5c</code>/<code>fd1039a7</code> (18) add biometric/password confirmation on macOS, Windows, and Linux desktops before loading <code>cache.key</code>—and contain the two highest-priority logic bugs found in this review (dashed/red-highlighted paths).</p>
+      <h2>4. Password-wrapped cache key (<a href="https://github.com/jspreddy/dql/pull/366">#366</a>, <a href="https://github.com/jspreddy/dql/pull/367">#367</a>)</h2>
+      <p>Commits <code>58dec85</code>, <code>d58eb22</code>, <code>ed40c41</code> and <code>ec094b5</code> replace the readable cache key with one that is stored only encrypted under a password the person chooses. Unlocking is the decryption itself, so there is no separate check to bypass, and it works the same way on macOS, Linux and Windows without a signed binary.</p>
     </figcaption>
     <div class="diagram flow">
 <pre class="mermaid">
 flowchart LR
-  caller["cache_seal::cache_key"]
-  loadOs["load_os_key"]
-  selStore["os_store -> select_store"]
-  macBranch["Store::Keychain (macOS)"]
-  winBranch["Store::Dpapi (Windows)"]
-  linBranch["Store::SecretService (Linux)"]
-  fileFallback["Store::File (UNPROMPTED cache.key!)"]
-  laConfirm["presence::confirm (Touch ID / Watch)"]
-  secFfi["mac_keychain SecKeychain FFI"]
-  helloConfirm["presence::confirm (Windows Hello)"]
-  dpapiBlob["dpapi_unprotect / protect"]
-  deskCheck["presence::desktop_session"]
-  lockCheck["collection.is_locked()?"]
-  prompt300["unlock Prompt >= 300ms"]
-  skipPrompt["Skips unlock if auto-unlocked!"]
-  relock["read_or_store + collection.lock()"]
+  caller["cache_seal::cache_key (first cache use)"]
+  canAsk["unlock::can_ask"]
+  noCache["KeyState::Off: no disk caches this run"]
+  findWrap["Places: find wrap"]
+  osStore["Keychain / Secret Service / DPAPI"]
+  wrapFile["cache.key.wrap (fallback, 0600)"]
+  termPrompt["Terminal prompt (3 tries, /dev/tty)"]
+  webForm["dqlrs web: POST /api/cache-key"]
+  argon["Argon2id 64 MiB t=3 (capped on read)"]
+  aesOpen["AES-256-GCM open: current + up to 7 older keys"]
+  unlocked["KeyState::Unlocked(Keys)"]
+  failed["KeyState::Failed: memory caches; REPL unlock retries"]
+  firstRun["No wrap: lock cache.key.lock, look again"]
+  legacy["Wrap legacy readable keys, then delete them"]
 
-  caller --> loadOs
-  loadOs --> selStore
-  selStore -->|"macos"| macBranch
-  selStore -->|"windows"| winBranch
-  selStore -->|"linux + dbus + secret-tool"| linBranch
-  selStore -->|"no secret-tool, SSH, headless, WSL"| fileFallback
-  macBranch -->|"no login.keychain"| fileFallback
-  macBranch -->|"has login.keychain"| laConfirm
-  laConfirm --> secFfi
-  winBranch --> helloConfirm
-  helloConfirm --> dpapiBlob
-  linBranch --> deskCheck
-  deskCheck --> lockCheck
-  lockCheck -->|"locked"| prompt300
-  lockCheck -->|"already unlocked"| skipPrompt
-  prompt300 --> relock
-  skipPrompt --> relock
+  caller --> canAsk
+  canAsk -->|"MCP stdio, --serve, notebook, piped stdin, DQLRS_NO_CACHE_PROMPT"| noCache
+  canAsk -->|"terminal or web page"| findWrap
+  findWrap --> osStore
+  findWrap --> wrapFile
+  osStore --> termPrompt
+  osStore --> webForm
+  wrapFile --> termPrompt
+  wrapFile --> webForm
+  findWrap -->|"none yet"| firstRun
+  firstRun --> legacy
+  legacy --> argon
+  termPrompt --> argon
+  webForm --> argon
+  argon --> aesOpen
+  aesOpen -->|"right password"| unlocked
+  aesOpen -->|"3 wrong at terminal"| failed
 </pre>
     </div>
+    <p class="hint">Hover any node to trace its callers and callees; click a node to pin the chain.</p>
   </figure>
 
-  <p>The platform architecture in <code>presence.rs</code>, <code>cache_seal.rs</code>, and <code>locked_collection.rs</code> is thoughtfully structured: macOS moves the key from the legacy <code>/usr/bin/security</code>-ACL item (<code>dqlrs-cache-key</code>) to a binary-ACL <code>SecKeychain</code> item (<code>dqlrs-cache-key-protected</code>) gated by <code>LAContext</code> (<code>DeviceOwnerAuthentication</code>); Windows gates DPAPI behind <code>UserConsentVerifier</code>; Linux moves the item out of the session-unlocked <code>login</code> keyring into a dedicated <code>dqlrs</code> collection that is locked again immediately after each read. However, tracing the fallback branches in <code>select_store</code> and <code>locked_collection::run</code> reveals two bypasses detailed in Section 6 (Findings #1 and #2).</p>
+  <ul class="compact">
+    <li><strong>Wrap format (<code>key_wrap.rs</code>, 345 lines):</strong> magic <code>DQLW</code>, version 2, the Argon2id settings, a 16-byte salt, a 12-byte nonce and the AES-256-GCM ciphertext of up to eight 32-byte keys. New wraps use 64 MiB and 3 passes. Settings read from a wrap are capped (1 GiB, 16 passes, 8 lanes) before Argon2 runs, so a planted wrap can't make dqlrs allocate without limit. Version 1 wraps (one key) still open. New passwords need at least 8 characters.</li>
+    <li><strong>Where the wrap is kept (<code>cache_seal/unlock.rs</code>, 833 lines):</strong> the macOS login keychain (service <code>dqlrs-cache-key-wrap</code>), the Secret Service on Linux, or a DPAPI-protected file on Windows, with <code>cache.key.wrap</code> in the config folder as the fallback. These only need to hold ciphertext, so the store choice no longer decides whether the key is protected.</li>
+    <li><strong>Who asks:</strong> the CLI and REPL prompt on <code>/dev/tty</code> the first time a cache is needed, with three tries. <code>dqlrs web</code> shows a dialog and a <em>Cache locked</em> pill (<code>cache-key.js</code>); the request body is zeroed after use and <code>UnlockBody.password</code> is <code>Zeroizing</code>. MCP over stdio, <code>--serve</code>, the notebook, piped stdin and <code>DQLRS_NO_CACHE_PROMPT=1</code> never ask and run without disk caches.</li>
+    <li><strong>Review fixes in #367:</strong> every distinct legacy key is wrapped together on upgrade, so older caches stay readable and are re-sealed with the current key when read; two first runs are serialized by <code>cache.key.lock</code>, and the web form gets <code>409</code> if another process set the password first; after a failed unlock the session falls back to memory caches and removes empty cache folders; the REPL <code>unlock</code> command retries.</li>
+    <li><strong>What it doesn't cover:</strong> REPL history (<code>~/.dql_history/history</code>) is still plaintext with <code>0600</code> permissions. Once unlocked, the key lives in the dqlrs process, so anything that can read that process's memory can read it.</li>
+  </ul>
 </section>
 
 <section id="process-isolation">
   <figure>
     <figcaption>
-      <h2>5. Process hardening, child-env scrubbing, notebook, and DynamoDB Local</h2>
-      <p>Commits <code>b2fa514c</code> (04), <code>1993dd0e</code> (12), <code>8668ce29</code> (13), <code>881dd787</code> (14), <code>2f2055c1</code> (15), and <code>5c1ab375</code> (16) harden the running <code>dqlrs</code> process, sanitize helper invocations, and surface ambient credential warnings—leaving three un-routed child spawns noted in Finding #3.</p>
+      <h2>5. Process hardening, child-env scrubbing, and the notebook</h2>
+      <p>Commits <code>b2fa514</code> (04), <code>66df392</code> (12), <code>d0dd300</code> (14), <code>30c2a53</code> (15), <code>2fae1a8</code> (16) and <code>92e3bdd</code> (17) harden the running process, clean the environment of helper commands, and warn about ambient credentials. Three child processes are still started directly (Finding F1). Fix 13, DynamoDB Local on loopback, is still open as <a href="https://github.com/jspreddy/dql/pull/353">#353</a>.</p>
     </figcaption>
     <div class="diagram flow">
 <pre class="mermaid">
@@ -434,7 +443,7 @@ flowchart LR
   rawSpawn["Raw Command::new (missed sites)"]
   lessPager["dql-output display.rs:53 (less)"]
   jupServer["notebook/mod.rs:95 (jupyter lab)"]
-  replShell["meta/lifecycle.rs:86 (REPL shell)"]
+  replShell["meta/lifecycle.rs:110 (REPL shell)"]
 
   entry --> hardenFn
   entry --> envInspect
@@ -451,14 +460,15 @@ flowchart LR
   </figure>
 
   <ul class="compact">
-    <li><strong>Non-dumpable parent &amp; preflight diagnostics (<code>process_guard.rs</code>, <code>web/environment.rs</code>):</strong> On Linux, <code>prctl(PR_SET_DUMPABLE, 0)</code> switches <code>/proc/&lt;pid&gt;/environ</code> to <code>root:root</code> <code>0400</code>. Against live AWS, <code>dqlrs web</code> inspects and reports static keys in <code>~/.aws/credentials</code>, cached SSO tokens, non-<code>aws-vault</code> env keys, <code>AWS_VAULT_*_PASSPHRASE</code>, <code>--ec2-server</code>, session TTLs over 1 hour, <code>credential_process</code>, and user-writable <code>current_exe()</code> paths without logging secret values.</li>
-    <li><strong>Notebook &amp; DynamoDB Local (<code>notebook/</code>, <code>dynamo.rs</code>):</strong> <code>dqlrs notebook</code> disables Jupyter terminals, registers a <code>FileContentsManager.pre_save_hook</code> clearing cell outputs unless <code>--save-outputs</code> is set, wipes <code>jupyter-config/</code> and <code>*customize.py</code> on startup, and sets <code>0700</code> on notebook directories. Both Compose templates publish <code>127.0.0.1:&lt;port&gt;:8000</code> and set <code>0700</code>/<code>0600</code> on local state.</li>
+    <li><strong>Non-dumpable process and preflight warnings (<code>process_guard.rs</code>, <code>web/environment.rs</code>):</strong> On Linux, <code>prctl(PR_SET_DUMPABLE, 0)</code> makes <code>/proc/&lt;pid&gt;/environ</code> owned by root with mode <code>0400</code>. Against real AWS, <code>dqlrs web</code> reports static keys in <code>~/.aws/credentials</code>, cached SSO tokens, AWS keys not from <code>aws-vault</code>, <code>AWS_VAULT_*_PASSPHRASE</code>, <code>--ec2-server</code>, sessions over 1 hour, <code>credential_process</code>, and a <code>current_exe()</code> path the user can write to, without printing any secret.</li>
+    <li><strong>Notebook (<code>notebook/</code>):</strong> <code>dqlrs notebook</code> turns off Jupyter terminals, registers a <code>pre_save_hook</code> that clears cell outputs unless <code>--save-outputs</code> is set, resets <code>jupyter-config/</code> and removes <code>*customize.py</code> on each start, and sets <code>0700</code> on notebook folders. The notebook never asks for the cache password, so it runs without disk caches.</li>
+    <li><strong>DynamoDB Local:</strong> without fix 13, the Compose templates still publish the port on all interfaces, and local state keeps its default permissions.</li>
   </ul>
 </section>
 
 <section id="findings">
-  <h2>6. Concrete code review findings on <code>security/fix-18-keychain-presence</code></h2>
-  <p class="meta">General code review across correctness, contract fidelity, cross-crate completeness, and edge cases.</p>
+  <h2>6. Code review findings on <code>feat/security</code> (<code>ec094b5</code>)</h2>
+  <p class="meta">Each earlier finding was checked again against the current code. F1 and F2 of the first version of this review were about <code>select_store</code> and <code>locked_collection.rs</code>, which no longer exist; they are listed as resolved below.</p>
 
   <div class="table-wrap">
     <table>
@@ -473,115 +483,112 @@ flowchart LR
       </thead>
       <tbody>
         <tr>
-          <td><strong>F1</strong></td>
+          <td><strong>F0</strong></td>
           <td><span class="sev high">High</span></td>
-          <td><code>dql-cli/src/cache_seal.rs</code> (<code>os_store</code>, <code>select_store</code>, <code>load_keychain_key</code>)</td>
-          <td><strong>Silent fallback to unprompted plaintext <code>cache.key</code> contradicts <code>7a992a5c</code>.</strong> Commit <code>7a992a5c</code> states that SSH sessions, headless Linux, and missing stores run with caches off rather than falling back to a file key. In code, <code>select_store</code> picks <code>Store::SecretService</code> only when <code>!wsl &amp;&amp; dbus &amp;&amp; secret_tool</code>, and returns <code>Store::File</code> otherwise—<em>before</em> <code>presence::desktop_session()</code> is ever called. Worse, <code>locked_collection.rs</code> uses <code>zbus</code> directly and never invokes <code>/usr/bin/secret-tool</code>, yet any Ubuntu/Fedora desktop without optional <code>libsecret-tools</code> installed hits <code>secret_tool == false</code> and silently writes an unprompted 32-byte <code>~/.config/dqlrs/cache.key</code>. Running <code>env -u DBUS_SESSION_BUS_ADDRESS dqlrs …</code> or <code>HOME=/tmp/x</code> on macOS (<code>!login_keychain_present</code>) also hits <code>load_or_create_file</code> with zero prompt.</td>
-          <td>Remove the <code>secret_tool</code> gate from <code>select_store</code> for <code>cache_key</code> (keep <code>secret_tool</code> only in <code>LegacyApiToken</code>), enforce <code>presence::desktop_session()</code> at the top of <code>load_os_key</code>, and return an <code>Err</code> (caches off for this run) instead of <code>Store::File</code> in release builds when no promptable OS store is available.</td>
+          <td>PRs <a href="https://github.com/jspreddy/dql/pull/345">#345</a>, <a href="https://github.com/jspreddy/dql/pull/351">#351</a>, <a href="https://github.com/jspreddy/dql/pull/353">#353</a></td>
+          <td><strong>Three planned fixes are missing from <code>feat/security</code>.</strong> 05 (results in memory unless <code>--persist-results</code>) was closed without merging; 11 (hide ungranted temp tables and local-table columns from MCP) and 13 (DynamoDB Local on <code>127.0.0.1</code>, private local files) are open. Attacks 05, 11 and 13 therefore still work on this branch, although 05 now needs the cache password. Separately, <code>rust-docs/security/attacks/README.md</code> still says nothing is fixed yet, which is out of date for the other 14.</td>
+          <td>Rebase and merge #351 and #353, decide whether 05 is still wanted now that results are behind the password, and update the status line in the attacks index.</td>
+        </tr>
+        <tr>
+          <td><strong>F1</strong></td>
+          <td><span class="sev med">Medium</span></td>
+          <td><code>dql-output/src/display.rs:53</code>, <code>notebook/mod.rs:95</code>, <code>meta/lifecycle.rs:110</code></td>
+          <td><strong>Three child processes are still started without <code>process_guard</code>.</strong> <code>process_guard::command</code>'s own doc names the pager, yet <code>display.rs</code> runs <code>Command::new("less")</code>, which inherits <code>AWS_*</code> and <code>LD_PRELOAD</code> and finds <code>less</code> on <code>PATH</code>. <code>notebook/mod.rs</code> starts <code>jupyter</code> the same way; on Linux, <code>execve</code> resets <code>PR_SET_DUMPABLE</code> to 1, so <code>/proc/&lt;jupyter-pid&gt;/environ</code> shows <code>AWS_SECRET_ACCESS_KEY</code> and <code>AWS_SESSION_TOKEN</code> to same-user readers. The REPL <code>shell</code> command passes <code>AWS_*</code> through as well.</td>
+          <td>Run <code>/usr/bin/less</code> with a cleaned environment, start Jupyter through <code>process_guard::command</code> (at least without the passphrase and loader variables), and route the REPL <code>shell</code> command through <code>process_guard::command</code>.</td>
         </tr>
         <tr>
           <td><strong>F2</strong></td>
-          <td><span class="sev med">Medium</span></td>
-          <td><code>dql-cli/src/locked_collection.rs</code> (<code>run</code>, lines 77–86)</td>
-          <td><strong>Already-unlocked <code>dqlrs</code> collection skips <code>FASTEST_ANSWER</code> saved-password detection.</strong> <code>unlock()</code> (which rejects unlocks completing in <code>&lt; 300ms</code> when <code>gnome-keyring</code> saved the password in the login keyring) runs only inside <code>if !created &amp;&amp; collection.is_locked()?</code>. When a user previously left <em>"Automatically unlock this keyring whenever I'm logged in"</em> ticked—or if a prior <code>dqlrs</code> process was killed with <code>SIGKILL</code> before line 89 <code>collection.lock()</code>—the collection is already unlocked (<code>is_locked() == false</code>). The next <code>dqlrs</code> run skips <code>unlock()</code> completely, reads the key with no prompt and no error, and only locks it afterward.</td>
-          <td>When <code>!created &amp;&amp; !collection.is_locked()?</code>, call <code>collection.lock()?</code> first and then run <code>unlock(&amp;collection.collection_path)</code> so every process verifies interactive prompt timing.</td>
+          <td><span class="sev low">Low–Med</span></td>
+          <td><code>dql-engine/src/file_base.rs</code> (<code>FileBase::resolve</code>)</td>
+          <td><strong>A workspace symlink into a hidden folder passes <code>FileBase::resolve</code>.</strong> It checks the typed path for a leading <code>.</code> and <code>TOOL_DIRS</code>, then checks only that the real path starts with the workspace. A link <code>data.json -&gt; .cursor/mcp.json</code> stays inside the workspace and is accepted for <code>CREATE LOCALTABLE</code> or <code>SAVE</code>. <code>web/files.rs</code> checks the real path's parts and refuses it.</td>
+          <td>After <code>real.strip_prefix(&amp;root)</code>, apply the same leading-<code>.</code> and <code>TOOL_DIRS</code> checks to the real relative path.</td>
         </tr>
         <tr>
           <td><strong>F3</strong></td>
-          <td><span class="sev med">Medium</span></td>
-          <td><code>dql-output/src/display.rs:53</code>, <code>notebook/mod.rs:95</code>, <code>meta/lifecycle.rs:86</code></td>
-          <td><strong>Three child-process spawns missed by <code>process_guard</code>.</strong> <code>process_guard::command</code>'s doc comment explicitly lists <em>"the pager"</em>, yet <code>dql-output/src/display.rs:53</code> still calls <code>Command::new("less")</code> (inheriting <code>AWS_*</code> and <code>LD_PRELOAD</code> and resolving <code>less</code> from <code>PATH</code>). Likewise, <code>notebook/mod.rs:95</code> spawns <code>jupyter</code> with raw <code>Command::new</code>: on Linux, <code>execve</code> resets <code>PR_SET_DUMPABLE</code> back to <code>1</code>, so even with Jupyter terminals disabled (<code>1993dd0e</code>), <code>/proc/&lt;jupyter-pid&gt;/environ</code> exposes <code>AWS_SECRET_ACCESS_KEY</code> and <code>AWS_SESSION_TOKEN</code> to same-UID readers. <code>meta/lifecycle.rs:86</code> (REPL <code>shell</code>) also passes <code>AWS_*</code> through.</td>
-          <td>Scrub <code>AWS_*</code> and loader vars in <code>dql-output</code> before spawning <code>/usr/bin/less</code>, strip <code>AWS_*</code> from <code>jupyter lab</code> once the kernel runs through an in-parent socket (or scrub <code>AWS_VAULT_*_PASSPHRASE</code> + loader vars at minimum), and route REPL <code>shell</code> through <code>process_guard::command</code>.</td>
+          <td><span class="sev low">Low</span></td>
+          <td><code>dql-cli/src/web/access.rs:73</code> (<code>Store::check_query</code>)</td>
+          <td><strong><code>request_access</code> rejects read-only <code>WITH … SELECT</code>.</strong> The parser and the web UI support CTEs, but <code>check_query</code> accepts only a top-level <code>Statement::Select</code> or <code>Statement::Scan</code>.</td>
+          <td>Accept <code>Statement::With</code> when every CTE and the body is a <code>Select</code>, <code>Scan</code> or <code>With</code> without a save file.</td>
         </tr>
         <tr>
           <td><strong>F4</strong></td>
-          <td><span class="sev low">Low–Med</span></td>
-          <td><code>dql-engine/src/file_base.rs:99-115</code> (<code>FileBase::resolve</code>)</td>
-          <td><strong>Workspace symlink into a hidden dot-folder is rejected by <code>web/files.rs</code> but allowed by <code>FileBase::resolve</code>.</strong> <code>FileBase::resolve</code> checks lexical <code>parts</code> for leading <code>.</code> and <code>TOOL_DIRS</code> before canonicalizing, then checks only <code>real.starts_with(&amp;root)</code>. A workspace symlink <code>data.json -&gt; .cursor/mcp.json</code> or <code>dump.json -&gt; .dqlrs-cache/…</code> stays inside <code>root</code> and passes <code>FileBase::resolve</code> for <code>CREATE LOCALTABLE</code> or <code>SAVE</code>, unlike <code>web/files.rs</code> which checks canonical segments inside <code>root</code>.</td>
-          <td>After computing <code>real.strip_prefix(&amp;root)</code> in <code>FileBase::resolve</code>, apply the same leading-<code>.</code> and <code>TOOL_DIRS</code> check to the canonical relative components.</td>
+          <td><span class="sev low">Low</span></td>
+          <td><code>dql-cli/src/web/browser_session.rs:19, 30</code></td>
+          <td><strong>Session secrets are plain <code>String</code>s in an unbounded <code>Vec</code>.</strong> Unlike <code>McpToken</code> and the cache key, <code>BrowserSession { secret, csrf }</code> isn't <code>Zeroizing</code>, and each redeemed launch link adds a session with no upper limit.</td>
+          <td>Wrap <code>secret</code> and the launch code in <code>Zeroizing&lt;String&gt;</code> and keep only the newest sessions (for example 16 in a <code>VecDeque</code>).</td>
         </tr>
         <tr>
           <td><strong>F5</strong></td>
           <td><span class="sev low">Low</span></td>
-          <td><code>dql-cli/src/web/access.rs:70</code> (<code>Store::check_query</code>)</td>
-          <td><strong>Read-only <code>WITH … SELECT</code> CTE queries are rejected in <code>request_access</code>.</strong> <code>dql_parser</code> supports <code>CREATE TEMPTABLE mcp_rN AS (WITH … SELECT …)</code> via <code>parse_with_query</code>, and the web UI tests CTEs in <code>with-queries.spec.js</code>, but <code>Store::check_query</code> matches only top-level <code>Statement::Select | Statement::Scan</code> and rejects <code>Statement::With</code>.</td>
-          <td>Accept <code>Statement::With { ctes, body }</code> in <code>Store::check_query</code> by recursively verifying every CTE and <code>body</code> is a <code>Select</code>/<code>Scan</code>/<code>With</code> with <code>options.save_file.is_none()</code>.</td>
+          <td><code>dql-cli/src/web/server.rs</code> (<code>cache_key_unlock</code>)</td>
+          <td><strong><code>POST /api/cache-key</code> has no attempt limit.</strong> The terminal allows three tries, the web form unlimited. Only a holder of the browser session cookie and CSRF token can call it, so this mainly matters if that session leaks. Each attempt costs a 64 MiB Argon2id run.</td>
+          <td>Count failed web attempts per process and slow down or refuse after a few, matching the terminal's three tries.</td>
         </tr>
         <tr>
           <td><strong>F6</strong></td>
           <td><span class="sev low">Low</span></td>
-          <td><code>dql-cli/src/web/browser_session.rs:30, 49</code></td>
-          <td><strong>Session secrets use plain <code>String</code> and an unbounded <code>Vec</code>.</strong> Unlike <code>McpToken</code> and <code>cache_seal</code>, <code>BrowserSession { secret, csrf }</code> does not use <code>Zeroizing&lt;String&gt;</code>, and <code>Sessions.sessions: Mutex&lt;Vec&lt;BrowserSession&gt;&gt;</code> has no upper ring cap across repeated launch-link redemptions.</td>
-          <td>Wrap <code>BrowserSession.secret</code> and <code>Launch.code</code> in <code>Zeroizing&lt;String&gt;</code> and cap <code>sessions</code> (for example <code>VecDeque</code> retaining the newest 16 sessions).</td>
+          <td><code>key_wrap.rs</code>, <code>cache_seal/unlock.rs</code></td>
+          <td><strong>The wrap can be copied silently and guessed offline.</strong> By design, the keychain item, Secret Service item, DPAPI file and <code>cache.key.wrap</code> can all be read without a prompt by a process running as the same user. Its strength is then the password plus Argon2id at 64 MiB and 3 passes, and the minimum password length is 8.</td>
+          <td>Keep this in the user docs, and consider a longer minimum or a strength hint on the choose-password prompt.</td>
         </tr>
       </tbody>
     </table>
   </div>
 
-  <figure>
-    <figcaption>
-      <h3>Control-flow repair for Findings F1 and F2 in <code>cache_seal.rs</code> + <code>locked_collection.rs</code></h3>
-      <p>Checking desktop presence before store dispatch and pre-locking an unlocked <code>dqlrs</code> collection makes every non-interactive or auto-unlocked path fail closed (caches off for the process) as designed.</p>
-    </figcaption>
-    <div class="diagram flow">
-<pre class="mermaid">
-flowchart LR
-  startKey["load_os_key"]
-  checkDesk["presence::desktop_session()"]
-  cachesOff["Err -> caches off for this run"]
-  dispatchOs["Match target OS (no Store::File in release)"]
-  linStore["Linux: SecretService via zbus (no secret-tool gate)"]
-  preLock["If !created and !is_locked(): collection.lock()"]
-  timedUnlock["unlock() requires Prompt >= 300ms"]
-  readRelock["read_or_store + collection.lock()"]
-
-  startKey --> checkDesk
-  checkDesk -->|"SSH or no DISPLAY/WAYLAND"| cachesOff
-  checkDesk -->|"Desktop present"| dispatchOs
-  dispatchOs -->|"WSL or D-Bus error"| cachesOff
-  dispatchOs -->|"Linux desktop"| linStore
-  linStore --> preLock
-  preLock --> timedUnlock
-  timedUnlock -->|"dismissed or < 300ms"| cachesOff
-  timedUnlock -->|"confirmed >= 300ms"| readRelock
-</pre>
+  <details open>
+    <summary>Resolved since the first version of this review</summary>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Earlier finding</th><th>Resolved by</th><th>Now</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="sev ok">Resolved</span> Old F1: silent fallback to an unprompted <code>cache.key</code> when no OS store was found</td><td><code>58dec85</code>, <code>d58eb22</code>, <code>ed40c41</code> (#366)</td><td>No readable key is kept anywhere. Every store holds only the password wrap, and when nothing can ask for the password, dqlrs runs without disk caches.</td></tr>
+          <tr><td><span class="sev ok">Resolved</span> Old F2: an already-unlocked <code>dqlrs</code> Secret Service collection skipped the prompt</td><td><code>d58eb22</code> (#366)</td><td><code>locked_collection.rs</code> was removed. The Secret Service only stores ciphertext, so whether it is unlocked no longer matters.</td></tr>
+          <tr><td><span class="sev ok">Resolved</span> Upgrading with two different old keys lost one cache</td><td><code>ec094b5</code> (#367)</td><td>All distinct legacy keys are wrapped together (version 2 wrap, up to 8 keys); a file opened with an older key is re-sealed with the current one.</td></tr>
+          <tr><td><span class="sev ok">Resolved</span> Two first runs could each create a key</td><td><code>ec094b5</code> (#367)</td><td><code>cache.key.lock</code> serializes creation, and the second process uses the first one's wrap. The web form gets <code>409</code> and asks for the existing password.</td></tr>
+          <tr><td><span class="sev ok">Resolved</span> Copies of the web unlock password were not wiped</td><td><code>ec094b5</code> (#367)</td><td><code>UnlockBody.password</code> is <code>Zeroizing&lt;String&gt;</code> and the request body is zeroed after <code>/api/cache-key</code>.</td></tr>
+          <tr><td><span class="sev ok">Resolved</span> A failed unlock left disk caches half-attached</td><td><code>ec094b5</code> (#367)</td><td>The session falls back to memory caches and removes empty cache folders, including for <code>dqlrs -c</code>.</td></tr>
+          <tr><td><span class="sev ok">Resolved</span> No way to retry after three wrong passwords in the REPL</td><td><code>ec094b5</code> (#367)</td><td>The REPL prints a hint, and <code>unlock</code> asks again.</td></tr>
+        </tbody>
+      </table>
     </div>
-  </figure>
+  </details>
 </section>
 
 <section id="coverage">
-  <h2>7. Code quality and test coverage assessment</h2>
-  <p>Overall code quality across the 20 implementation commits is high: modules are small and single-purpose (<code>browser_session.rs</code> at 292 lines, <code>process_guard.rs</code> at 188 lines, <code>presence.rs</code> at 224 lines, <code>locked_collection.rs</code> at 339 lines), platform-specific FFI is cleanly isolated behind <code>#[cfg(target_os = …)]</code> with accurate <code>// SAFETY:</code> invariants, mutex poisoning is handled consistently without panicking, and Playwright end-to-end coverage was updated in lockstep with each server change.</p>
+  <h2>7. Code quality and test coverage</h2>
+  <p>The modules are small and single-purpose: <code>browser_session.rs</code> 292 lines, <code>process_guard.rs</code> 188, <code>key_wrap.rs</code> 345, <code>cache_seal/unlock.rs</code> 833. The cache key no longer needs any macOS or Windows FFI of its own; the only platform code left is the existing <code>/usr/bin/security</code>, <code>secret-tool</code> and DPAPI calls. Poisoned mutexes are handled without panicking, and the Playwright tests changed with each server change. <code>just verify</code> passed on <code>ec094b5</code>: Rust 778 tests, Python 184 passed and 2 skipped, black-box 54 passed and 8 skipped, notebook 2, Playwright 344, MCP, and the smoke test.</p>
 
   <div class="table-wrap">
     <table>
       <thead>
         <tr>
           <th>Area</th>
-          <th>Added tests on the stack</th>
-          <th>Coverage gaps to add alongside F1–F5</th>
+          <th>Tests on the branch</th>
+          <th>Gaps</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td><strong>Web session, CSRF &amp; MCP token</strong></td>
-          <td>Unit tests in <code>browser_session.rs</code> &amp; <code>api_token.rs</code>; server tests for <code>421</code> <code>Host</code>, launch exchange, CSRF, cross-origin <code>403</code>, bearer rejection on every <code>/api/*</code> route, and <code>New config</code> rotation; Playwright <code>session.spec.js</code> &amp; <code>mcp-token.spec.js</code>.</td>
-          <td><span class="sev ok">Strong</span> Add a session-cap eviction unit test if F6 bounds <code>Sessions.sessions</code>.</td>
+          <td><strong>Web session, CSRF and MCP token</strong></td>
+          <td>Unit tests in <code>browser_session.rs</code> and <code>api_token.rs</code>; server tests for <code>421</code> on a bad <code>Host</code>, the launch exchange, CSRF, cross-origin <code>403</code>, bearer rejection on every <code>/api/*</code> route, and token rotation; Playwright <code>session.spec.js</code> and <code>mcp-token.spec.js</code>.</td>
+          <td><span class="sev ok">Strong</span> Add a session-limit test with F4.</td>
         </tr>
         <tr>
-          <td><strong>Splitter, confined files &amp; grants</strong></td>
-          <td>Parser golden tests for <code>'\\'</code> in <code>dql-parser</code>; JS unit tests in <code>statement-text.spec.js</code>; engine/server tests for frozen grants, 1,000-row cap, binary/base64 classifier, session-bound grants, and hidden virtual tables; Playwright <code>mcp-grants.spec.js</code>, <code>save-load.spec.js</code>, <code>results-memory.spec.js</code>.</td>
-          <td>Add a unit test in <code>file_base.rs</code> for a workspace symlink targeting <code>.cursor/mcp.json</code> (F4) and a <code>WITH … SELECT</code> test in <code>access.rs</code> (F5).</td>
+          <td><strong>Splitter, confined files and grants</strong></td>
+          <td>Parser tests for <code>'\\'</code>; <code>statement-text.spec.js</code>; engine and server tests for frozen grants, the 1,000-row cap, the binary and base64 classifier, and session-bound grants; Playwright <code>mcp-grants.spec.js</code> and <code>save-load.spec.js</code>.</td>
+          <td>Add a <code>file_base.rs</code> test for a symlink to <code>.cursor/mcp.json</code> (F2) and a <code>WITH … SELECT</code> test in <code>access.rs</code> (F3).</td>
         </tr>
         <tr>
-          <td><strong>Presence &amp; Linux keyring</strong></td>
-          <td>Env-matrix unit tests in <code>presence.rs</code>; <code>scripts/keyring-test.sh</code> starting a real <code>gnome-keyring-daemon</code> on <code>Xvfb</code> and driving prompts with <code>xdotool</code> for both normal unlock and ticked <em>"Automatically unlock"</em>.</td>
-          <td><strong>Gap (explains F1 &amp; F2):</strong> Add a unit test on <code>select_store</code> / <code>load_os_key</code> asserting <code>DBUS_SESSION_BUS_ADDRESS</code> unset or <code>secret-tool</code> absent returns <code>Err</code> (not <code>Store::File</code>), and extend <code>keyring-test.sh</code> with a pre-unlocked collection case before calling <code>load_or_store</code>.</td>
+          <td><strong>Cache key</strong></td>
+          <td><code>key_wrap</code> tests (round trip, wrong password, v1 and v2 wraps, capped settings); <code>cache_seal::unlock</code> tests (when to ask, distinct legacy keys, the lock held until dropped, two threads racing); <code>workspace_cache</code> empty-folder cleanup; Playwright <code>cache-key.spec.js</code> (choose, unlock, wrong password, another process set it first) in both themes; black-box tests answer the real prompt; <code>scripts/keyring-test.sh</code> runs the two unit suites.</td>
+          <td>Re-sealing a file opened with an older key isn't tested end to end (it needs process-wide state). The macOS keychain, Secret Service and DPAPI storage paths and the Windows console prompt are untested; this container can't run them.</td>
         </tr>
         <tr>
-          <td><strong>Process hardening &amp; child env</strong></td>
-          <td>Linux <code>PR_SET_DUMPABLE</code> + <code>RLIMIT_CORE</code> test and child <code>env</code> scrubbing test in <code>process_guard.rs</code>; <code>environment.rs</code> unit tests checking no secret values appear in warning strings.</td>
-          <td>Add a smoke check asserting <code>/proc/&lt;jupyter-pid&gt;/environ</code> (or pager spawn env) carries no <code>AWS_SECRET_ACCESS_KEY</code> once F3 is wired.</td>
+          <td><strong>Process hardening and child environment</strong></td>
+          <td><code>PR_SET_DUMPABLE</code> and <code>RLIMIT_CORE</code> test and child environment test in <code>process_guard.rs</code>; <code>environment.rs</code> tests that warnings contain no secret values.</td>
+          <td>Once F1 is fixed, check that the pager's and Jupyter's environments carry no <code>AWS_SECRET_ACCESS_KEY</code>.</td>
         </tr>
       </tbody>
     </table>
@@ -589,32 +596,39 @@ flowchart LR
 </section>
 
 <section id="inventory">
-  <h2>8. Complete commit and file change-set inventory</h2>
+  <h2>8. Complete commit and file inventory</h2>
 
   <figure>
     <figcaption>
-      <h3>8.1 Stacked pull request chain from <code>v-rust</code> (<code>0943b174</code>) to <code>security/fix-18-keychain-presence</code> (<code>fd1039a7</code>)</h3>
-      <p>Each implementation PR targets the previous fix branch so individual diffs stay reviewable while the tip branch carries the complete 41-commit cumulative state.</p>
+      <h3>8.1 Pull requests from <code>v-rust</code> (<code>0943b174</code>) to <code>feat/security</code> (<code>ec094b5</code>)</h3>
+      <p>#341–#357 were reviewed one at a time and merged into <code>feat/security</code> with merge commits. The fix-18 and fix-19 branches were combined into #366, and #366 and #367 were fast-forwarded. #345, #351 and #353 (dashed) are not merged.</p>
     </figcaption>
     <div class="diagram flow">
 <pre class="mermaid">
 flowchart LR
   vRust["v-rust (0943b174)"]
-  pr339["#339 feat/security (21 doc commits)"]
-  pr341["#341..#343 Auth + Token Hash (01-03)"]
-  pr344["#344..#347 Exposure + Memory + Splitter (04-07)"]
-  pr348["#348..#351 Frozen/Scoped Grants + Metadata (08-11)"]
-  pr352["#352..#355 Notebook + Dynamo + Env + Vault (12-15)"]
-  pr356["#356..#357 Helpers + History (16-17)"]
-  pr358["#358 fix-18-keychain-presence (fd1039a7)"]
+  docs["Docs: 21 commits to 2741151d"]
+  pr341["#341..#344 Auth, token hash, exposure (01-04)"]
+  pr346["#346..#350 Run guards, splitter, frozen and scoped grants (06-10)"]
+  pr352["#352, #354..#357 Notebook, env, vault, helpers, history (12, 14-17)"]
+  pr366["#366 Password-wrapped cache key (18-19)"]
+  pr367["#367 Cache key review fixes (ec094b5)"]
+  open05["#345 fix-05 closed"]
+  open11["#351 fix-11 open"]
+  open13["#353 fix-13 open"]
 
-  vRust --> pr339
-  pr339 --> pr341
-  pr341 --> pr344
-  pr344 --> pr348
-  pr348 --> pr352
-  pr352 --> pr356
-  pr356 --> pr358
+  vRust --> docs
+  docs --> pr341
+  pr341 --> pr346
+  pr346 --> pr352
+  pr352 --> pr366
+  pr366 --> pr367
+  pr341 -.-> open05
+  pr346 -.-> open11
+  pr352 -.-> open13
+  style open05 stroke-dasharray: 5 4
+  style open11 stroke-dasharray: 5 4
+  style open13 stroke-dasharray: 5 4
 </pre>
     </div>
   </figure>
@@ -649,136 +663,159 @@ flowchart LR
   </details>
 
   <details open>
-    <summary>Part B — All 20 implementation commits in <code>origin/feat/security..origin/security/fix-18-keychain-presence</code> (<code>2741151d..fd1039a7</code>)</summary>
+    <summary>Part B — All 31 implementation and follow-up commits in <code>2741151d..ec094b5</code> (merge commits left out, times in EST)</summary>
     <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>Commit</th><th>PR</th><th>Date (EST)</th><th>Subject &amp; key implementation behavior</th></tr>
+          <tr><th>Commit</th><th>PR</th><th>Date (EST)</th><th>Subject and what it does</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>fd1039a7</code></td><td>#358</td><td>2026-12-03 20:15</td><td><code>style(cli): rustfmt locked_collection</code> — Formats <code>locked_collection.rs</code>.</td></tr>
-          <tr><td><code>7a992a5c</code></td><td>#358</td><td>2026-12-03 20:14</td><td><code>feat(cli): ask for Touch ID, Windows Hello or the keyring password before using the cache key</code> — Adds <code>presence.rs</code>, <code>locked_collection.rs</code>, <code>mac_keychain</code> FFI in <code>cache_seal.rs</code>, and <code>scripts/keyring-test.sh</code>.</td></tr>
-          <tr><td><code>6d14cfa6</code></td><td>#357</td><td>2026-12-03 01:37</td><td><code>fix(cli): private REPL history and no keychain secret in arguments</code> — Enforces <code>0700</code>/<code>0600</code> on <code>~/.dql/history</code> and pipes legacy macOS keychain writes via <code>/usr/bin/security -i</code> stdin.</td></tr>
-          <tr><td><code>5c1ab375</code></td><td>#356</td><td>2026-12-03 01:35</td><td><code>fix(cli): run system tools from system folders and warn when dqlrs is replaceable</code> — Adds <code>system_command</code> (<code>/usr/bin</code>, <code>/bin</code>), strips loader env vars, and warns when <code>current_exe()</code> is user-writable against live AWS.</td></tr>
-          <tr><td><code>2f2055c1</code></td><td>#355</td><td>2026-12-03 01:34</td><td><code>feat(web): warn about aws-vault settings that hand credentials to agents</code> — Detects <code>AWS_VAULT_*_PASSPHRASE</code>, <code>--ec2-server</code>, &gt;1h sessions, and <code>credential_process</code>; scrubs passphrase vars from children.</td></tr>
-          <tr><td><code>881dd787</code></td><td>#354</td><td>2026-12-03 01:33</td><td><code>fix(cli): make dqlrs non-dumpable and keep AWS credentials out of children</code> — Adds <code>process_guard.rs</code> (<code>RLIMIT_CORE=0</code>, Linux <code>PR_SET_DUMPABLE=0</code>, child <code>AWS_*</code> removal).</td></tr>
-          <tr><td><code>8668ce29</code></td><td>#353</td><td>2026-12-03 01:30</td><td><code>fix(dynamo): publish DynamoDB Local on loopback and keep its files private</code> — Maps <code>127.0.0.1:&lt;port&gt;:8000</code> in both Compose templates; sets <code>0700</code>/<code>0600</code> on local folders and instance records.</td></tr>
-          <tr><td><code>1993dd0e</code></td><td>#352</td><td>2026-12-03 01:28</td><td><code>fix(notebook): no terminals, no saved outputs, no planted Jupyter config</code> — Disables Lab terminals, strips outputs on save unless <code>--save-outputs</code>, resets <code>jupyter-config/</code>, removes <code>*customize.py</code>, and sets <code>0700</code> modes.</td></tr>
-          <tr><td><code>7f6ec5ff</code></td><td>#351</td><td>2026-12-03 01:26</td><td><code>fix(mcp): hide ungranted temp tables and local-table columns from agents</code> — Filters ungranted temp tables and local row-derived columns across <code>list_tables</code>, <code>describe_tables</code>, and MCP <code>lint_query</code>.</td></tr>
-          <tr><td><code>40574e6b</code></td><td>#350</td><td>2026-12-03 01:24</td><td><code>fix(web): bind MCP requests and grants to the session that asked</code> — Rejects unknown <code>Mcp-Session-Id</code> with <code>404</code> and scopes requests and grants to the asking session.</td></tr>
-          <tr><td><code>0e230320</code></td><td>#349</td><td>2026-12-03 01:21</td><td><code>fix(web): a grant covers only rows the person saw and the classifier read</code> — Enforces 1,000-row cap, full-table binary/base64/opaque classification, full-row grant panel, and newline-guarded <code>CREATE TEMPTABLE</code> wrapping.</td></tr>
-          <tr><td><code>85170d5c</code></td><td>#348</td><td>2026-12-03 01:16</td><td><code>fix(engine): a granted temp table cannot change until the grant is revoked</code> — Blocks writes in <code>VirtualTables::ensure_mutable</code> and verifies a row fingerprint on <code>read_granted</code>.</td></tr>
-          <tr><td><code>a1951a3d</code></td><td>#347</td><td>2026-12-03 01:13</td><td><code>fix(web): split scripts with the parser and run one statement per step</code> — Adds <code>dql_parser::split_spans</code>, enforces one parsed statement per step, and fixes JS backslash parity.</td></tr>
-          <tr><td><code>0c0a754d</code></td><td>#346</td><td>2026-12-03 01:07</td><td><code>fix(web): ask before a run grants MCP access and keep file paths in the workspace</code> — Adds browser confirmation before scripts execute <code>GRANT MCP</code> and introduces <code>FileBase::confined</code>.</td></tr>
-          <tr><td><code>dedca397</code></td><td>#345</td><td>2026-12-03 01:05</td><td><code>fix(web): keep in-memory result stamps in the order saved</code> — Makes in-memory result timestamps strictly monotonic across clock steps.</td></tr>
-          <tr><td><code>ca1ce4ae</code></td><td>#345</td><td>2026-12-03 01:00</td><td><code>fix(web): keep query results in memory unless --persist-results</code> — Adds <code>query_cache::Memory</code> (50/file), gates disk sealing behind <code>--persist-results</code>, and cleans prior disk results on default startup.</td></tr>
-          <tr><td><code>b2fa514c</code></td><td>#344</td><td>2026-12-02 21:41</td><td><code>feat(web): name AWS credentials agents can use without dqlrs</code> — Adds <code>credential_exposure</code> warnings in startup stderr, <code>GET /api/mcp</code>, and the MCP popover, plus <code>--help</code> guidance.</td></tr>
-          <tr><td><code>53e4ee44</code></td><td>#343</td><td>2026-12-02 14:48</td><td><code>fix(mcp): store only the MCP token's hash; release builds ignore key paths</code> — Stores <code>mcp-token.sha256</code>, migrates legacy raw tokens, gates <code>DQLRS_CACHE_KEY_FILE</code> to debug/test, and runs key tools from system dirs.</td></tr>
-          <tr><td><code>0774103e</code></td><td>#342</td><td>2026-12-02 14:25</td><td><code>fix(web): the MCP token works only on /mcp; refuse hidden folders</code> — Restricts <code>/api/*</code> to browser cookies+CSRF, <code>/mcp</code> to bearer tokens, <code>--serve --bind</code> to ephemeral tokens, and blocks dot/<code>SKIP_DIRS</code> paths.</td></tr>
-          <tr><td><code>1dd76b2d</code></td><td>#341</td><td>2026-12-02 12:49</td><td><code>fix(web): stop serving the token; launch link, session cookie, Host check</code> — Introduces <code>web/browser_session.rs</code> (<code>/?launch=</code>, <code>HttpOnly</code> cookie, CSRF, <code>421</code> <code>Host</code>, <code>403</code> cross-origin).</td></tr>
+          <tr><td><code>ec094b5</code></td><td>#367</td><td>2026-12-12 10:50</td><td><code>fix(cli): address the cache key review findings</code> — Wraps every distinct legacy key (v2 wrap), adds <code>cache.key.lock</code> and the <code>409</code> reply, memory fallback after a failed unlock, the REPL <code>unlock</code> command, and zeroized web passwords.</td></tr>
+          <tr><td><code>79e2958</code></td><td>#366</td><td>2026-12-12 10:33</td><td><code>docs(plans): record the missing REPL retry after a failed cache unlock</code> — Plan: no REPL retry after a failed unlock.</td></tr>
+          <tr><td><code>3cd41b4</code></td><td>#366</td><td>2026-12-12 10:33</td><td><code>docs(plans): record cache loss when upgrading with two old keys</code> — Plan: cache loss when upgrading with two different old keys.</td></tr>
+          <tr><td><code>1dbf66d</code></td><td>#366</td><td>2026-12-12 10:31</td><td><code>docs: fix the 03-fix title, rename it for the password wrap, and put a test comment back</code> — Fixes the 03-fix title and renames it for the password wrap; restores a black-box test comment.</td></tr>
+          <tr><td><code>0a4f581</code></td><td>#366</td><td>2026-12-12 10:29</td><td><code>docs(plans): record the failed-unlock cache fallback gap</code> — Plan: disk caches half-attached after a failed unlock.</td></tr>
+          <tr><td><code>7273d4a</code></td><td>#366</td><td>2026-12-12 10:28</td><td><code>docs(plans): record the unwiped copies of the web unlock password</code> — Plan: copies of the web unlock password left in memory.</td></tr>
+          <tr><td><code>f27e1f5</code></td><td>#366</td><td>2026-12-12 10:24</td><td><code>docs(plans): record the cache key first-run race between processes</code> — Plan: two first runs can each create a key.</td></tr>
+          <tr><td><code>f4ace64</code></td><td>#366</td><td>2026-12-12 00:32</td><td><code>cargo update</code> — Updates <code>Cargo.lock</code>.</td></tr>
+          <tr><td><code>f6d883e</code></td><td>#366</td><td>2026-12-11 23:55</td><td><code>test(smoke): run the Rust smoke test without the cache prompt</code> — Sets <code>DQLRS_NO_CACHE_PROMPT=1</code> in <code>scripts/rust-smoke-test.sh</code> so it never waits for a password.</td></tr>
+          <tr><td><code>996c6cf</code></td><td>#366</td><td>2026-12-11 02:16</td><td><code>test(web): give workspace-cache&#x27;s own CLI runs the server&#x27;s test key</code> — Gives <code>workspace-cache.spec.js</code>'s own CLI runs the debug test key.</td></tr>
+          <tr><td><code>9525b1f</code></td><td>#366</td><td>2026-12-11 02:01</td><td><code>test(black-box): answer the cache password prompt; keep tables in memory without a key</code> — The black-box harness answers the password prompt; tables stay in memory without a key.</td></tr>
+          <tr><td><code>ed40c41</code></td><td>#366</td><td>2026-12-11 01:55</td><td><code>feat(cli): skip the disk caches when nothing can ask for the cache password</code> — Skips the disk caches entirely when nothing can ask for the password.</td></tr>
+          <tr><td><code>d58eb22</code></td><td>#366</td><td>2026-12-11 01:51</td><td><code>feat(cli): keep the cache key behind a password, unlocked at the terminal or in dqlrs web</code> — Removes the presence gate; the key is stored only as a password wrap, unlocked at the terminal or with the <code>dqlrs web</code> dialog (<code>cache-key.js</code>, <code>/api/cache-key</code>).</td></tr>
+          <tr><td><code>81e77ac</code></td><td>#366</td><td>2026-12-10 22:23</td><td><code>docs: spell out which keychain item can decipher the cache</code> — Docs: which keychain item can decrypt the cache.</td></tr>
+          <tr><td><code>58dec85</code></td><td>#366</td><td>2026-12-10 14:16</td><td><code>feat(cli): wrap the cache key so the prompt is the decrypt</code> — Adds <code>key_wrap.rs</code> (Argon2id and AES-256-GCM) so the prompt is the decryption.</td></tr>
+          <tr><td><code>688b1aa</code></td><td>#366</td><td>2026-12-03 20:15</td><td><code>style(cli): rustfmt locked_collection</code> — Formats <code>locked_collection.rs</code> (later removed).</td></tr>
+          <tr><td><code>1165ea6</code></td><td>#366</td><td>2026-12-03 20:14</td><td><code>feat(cli): ask for Touch ID, Windows Hello or the keyring password before using the cache key</code> — First fix-18: Touch ID, Windows Hello and a locked Secret Service collection. Superseded by <code>d58eb22</code>.</td></tr>
+          <tr><td><code>92e3bdd</code></td><td>#357</td><td>2026-12-03 01:37</td><td><code>fix(cli): private REPL history and no keychain secret in arguments</code> — <code>0700</code>/<code>0600</code> REPL history; legacy macOS keychain writes go through <code>security -i</code> stdin.</td></tr>
+          <tr><td><code>2fae1a8</code></td><td>#356</td><td>2026-12-03 01:35</td><td><code>fix(cli): run system tools from system folders and warn when dqlrs is replaceable</code> — <code>system_command</code> (<code>/usr/bin</code>, <code>/bin</code>), loader variables removed, warning when <code>current_exe()</code> is writable.</td></tr>
+          <tr><td><code>30c2a53</code></td><td>#355</td><td>2026-12-03 01:34</td><td><code>feat(web): warn about aws-vault settings that hand credentials to agents</code> — Warns about <code>AWS_VAULT_*_PASSPHRASE</code>, <code>--ec2-server</code>, sessions over 1 hour and <code>credential_process</code>.</td></tr>
+          <tr><td><code>d0dd300</code></td><td>#354</td><td>2026-12-03 01:33</td><td><code>fix(cli): make dqlrs non-dumpable and keep AWS credentials out of children</code> — Adds <code>process_guard.rs</code>: no core dumps, non-dumpable on Linux, no <code>AWS_*</code> in children.</td></tr>
+          <tr><td><code>66df392</code></td><td>#352</td><td>2026-12-03 01:28</td><td><code>fix(notebook): no terminals, no saved outputs, no planted Jupyter config</code> — Notebook: no terminals, outputs cleared on save, Jupyter config reset, <code>0700</code> folders.</td></tr>
+          <tr><td><code>97bc54f</code></td><td>#350</td><td>2026-12-03 01:24</td><td><code>fix(web): bind MCP requests and grants to the session that asked</code> — Unknown <code>Mcp-Session-Id</code> gets <code>404</code>; requests and grants belong to the asking session.</td></tr>
+          <tr><td><code>cc43456</code></td><td>#349</td><td>2026-12-03 01:21</td><td><code>fix(web): a grant covers only rows the person saw and the classifier read</code> — 1,000-row cap, classification of every row, all rows in the grant panel.</td></tr>
+          <tr><td><code>ae15c53</code></td><td>#348</td><td>2026-12-03 01:16</td><td><code>fix(engine): a granted temp table cannot change until the grant is revoked</code> — <code>ensure_mutable</code> blocks writes to granted temp tables; row digest checked on read.</td></tr>
+          <tr><td><code>35cfab4</code></td><td>#347</td><td>2026-12-03 01:13</td><td><code>fix(web): split scripts with the parser and run one statement per step</code> — <code>dql_parser::split_spans</code>, one parsed statement per step, JS backslash counting.</td></tr>
+          <tr><td><code>b7f272f</code></td><td>#346</td><td>2026-12-03 01:07</td><td><code>fix(web): ask before a run grants MCP access and keep file paths in the workspace</code> — Confirmation before a script runs <code>GRANT MCP</code>; <code>FileBase::confined</code>.</td></tr>
+          <tr><td><code>b2fa514</code></td><td>#344</td><td>2026-12-02 21:41</td><td><code>feat(web): name AWS credentials agents can use without dqlrs</code> — Names AWS credentials an agent could use without dqlrs, at startup, in <code>GET /api/mcp</code> and in the MCP popover.</td></tr>
+          <tr><td><code>53e4ee4</code></td><td>#343</td><td>2026-12-02 14:48</td><td><code>fix(mcp): store only the MCP token&#x27;s hash; release builds ignore key paths</code> — Stores <code>mcp-token.sha256</code>, migrates raw tokens, debug-only key-file paths.</td></tr>
+          <tr><td><code>0774103</code></td><td>#342</td><td>2026-12-02 14:25</td><td><code>fix(web): the MCP token works only on /mcp; refuse hidden folders</code> — The MCP token works only on <code>/mcp</code>; <code>/api/*</code> needs the cookie and CSRF; hidden folders refused.</td></tr>
+          <tr><td><code>1dd76b2</code></td><td>#341</td><td>2026-12-02 12:49</td><td><code>fix(web): stop serving the token; launch link, session cookie, Host check</code> — Adds <code>web/browser_session.rs</code>: launch link, <code>HttpOnly</code> cookie, CSRF, <code>421</code> on a bad <code>Host</code>.</td></tr>
         </tbody>
       </table>
     </div>
   </details>
 
-  <h3>8.2 Complete diff stats and file-by-file walkthrough (all 131 files across <code>origin/v-rust..origin/security/fix-18-keychain-presence</code>)</h3>
+  <h3>8.2 Diff stats (145 files, +12,278 / −920 across <code>origin/v-rust...origin/feat/security</code>)</h3>
 
   <details>
-    <summary>Complete verbatim <code>git diff --stat</code>: <code>origin/v-rust..origin/feat/security</code> (73 files, +4,710) and <code>origin/v-rust..origin/security/fix-18-keychain-presence</code> (131 files, +11,016 / -680)</summary>
-<pre class="stat">=== origin/v-rust..origin/feat/security (73 files changed, 4710 insertions(+)) ===
- rust-docs/README.md                                                          |   3 +
- rust-docs/plans/archive/security/README.md                                   |   4 +
+    <summary><code>git diff --stat</code>: docs range <code>0943b174..2741151d</code> (73 files, +4,710) and implementation range <code>2741151d..ec094b5</code> outside <code>rust-docs/</code> (64 files, +6,577 / −918)</summary>
+<pre class="stat">=== 0943b174..2741151d (73 files changed, 4710 insertions(+)) ===
+ rust-docs/README.md                                                          |    3 +
+ rust-docs/plans/archive/security/README.md                                   |    4 +
  rust-docs/security/attack-fixes/01..17-{fix,setup,isolation}-*.md (51 files) | 2528 +
- rust-docs/security/attack-fixes/README.md                                    |  89 +
- rust-docs/security/attacks/01..17-*.md (17 files)                            | 954 +
- rust-docs/security/attacks/README.md                                         | 143 +
- rust-docs/security/summary.html                                              | 989 +
+ rust-docs/security/attack-fixes/README.md                                    |   89 +
+ rust-docs/security/attacks/01..17-*.md (17 files)                            |  954 +
+ rust-docs/security/attacks/README.md                                         |  143 +
+ rust-docs/security/summary.html                                              |  989 +
 
-=== Additional 58 code/test/doc files in origin/feat/security..origin/security/fix-18-keychain-presence ===
- README.md                                          |   21 +-
- black-box-tests/conftest.py                        |    7 +-
- dqlrs-web/examples/docker-compose.yml              |    3 +-
- dqlrs-web/playwright/support/app.js                |   49 +-
- dqlrs-web/playwright/support/helpers.js            |   10 +
+=== 2741151d..ec094b5, outside rust-docs/ ===
+ README.md                                                    |   20 +-
+ black-box-tests/cli.py                                       |   19 +-
+ black-box-tests/conftest.py                                  |   10 +-
+ dqlrs-web/playwright/support/app.js                          |   71 +-
+ dqlrs-web/playwright/support/helpers.js                      |   10 +
+ dqlrs-web/playwright/tests/cache-key.spec.js                 |  164 +++++
  dqlrs-web/playwright/tests/components/statement-text.spec.js |   26 +
- dqlrs-web/playwright/tests/editor.spec.js          |    6 +
- dqlrs-web/playwright/tests/mcp-grants.spec.js      |   95 +-
- dqlrs-web/playwright/tests/mcp-toggle.spec.js      |    6 +-
- dqlrs-web/playwright/tests/mcp-token.spec.js       |  118 ++
- dqlrs-web/playwright/tests/results-memory.spec.js  |   49 +
- dqlrs-web/playwright/tests/save-load.spec.js       |   43 +-
- dqlrs-web/playwright/tests/session.spec.js         |   74 +
- dqlrs-web/playwright/tests/with-queries.spec.js    |    6 +-
- dqlrs-web/playwright/tests/workspace-cache.spec.js |    4 +
- dqlrs-web/static/app.css                           |   47 +
- dqlrs-web/static/app.js                            |  136 +-
- dqlrs-web/static/dql-tokens.js                     |   10 +-
- dqlrs-web/static/index.html                        |   10 +-
- dqlrs-web/static/statement-text.js                 |    4 +-
- rust-impl/Cargo.lock                               |  337 ++++-
- rust-impl/crates/dql-cli/Cargo.toml                |   24 +
- rust-impl/crates/dql-cli/src/api_token.rs          |  329 ++++-
- rust-impl/crates/dql-cli/src/args.rs               |   20 +
- rust-impl/crates/dql-cli/src/cache_seal.rs         |  498 ++++---
- rust-impl/crates/dql-cli/src/dynamo.rs             |   97 +-
- rust-impl/crates/dql-cli/src/history.rs            |   48 +-
- rust-impl/crates/dql-cli/src/lib.rs                |   19 +-
- rust-impl/crates/dql-cli/src/locked_collection.rs  |  339 +++++
- rust-impl/crates/dql-cli/src/mcp.rs                |   94 +-
- rust-impl/crates/dql-cli/src/notebook/args.rs      |    5 +
- rust-impl/crates/dql-cli/src/notebook/layout.rs    |  113 +-
- rust-impl/crates/dql-cli/src/notebook/mod.rs       |   18 +-
- rust-impl/crates/dql-cli/src/notebook/venv.rs      |   13 +-
- rust-impl/crates/dql-cli/src/presence.rs           |  224 +++
- rust-impl/crates/dql-cli/src/process_guard.rs      |  188 +++
- rust-impl/crates/dql-cli/src/repl/app.rs           |    2 +-
- rust-impl/crates/dql-cli/src/serve/mod.rs          |    4 +-
- rust-impl/crates/dql-cli/src/serve/tcp.rs          |    8 +-
- rust-impl/crates/dql-cli/src/web/access.rs         |   47 +-
- rust-impl/crates/dql-cli/src/web/browser_session.rs|  292 ++++
- rust-impl/crates/dql-cli/src/web/classify.rs       |  215 ++-
- rust-impl/crates/dql-cli/src/web/dynamodb_local.rs |   27 +-
- rust-impl/crates/dql-cli/src/web/environment.rs    |  330 +++++
- rust-impl/crates/dql-cli/src/web/files.rs          |   23 +-
- rust-impl/crates/dql-cli/src/web/init.rs           |   13 +-
- rust-impl/crates/dql-cli/src/web/lint.rs           |   86 +-
- rust-impl/crates/dql-cli/src/web/mod.rs            |    4 +-
- rust-impl/crates/dql-cli/src/web/query_cache.rs    |  198 ++-
- rust-impl/crates/dql-cli/src/web/search.rs         |   38 +-
- rust-impl/crates/dql-cli/src/web/server.rs         | 1498 ++++++++++++++++++--
- rust-impl/crates/dql-cli/src/web/shape.rs          |   71 +-
- rust-impl/crates/dql-engine/src/engine.rs          |   63 +-
- rust-impl/crates/dql-engine/src/file_base.rs       |  228 ++-
- rust-impl/crates/dql-engine/src/memory.rs          |   12 +
- rust-impl/crates/dql-engine/src/virtual_tables.rs  |   19 +-
- rust-impl/crates/dql-parser/src/lib.rs             |  112 ++
- scripts/keyring-test.sh                            |   62 +
- (plus implementation-status notes appended to 36 files under rust-docs/)</pre>
+ dqlrs-web/playwright/tests/mcp-grants.spec.js                |   95 ++-
+ dqlrs-web/playwright/tests/mcp-toggle.spec.js                |    6 +-
+ dqlrs-web/playwright/tests/mcp-token.spec.js                 |  118 ++++
+ dqlrs-web/playwright/tests/save-load.spec.js                 |   43 +-
+ dqlrs-web/playwright/tests/session.spec.js                   |   74 ++
+ dqlrs-web/playwright/tests/with-queries.spec.js              |    6 +-
+ dqlrs-web/playwright/tests/workspace-cache.spec.js           |    5 +-
+ dqlrs-web/static/app.css                                     |   95 +++
+ dqlrs-web/static/app.js                                      |  146 +++-
+ dqlrs-web/static/cache-key.js                                |  178 +++++
+ dqlrs-web/static/dql-tokens.js                               |   10 +-
+ dqlrs-web/static/index.html                                  |   11 +-
+ dqlrs-web/static/statement-text.js                           |    4 +-
+ rust-impl/Cargo.lock                                         |  487 +++++++------
+ rust-impl/crates/dql-cli/Cargo.toml                          |    7 +-
+ rust-impl/crates/dql-cli/src/api_token.rs                    |  329 ++++++++-
+ rust-impl/crates/dql-cli/src/args.rs                         |    9 +
+ rust-impl/crates/dql-cli/src/cache_seal.rs                   |  611 +++++++++++------
+ rust-impl/crates/dql-cli/src/cache_seal/unlock.rs            |  833 ++++++++++++++++++++++
+ rust-impl/crates/dql-cli/src/dynamo.rs                       |   26 +-
+ rust-impl/crates/dql-cli/src/history.rs                      |   48 +-
+ rust-impl/crates/dql-cli/src/key_wrap.rs                     |  345 ++++++++++
+ rust-impl/crates/dql-cli/src/lib.rs                          |    9 +
+ rust-impl/crates/dql-cli/src/local_tables.rs                 |   13 +-
+ rust-impl/crates/dql-cli/src/meta/lifecycle.rs               |   24 +
+ rust-impl/crates/dql-cli/src/meta/mod.rs                     |   19 +
+ rust-impl/crates/dql-cli/src/notebook/args.rs                |    5 +
+ rust-impl/crates/dql-cli/src/notebook/layout.rs              |  113 ++-
+ rust-impl/crates/dql-cli/src/notebook/mod.rs                 |   18 +-
+ rust-impl/crates/dql-cli/src/notebook/venv.rs                |   13 +-
+ rust-impl/crates/dql-cli/src/process_guard.rs                |  188 +++++
+ rust-impl/crates/dql-cli/src/repl/app.rs                     |    2 +-
+ rust-impl/crates/dql-cli/src/serve/mod.rs                    |    4 +-
+ rust-impl/crates/dql-cli/src/serve/tcp.rs                    |    8 +-
+ rust-impl/crates/dql-cli/src/session.rs                      |   35 +
+ rust-impl/crates/dql-cli/src/table_cache.rs                  |  111 +++
+ rust-impl/crates/dql-cli/src/web/access.rs                   |   47 +-
+ rust-impl/crates/dql-cli/src/web/browser_session.rs          |  292 ++++++++
+ rust-impl/crates/dql-cli/src/web/classify.rs                 |  215 ++++--
+ rust-impl/crates/dql-cli/src/web/dynamodb_local.rs           |   25 +-
+ rust-impl/crates/dql-cli/src/web/environment.rs              |  330 +++++++++
+ rust-impl/crates/dql-cli/src/web/events.rs                   |    8 +
+ rust-impl/crates/dql-cli/src/web/files.rs                    |   23 +-
+ rust-impl/crates/dql-cli/src/web/init.rs                     |   13 +-
+ rust-impl/crates/dql-cli/src/web/lint.rs                     |   86 +--
+ rust-impl/crates/dql-cli/src/web/mod.rs                      |    1 +
+ rust-impl/crates/dql-cli/src/web/search.rs                   |   38 +-
+ rust-impl/crates/dql-cli/src/web/server.rs                   | 1478 +++++++++++++++++++++++++++++++++++++---
+ rust-impl/crates/dql-cli/src/web/shape.rs                    |   71 +-
+ rust-impl/crates/dql-cli/src/workspace_cache.rs              |   52 ++
+ rust-impl/crates/dql-engine/src/engine.rs                    |   63 +-
+ rust-impl/crates/dql-engine/src/file_base.rs                 |  228 ++++++-
+ rust-impl/crates/dql-engine/src/memory.rs                    |   12 +
+ rust-impl/crates/dql-engine/src/virtual_tables.rs            |   19 +-
+ rust-impl/crates/dql-parser/src/lib.rs                       |  112 +++
+ scripts/keyring-test.sh                                      |   10 +
+ scripts/rust-smoke-test.sh                                   |    4 +
+ 64 files changed, 6577 insertions(+), 918 deletions(-)
+=== 2741151d..ec094b5, rust-docs/ (41 files, +1073 / -76) ===
+ 7 added: plans/password-wrapped-cache-key.md, five plans/archive/security/cache-key-*.md,
+          security/attack-fixes/03-fix-ephemeral-tokens-and-password-wrapped-key.md
+ 1 removed: security/attack-fixes/03-fix-ephemeral-tokens-and-presence-gated-key.md (renamed)
+ 33 changed: implementation-status notes and index updates</pre>
   </details>
 
   <div class="table-wrap">
     <table>
       <thead>
-        <tr><th>File or group</th><th>Range</th><th>What changed</th></tr>
+        <tr><th>File or group</th><th>Fixes</th><th>What changed</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>rust-docs/security/attacks/{README,01..17}.md</code> (18 files)</td><td><code>feat/security</code> (+ updated notes in <code>fix-01..18</code>)</td><td>Unified 17-attack catalog under the <code>aws-vault exec</code> credential-vending model, with empirical reproductions on the release <code>dqlrs</code> binary and exact source line citations.</td></tr>
-        <tr><td><code>rust-docs/security/attack-fixes/{README,01..17-*}.md</code> (52 files)</td><td><code>feat/security</code> (+ status notes in <code>fix-01..18</code>)</td><td>Three-layer mitigation specs per attack (<code>NN-fix-*.md</code> code design, <code>NN-setup-*.md</code> immediate <code>aws-vault</code>/OS setup, <code>NN-isolation-*.md</code> Linux <code>bwrap</code>/<code>nftables</code> and macOS UID/<code>pf</code> boundaries) plus the <code>Start here</code> rollout order.</td></tr>
-        <tr><td><code>rust-docs/security/summary.html</code>, <code>rust-docs/README.md</code>, <code>rust-docs/plans/archive/security/README.md</code>, <code>README.md</code></td><td><code>feat/security</code> + <code>fix-01..18</code></td><td>One-page interactive 35-diagram overview of the 17 attacks and fixes; updated install/connect/cache-key presence documentation in <code>README.md</code> and <code>rust-docs/README.md</code>.</td></tr>
-        <tr><td><code>rust-impl/crates/dql-parser/src/lib.rs</code></td><td><code>fix-07</code></td><td>Adds <code>Span</code> and <code>split_spans(input)</code> splitting scripts using lexer <code>;</code> tokens so escaped backslashes (<code>'\\'</code>), quoted identifiers, and comments match <code>parse_script</code> identically.</td></tr>
-        <tr><td><code>rust-impl/crates/dql-engine/src/{engine.rs,file_base.rs,memory.rs,virtual_tables.rs}</code></td><td><code>fix-06, 08, 10</code></td><td>Adds <code>FileBase::confined</code> blocking absolute/<code>..</code>/dot/<code>TOOL_DIRS</code>/external-symlink paths; blocks writes to granted temp tables in <code>VirtualTables::ensure_mutable</code> and verifies row digests on read; binds grants to optional MCP session IDs.</td></tr>
-        <tr><td><code>rust-impl/crates/dql-cli/src/{presence.rs,locked_collection.rs,cache_seal.rs,api_token.rs}</code>, <code>Cargo.toml</code>, <code>Cargo.lock</code></td><td><code>fix-02, 03, 17, 18</code></td><td>Replaces raw persistent API tokens with <code>mcp-token.sha256</code> (<code>McpToken</code>) and ephemeral TCP <code>--serve</code> tokens; gates <code>cache.key</code> behind Touch ID (<code>objc2-local-authentication</code> + <code>SecKeychain</code> FFI), Windows Hello (<code>UserConsentVerifier</code>), and a locked Linux Secret Service collection (<code>secret-service</code> + <code>zbus</code> with 300ms saved-password detection); pipes legacy macOS keychain writes on <code>security -i</code> stdin.</td></tr>
-        <tr><td><code>rust-impl/crates/dql-cli/src/{process_guard.rs,history.rs,dynamo.rs,lib.rs,args.rs,repl/app.rs,serve/{mod,tcp}.rs}</code></td><td><code>fix-02, 04, 05, 13, 14, 16, 17</code></td><td>Marks Linux processes non-dumpable and disables core dumps; strips <code>AWS_*</code>/passphrase/loader vars from helper spawns; runs <code>ps</code>/<code>kill</code>/<code>tar</code>/<code>curl</code> from <code>/usr/bin</code> or <code>/bin</code>; warns when <code>current_exe()</code> is writable; binds DynamoDB Local Compose ports to <code>127.0.0.1</code> with <code>0700</code>/<code>0600</code> local files and REPL history; adds <code>--persist-results</code>.</td></tr>
-        <tr><td><code>rust-impl/crates/dql-cli/src/notebook/{args,layout,mod,venv}.rs</code></td><td><code>fix-12, 14</code></td><td>Sets <code>terminals_enabled = False</code>, installs a cell-output stripping <code>pre_save_hook</code> (unless <code>--save-outputs</code>), clears <code>jupyter-config/</code> and <code>*customize.py</code> on each start, enforces <code>0700</code> modes, and scrubs <code>AWS_*</code> on venv setup commands.</td></tr>
-        <tr><td><code>rust-impl/crates/dql-cli/src/{mcp.rs,web/{browser_session,server,access,classify,dynamodb_local,environment,files,init,lint,mod,query_cache,search,shape}.rs}</code></td><td><code>fix-01..11, 13..16</code></td><td>Implements <code>/?launch=</code> cookie+CSRF sessions and <code>Host</code>/<code>Origin</code> checks; restricts <code>/api/*</code> to browser sessions and <code>/mcp</code> to bearer hashes; blocks hidden folders in <code>files::resolve_inside</code>; requires UI confirmation on script <code>GRANT MCP</code>; switches <code>shape</code>/<code>lint</code>/<code>search</code> to <code>split_spans</code>; caps <code>request_access</code> at 1,000 rows with full binary/base64 classification and session-bound grants; hides ungranted virtual metadata on MCP; keeps query results in <code>query_cache::Memory</code> by default; surfaces ambient AWS and <code>aws-vault</code> warnings.</td></tr>
-        <tr><td><code>dqlrs-web/static/{index.html,app.js,app.css,dql-tokens.js,statement-text.js}</code>, <code>dqlrs-web/examples/docker-compose.yml</code></td><td><code>fix-01..09, 13, 15</code></td><td>Removes embedded page token; fetches <code>/api/session</code> CSRF header; adds unauthenticated launch screen, MCP <code>New config</code> token rotation, exposure/vault warning banners, <code>GRANT MCP</code> run confirmation modal, full-row grant table, backslash-parity JS helpers, and <code>127.0.0.1:8000:8000</code> example Compose binding.</td></tr>
-        <tr><td><code>dqlrs-web/playwright/**</code> (12 files), <code>black-box-tests/conftest.py</code>, <code>scripts/keyring-test.sh</code></td><td><code>fix-01..10, 18</code></td><td>Updates Playwright test harness to redeem launch links per browser context; adds E2E specs for cookie/CSRF sessions, MCP token rotation &amp; <code>/api</code> rejection, in-memory results, grant caps/sessions, confined <code>SAVE</code>/<code>LOAD</code>, and backslash splitting; adds headless Xvfb + <code>gnome-keyring</code> + <code>xdotool</code> test script.</td></tr>
+        <tr><td><code>rust-docs/security/attacks/</code> (18 files)</td><td>docs</td><td>The 17-attack catalog under the <code>aws-vault exec</code> model, with reproductions on the release binary and source line references.</td></tr>
+        <tr><td><code>rust-docs/security/attack-fixes/</code> (52 files)</td><td>docs, status notes in each fix</td><td>Three specs per attack (<code>NN-fix</code> code change, <code>NN-setup</code> aws-vault and OS setup, <code>NN-isolation</code> sandbox and network boundaries) and the <em>Start here</em> order. The 03 fix doc was renamed for the password wrap.</td></tr>
+        <tr><td><code>rust-docs/plans/</code>, <code>summary.html</code>, <code>README.md</code>, <code>rust-docs/README.md</code></td><td>docs, 03, 18–20</td><td>The 35-diagram summary page; the password-wrapped cache key plan; five archived plans for the #366 review findings, each with a <em>What shipped</em> section; install, connect and cache-key documentation including the REPL <code>unlock</code> command.</td></tr>
+        <tr><td><code>dql-parser/src/lib.rs</code></td><td>07</td><td><code>Span</code> and <code>split_spans</code>, splitting on the lexer's <code>;</code> tokens so escaped backslashes, quoted names and comments match <code>parse_script</code>.</td></tr>
+        <tr><td><code>dql-engine/src/{engine,file_base,memory,virtual_tables}.rs</code></td><td>06, 08, 10</td><td><code>FileBase::confined</code> refuses absolute, <code>..</code>, hidden, <code>TOOL_DIRS</code> and outward-symlink paths; <code>ensure_mutable</code> blocks writes to granted temp tables and a row digest is checked on read; grants carry the MCP session.</td></tr>
+        <tr><td><code>dql-cli/src/{key_wrap,cache_seal,cache_seal/unlock,api_token}.rs</code>, <code>Cargo.toml</code>, <code>Cargo.lock</code></td><td>02, 03, 17–20</td><td><code>mcp-token.sha256</code> instead of a raw token; the password-wrapped cache key (Argon2id and AES-256-GCM, wrap in the keychain, Secret Service, DPAPI file or <code>cache.key.wrap</code>), the terminal prompt, legacy key upgrade, creation lock and memory fallback. New dependencies: <code>argon2</code>, <code>rpassword</code>, <code>libc</code> (Unix) and the <code>serde</code> feature of <code>zeroize</code>.</td></tr>
+        <tr><td><code>dql-cli/src/{process_guard,history,dynamo,lib,args,session,local_tables,table_cache,workspace_cache}.rs</code>, <code>meta/</code>, <code>repl/</code>, <code>serve/</code></td><td>02, 04, 14, 16–20</td><td>Non-dumpable process and no core dumps on Linux; <code>AWS_*</code>, passphrase and loader variables removed from helper commands; system tools run from <code>/usr/bin</code> or <code>/bin</code>; a warning when <code>current_exe()</code> is writable; <code>0700</code>/<code>0600</code> REPL history; memory caches when the key is off or failed, and removal of empty cache folders; the REPL <code>unlock</code> command.</td></tr>
+        <tr><td><code>dql-cli/src/notebook/{args,layout,mod,venv}.rs</code></td><td>12, 14</td><td>Terminals off, outputs cleared on save unless <code>--save-outputs</code>, <code>jupyter-config/</code> and <code>*customize.py</code> reset on each start, <code>0700</code> folders, and a cleaned environment for venv setup.</td></tr>
+        <tr><td><code>dql-cli/src/{mcp,web/*}.rs</code></td><td>01–04, 06–10, 15, 16, 18–20</td><td>Launch link, cookie and CSRF sessions with <code>Host</code> and <code>Origin</code> checks; <code>/api/*</code> for the browser only and <code>/mcp</code> for the token hash only; hidden folders refused in <code>files::resolve_inside</code>; a confirmation before a script runs <code>GRANT MCP</code>; <code>split_spans</code> in shape, lint and search; the 1,000-row grant cap, full classification and session-bound grants; AWS and aws-vault warnings; <code>GET</code>/<code>POST /api/cache-key</code>.</td></tr>
+        <tr><td><code>dqlrs-web/static/{index.html,app.js,app.css,cache-key.js,dql-tokens.js,statement-text.js}</code></td><td>01–04, 06, 07, 09, 15, 18–20</td><td>No page token; the CSRF header from <code>/api/session</code>; the launch screen; MCP token rotation; exposure and aws-vault banners; the <code>GRANT MCP</code> confirmation; the full-row grant table; backslash counting; the cache password dialog and <em>Cache locked</em> pill.</td></tr>
+        <tr><td><code>dqlrs-web/playwright/**</code>, <code>black-box-tests/{cli,conftest}.py</code>, <code>scripts/{keyring-test,rust-smoke-test}.sh</code></td><td>01–10, 18–20</td><td>Launch links redeemed per browser context; tests for sessions, MCP token rotation, grants, confined <code>SAVE</code>/<code>LOAD</code>, backslash splitting and the cache password dialog; the black-box harness answers the password prompt; the smoke test runs with <code>DQLRS_NO_CACHE_PROMPT=1</code>.</td></tr>
       </tbody>
     </table>
   </div>
 </section>
 
 </main>
+
 
 <script type="module">
   import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.esm.min.mjs';
