@@ -210,6 +210,9 @@ def spawn_env(home: Path) -> dict[str, str]:
         key_path.write_bytes(os.urandom(32))
         key_path.chmod(0o600)
     env["DQLRS_CACHE_KEY_FILE"] = str(key_path)
+    # Release builds ignore that file and ask for the cache key password at pexpect's terminal;
+    # cli.py answers. Their first run wraps this file's key with that password and deletes it.
+    env.pop("DQLRS_NO_CACHE_PROMPT", None)
     return env
 
 

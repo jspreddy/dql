@@ -4,8 +4,6 @@ mod cache_seal;
 pub mod config;
 pub mod dynamo;
 pub mod error;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-mod gated_store;
 pub mod help;
 pub mod history;
 mod key_wrap;
@@ -227,6 +225,8 @@ pub fn run() -> color_eyre::Result<()> {
             set_default_env("AWS_SECRET_ACCESS_KEY", "fakekey");
             set_default_env("AWS_EC2_METADATA_DISABLED", "true");
         }
+        // The page asks for the cache key password; the terminal never does.
+        cache_seal::set_prompt_mode(cache_seal::PromptMode::Browser);
         // The workspace is --dir or the current directory; Session resolves it once.
         let session = Session::new_for_serve(&args).wrap_err("failed to start session")?;
         let dir = session.workspace.clone();
@@ -254,6 +254,9 @@ pub fn run() -> color_eyre::Result<()> {
         return Ok(());
     }
 
+    // The CLI and REPL ask for the cache key password at the terminal. MCP over stdio,
+    // --serve, and the notebook never ask (the default), and run without caches.
+    cache_seal::set_prompt_mode(cache_seal::PromptMode::Terminal);
     let mut session = Session::new(&args).wrap_err("failed to start session")?;
     if let Some(command) = args.command {
         if let Err(err) = session.run_command(command.trim(), args.json) {

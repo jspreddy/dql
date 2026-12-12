@@ -622,6 +622,16 @@ impl Session {
             self.engine.set_local_store(None);
             return;
         }
+        // No way to ask for the cache key password (MCP over stdio, --serve, the notebook, no
+        // terminal, DQLRS_NO_CACHE_PROMPT): skip the disk caches. Table definitions are still
+        // kept in memory for this process; nothing is written to `.dqlrs-cache`.
+        if !crate::cache_seal::disk_cache_available() {
+            self.table_disk = None;
+            self.engine
+                .set_table_cache(Some(crate::table_cache::MemoryTableCache::shared()));
+            self.engine.set_local_store(None);
+            return;
+        }
         let dir = match crate::workspace_cache::ensure_connection_dir(
             &self.workspace,
             &self.connection_key,

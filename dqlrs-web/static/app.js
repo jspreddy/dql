@@ -16,6 +16,7 @@ import { highlightParts, runTarget, statementSpans } from "./dql-tokens.js";
 import { parseLsMessage } from "./describe-card.js";
 import { noteCard } from "./note-card.js";
 import { createContextMenu } from "./context-menu.js";
+import { startCacheKey } from "./cache-key.js";
 import { createConfirmDialog, createPromptDialog } from "./dialogs.js";
 import { buildRunTree, paintRunFile, renderRunTotals } from "./run-tree.js";
 import {
@@ -1660,6 +1661,13 @@ async function boot() {
     const config = await api("/api/config");
     applyEnvironment(config);
     paintMcpToggle(Boolean(config.mcp?.enabled));
+    state.cacheKey = startCacheKey({
+      api,
+      pill: document.querySelector("#cache-lock"),
+      onUnlocked: () => {
+        if (state.mode === "tables") loadTables().catch((error) => reportError(error));
+      },
+    });
     void loadDynamo();
     startEvents();
     await refreshTree();
@@ -3847,6 +3855,8 @@ function handleEventFrame(frame) {
     onGrantRequest(payload);
   } else if (event === "mcp") {
     paintMcpToggle(Boolean(payload.enabled));
+  } else if (event === "cache-key") {
+    state.cacheKey?.unlocked();
   } else if (event === "mcp-read") {
     appendMcpRead(payload);
   }

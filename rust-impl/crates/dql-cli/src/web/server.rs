@@ -1056,6 +1056,7 @@ fn unauthorized_reply(mcp: bool) -> Reply {
 fn dispatch_get(app: &App, path: &str, query: &str) -> Reply {
     match path {
         "/api/config" => Reply::Json(200, config_payload(app)),
+        "/api/cache-key" => Reply::Json(200, cache_key_payload()),
         "/api/mcp-access" => Reply::Json(200, mcp_access_payload(app)),
         "/api/mcp" => Reply::Json(200, mcp_info(app)),
         "/api/identity" => Reply::Json(200, identity_reply(app)),
@@ -1553,6 +1554,9 @@ fn dispatch_post(app: &Arc<App>, path: &str, body: &[u8]) -> Reply {
     }
     if path == "/api/mcp/token" {
         return mcp_token_reply(app);
+    }
+    if path == "/api/cache-key" {
+        return cache_key_unlock(app, body);
     }
     if path == "/api/table-read" {
         return table_read_reply(app, body);
@@ -2724,6 +2728,45 @@ fn content_type(path: &str) -> &'static str {
         Some("svg") => "image/svg+xml",
         Some("woff2") => "font/woff2",
         _ => "application/octet-stream",
+    }
+}
+
+/// Whether the cache key is unlocked, and if not, which form the page should show.
+fn cache_key_payload() -> Value {
+    use crate::cache_seal::KeyStatus;
+    match crate::cache_seal::key_status() {
+        KeyStatus::Unlocked => json!({"state": "unlocked"}),
+        KeyStatus::Locked => json!({"state": "locked"}),
+        KeyStatus::New => json!({"state": "new"}),
+        KeyStatus::Upgrade => json!({"state": "upgrade"}),
+        KeyStatus::Off(message) => json!({"state": "off", "message": message}),
+    }
+}
+
+/// The unlock form: open the wrapped cache key with the password, or wrap a new or older key
+/// with it. On success the connection's caches are attached again, so local tables load.
+fn cache_key_unlock(app: &Arc<App>, body: &[u8]) -> Reply {
+    let body = parse_json(body);
+    let password = zeroize::Zeroizing::new(
+        body.get("password")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    );
+    drop(body);
+    match crate::cache_seal::unlock_with_password(&password) {
+        Ok(()) => {
+            {
+                let mut state = lock_state(app);
+                if !state.session.engine.is_memory() {
+                    state.session.attach_connection_storage();
+                }
+                state.table_catalog = None;
+            }
+            app.hub.cache_key();
+            Reply::Json(200, cache_key_payload())
+        }
+        Err(err) => Reply::Json(400, json!({"ok": false, "error": err})),
     }
 }
 
@@ -5091,6 +5134,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         ("GET", "/api/events?id=client-0001"),
         ("GET", "/api/session"),
         ("GET", "/api/config"),
+        ("GET", "/api/cache-key"),
         ("GET", "/api/mcp-access"),
         ("GET", "/api/mcp"),
         ("GET", "/api/identity"),
@@ -5109,6 +5153,7 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
         ("POST", "/api/stop"),
         ("POST", "/api/mcp"),
         ("POST", "/api/mcp/token"),
+        ("POST", "/api/cache-key"),
         ("POST", "/api/table-read"),
         ("POST", "/api/rows"),
         ("POST", "/api/explain"),

@@ -15,13 +15,11 @@ command line (`argv`).
 
 - The history folder is set to `0700` and the file to `0600` on every write. An existing `0755`
   folder or `0644` file is tightened.
-- **Security framework writes.** The cache key is no longer passed to `security` on its command
-  line. On a signed binary the keychain holds a Secure Enclave key (`dqlrs-cache-wrap`), not the
-  cache key, so reading that item does not decipher the cache. Decrypting `cache.key.wrap` does,
-  after Touch ID or the login password. An unsigned binary stores the cache key as
-  `dqlrs-cache-key-presence`; approving that item's prompt gives the reader the key
-  ([`03-fix`](03-fix-ephemeral-tokens-and-presence-gated-key.md)). `security` may still delete the
-  older items. It does not read them into the new wrap.
+- **Keychain writes.** No key goes on `security`'s command line. The keychain now holds only the
+  password-wrapped cache key (`dqlrs-cache-key-wrap`), written through `security -i` on stdin.
+  Reading that item does not open the cache without the password
+  ([`03-fix`](03-fix-ephemeral-tokens-and-presence-gated-key.md)). The older readable
+  `dqlrs-cache-key` item is wrapped once and deleted.
 - **Not done.** Sealing the history with the cache key, and keeping history in memory by default.
 
 ## Proposed change
