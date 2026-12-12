@@ -1,4 +1,4 @@
-# 03 — Fix in `dqlrs`: ephemeral API tokens, test-only file overrides, and a password-wrapped keys
+# 03 — Fix in `dqlrs`: ephemeral API tokens, test-only file overrides, and a password-wrapped key
 
 Addresses [`../attacks/03-token-and-cache-key-in-user-stores.md`](../attacks/03-token-and-cache-key-in-user-stores.md).
 

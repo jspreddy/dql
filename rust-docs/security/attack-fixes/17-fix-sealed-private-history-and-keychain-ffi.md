@@ -18,7 +18,7 @@ command line (`argv`).
 - **Keychain writes.** No key goes on `security`'s command line. The keychain now holds only the
   password-wrapped cache key (`dqlrs-cache-key-wrap`), written through `security -i` on stdin.
   Reading that item does not open the cache without the password
-  ([`03-fix`](03-fix-ephemeral-tokens-and-presence-gated-key.md)). The older readable
+  ([`03-fix`](03-fix-ephemeral-tokens-and-password-wrapped-key.md)). The older readable
   `dqlrs-cache-key` item is wrapped once and deleted.
 - **Not done.** Sealing the history with the cache key, and keeping history in memory by default.
 
@@ -42,7 +42,7 @@ In `HistoryManager::prep_history_file` (`rust-impl/crates/dql-cli/src/history.rs
 
 ### 2. Replace `security add-generic-password -w <hex>` (`cache_seal.rs:549`)
 
-- **Primary fix (shared with [`03-fix`](03-fix-ephemeral-tokens-and-presence-gated-key.md) and
+- **Primary fix (shared with [`03-fix`](03-fix-ephemeral-tokens-and-password-wrapped-key.md) and
   [`16-fix`](16-fix-absolute-helper-paths-and-clean-spawns.md)):** call macOS `Security.framework`
   (`SecItemAdd` / `SecItemUpdate` / `SecItemCopyMatching`) directly via FFI on `target_os = "macos"`.
   No child process is spawned, no secret ever enters `argv` or `ps`, and `PATH` shadowing of
@@ -66,6 +66,6 @@ In `HistoryManager::prep_history_file` (`rust-impl/crates/dql-cli/src/history.rs
 
 Tiny changes in `history.rs` and `cache_seal.rs`. If history is sealed with an unattended OS
 keychain key rather than kept in memory, a same-UID shell process could still ask the unlocked
-keychain for the key unless [`03-fix`](03-fix-ephemeral-tokens-and-presence-gated-key.md) (presence
+keychain for the key unless [`03-fix`](03-fix-ephemeral-tokens-and-password-wrapped-key.md) (presence
 gate) or [`17-isolation`](17-isolation-unmounted-dql-dir-and-hidepid.md) is in place; memory-only
 history by default avoids even that.

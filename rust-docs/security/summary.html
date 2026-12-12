@@ -91,7 +91,7 @@
 <td>A shell as the person</td>
 <td>Unchanged</td>
 <td>Both; key-path overrides Cursor</td>
-<td>Ephemeral in-memory tokens; presence-gated keys; test-only overrides</td>
+<td>Ephemeral in-memory tokens; password-wrapped key; test-only overrides</td>
 </tr><tr>
 <td><a href="#a04">04</a></td>
 <td><a href="#a04">The agent runs dqlrs or the AWS SDK itself</a></td>
@@ -344,7 +344,7 @@
     <div class="diagram flow"><pre class="mermaid">flowchart LR
   agent[&quot;Agent shell&quot;]:::actor --&gt; store[&quot;Token and key stores&quot;]:::step
   store --&gt; secrets[&quot;Token and cache key&quot;]:::loot
-  fixA[&quot;Fix: in-memory tokens, presence-gated key&quot;]:::fix --&gt;|&quot;nothing useful stored&quot;| store
+  fixA[&quot;Fix: in-memory tokens, password-wrapped key&quot;]:::fix --&gt;|&quot;nothing useful stored&quot;| store
   setupA[&quot;Setup: rotate leaked secrets, clear overrides&quot;]:::setup --&gt;|&quot;limits reuse&quot;| secrets
   isoA[&quot;Isolation: separate UID, no keyring bus&quot;]:::iso --&gt;|&quot;cannot open the store&quot;| agent
   classDef actor fill:#efe9dd,stroke:#5e564c,color:#1c1915
@@ -354,7 +354,7 @@
   classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
   classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
     <ul class="layers">
-      <li><span class="tag fix">Fix</span> Mint the API token per process and keep it only in memory; store the cache key behind a user-presence check (Security framework, Windows Hello, polkit); limit DQLRS_*_FILE overrides to test builds. <a href="attack-fixes/03-fix-ephemeral-tokens-and-presence-gated-key.md">Details</a></li>
+      <li><span class="tag fix">Fix</span> Mint the API token per process and keep it only in memory; store the cache key behind a user-presence check (Security framework, Windows Hello, polkit); limit DQLRS_*_FILE overrides to test builds. <a href="attack-fixes/03-fix-ephemeral-tokens-and-password-wrapped-key.md">Details</a></li>
       <li><span class="tag setup">Setup</span> Rotate secrets that leaked, clear key-path overrides from the environment, and know which store your platform uses. <a href="attack-fixes/03-setup-key-store-and-env-hygiene.md">Details</a></li>
       <li><span class="tag iso">Isolation</span> Run the agent as another OS user or in a sandbox that cannot read ~/.config/dqlrs or reach the keyring D-Bus socket. <a href="attack-fixes/03-isolation-separate-uid-and-keyring-bus.md">Details</a></li>
     </ul>
@@ -433,7 +433,7 @@
   classDef setup fill:#e7eef6,stroke:#1e3a5f,color:#14283f
   classDef iso fill:#f8efe4,stroke:#7c4a12,color:#4f2f0b</pre></div>
     <ul class="layers">
-      <li><span class="tag fix">Fix</span> Keep result history in memory by default; make disk caching opt-in, outside the workspace, bound to a presence-gated key. <a href="attack-fixes/05-fix-memory-only-results-by-default.md">Details</a></li>
+      <li><span class="tag fix">Fix</span> Keep result history in memory by default; make disk caching opt-in, outside the workspace, bound to a password-wrapped key. <a href="attack-fixes/05-fix-memory-only-results-by-default.md">Details</a></li>
       <li><span class="tag setup">Setup</span> Clear cached results and keep the --dir workspace separate from folders agents read. <a href="attack-fixes/05-setup-clear-history-and-separate-query-dir.md">Details</a></li>
       <li><span class="tag iso">Isolation</span> Mask .dqlrs-cache from the agent&#x27;s filesystem view (a tmpfs over it in the sandbox). <a href="attack-fixes/05-isolation-mask-workspace-cache-dir.md">Details</a></li>
     </ul>

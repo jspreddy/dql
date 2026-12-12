@@ -32,7 +32,7 @@ and warn when `dqlrs` itself is running from a user-writable path under live AWS
 ### 1. Resolve credential and OS helpers by fixed, root-owned paths
 
 - **`cache_seal.rs:524, 551` (`security` on macOS):** replace the subprocess altogether with direct
-  `Security.framework` FFI calls ([`03-fix`](03-fix-ephemeral-tokens-and-presence-gated-key.md),
+  `Security.framework` FFI calls ([`03-fix`](03-fix-ephemeral-tokens-and-password-wrapped-key.md),
   [`17-fix`](17-fix-sealed-private-history-and-keychain-ffi.md)); if any fallback invokes the CLI,
   hardcode `/usr/bin/security`.
 - **`cache_seal.rs:462, 483, 495` (`secret-tool` on Linux):** resolve `/usr/bin/secret-tool` (never

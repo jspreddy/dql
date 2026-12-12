@@ -1,6 +1,6 @@
 # 03. The token and the cache key are readable by any process of the user
 
-> **Status: partly fixed** by [`03-fix`](../attack-fixes/03-fix-ephemeral-tokens-and-presence-gated-key.md)
+> **Status: partly fixed** by [`03-fix`](../attack-fixes/03-fix-ephemeral-tokens-and-password-wrapped-key.md)
 > and [`password-wrapped-cache-key`](../../plans/password-wrapped-cache-key.md).
 > The MCP token is no longer in any store: `dqlrs` keeps only its SHA-256 hash, and the MCP
 > menu's "New config" makes a new token and retires the old one. Release builds ignore

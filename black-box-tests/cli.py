@@ -28,7 +28,6 @@ ANSI_RE = re.compile(
 DEFAULT_TIMEOUT = 120
 PTY_ROWS = 40
 PTY_COLS = 120
-# DynamoDB Local can report a table missing for a moment after CreateTable.
 # A release dqlrs keeps its cache key behind a password and asks at the terminal, which pexpect
 # provides. The harness answers like a person would, with one password for the isolated HOME.
 # The first run wraps the key conftest wrote, so it asks for a new password twice.
@@ -40,6 +39,7 @@ CACHE_NOTE_RE = re.compile(
     r"|wrapped the cache key with your password|saved a new cache key in ).*(?:\r?\n|$)",
     re.MULTILINE,
 )
+# DynamoDB Local can report a table missing for a moment after CreateTable.
 ONESHOT_ATTEMPTS = 4
 TRANSIENT_TABLE_RE = re.compile(
     r"Table '[^']+' not found"
