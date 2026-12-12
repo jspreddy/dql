@@ -56,6 +56,7 @@ None are done yet.
 | [`mcp_grant_events.md`](todo/mcp_grant_events.md) | Medium | After the user grants, denies, or revokes, push that fact to MCP clients on a standing `/mcp` stream |
 | [`mcp_grant_panel.md`](todo/mcp_grant_panel.md) | Medium | An agent's query pops up; the user inspects it, runs it, and grants or denies the result |
 | [`mcp_grant_sensitivity.md`](todo/mcp_grant_sensitivity.md) | Medium | On that result, name sensitive attributes and values before the user grants |
+| [`cache_key_first_run_race.md`](todo/cache_key_first_run_race.md) | Low | Two first runs at once each make a cache key; only one survives. Lock across processes, look again, create only if missing |
 
 ## Archive
 
