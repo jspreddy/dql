@@ -60,6 +60,11 @@ shipped and the commits.
 | [`security/encryption-and-keys.md`](security/encryption-and-keys.md) | AES-256-GCM and the per-user key store on each platform |
 | [`security/local-api.md`](security/local-api.md) | Token on the web API, `/mcp`, and TCP `--serve` |
 | [`security/agents.md`](security/agents.md) | What a workspace reader or same-user agent can still see |
+| [`security/cache-key-upgrade-two-keys.md`](security/cache-key-upgrade-two-keys.md) | Upgrading with two different old cache keys wraps both, so no caches are lost |
+| [`security/cache-key-repl-unlock.md`](security/cache-key-repl-unlock.md) | The REPL `unlock` command retries the cache key password after a failed prompt |
+| [`security/cache-key-failed-unlock-fallback.md`](security/cache-key-failed-unlock-fallback.md) | After a failed unlock, in-memory caches and no empty cache folders |
+| [`security/cache-key-first-run-race.md`](security/cache-key-first-run-race.md) | A lock file so two first runs can't each make a cache key |
+| [`security/cache-key-password-copies.md`](security/cache-key-password-copies.md) | The web unlock password is parsed into a wiped field and the request body zeroed |
 
 ## Repository layout
 

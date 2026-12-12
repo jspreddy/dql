@@ -3,7 +3,9 @@
 //
 // GET /api/cache-key says "unlocked", "locked" (a password exists), "new" (choose one),
 // "upgrade" (wrap an older readable key with a new password), or "off". POST /api/cache-key
-// with { password } unlocks or creates. The header pill reopens the form after "Not now".
+// with { password, new } unlocks or creates; `new` says the page asked for a new password. If
+// another dqlrs process set one first, the reply is 409 with state "locked", and the form switches
+// to asking for that password. The header pill reopens the form after "Not now".
 
 const MIN_PASSWORD = 8;
 
@@ -136,12 +138,22 @@ export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = docum
     ok.disabled = true;
     showError("");
     try {
-      const reply = await api("/api/cache-key", { method: "POST", body: { password: value } });
+      const reply = await api("/api/cache-key", {
+        method: "POST",
+        body: { password: value, new: state !== "locked" },
+      });
       password.input.value = "";
       confirm.input.value = "";
       paint(reply.state || "unlocked");
       onUnlocked();
     } catch (failure) {
+      // Another dqlrs process chose a password first: switch to asking for that one.
+      const next = failure?.payload?.state;
+      if (next && next !== state && Object.hasOwn(COPY, next)) {
+        paint(next);
+        password.input.value = "";
+        confirm.input.value = "";
+      }
       showError(sentence(failure?.message) || "That password didn't unlock the cache.");
       password.input.select();
     } finally {

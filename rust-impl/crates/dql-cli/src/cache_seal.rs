@@ -32,7 +32,8 @@ use zeroize::Zeroizing;
 
 mod unlock;
 pub(crate) use unlock::{
-    set_prompt_mode, status as key_status, unlock_with_password, KeyStatus, PromptMode,
+    retry_terminal_unlock, set_prompt_mode, status as key_status, unlock_with_password, KeyStatus,
+    PromptMode, Retry, UnlockError,
 };
 
 const VERSION: u8 = 1;
@@ -93,12 +94,15 @@ static KEY: Mutex<Option<KeyState>> = Mutex::new(None);
 
 #[derive(Clone)]
 enum KeyState {
-    Unlocked([u8; KEY_LEN]),
+    /// The current key first, then any older keys the wrap keeps for reading old caches.
+    Unlocked(crate::key_wrap::Keys),
     /// Waiting for the `dqlrs web` unlock form. Asking again does not prompt.
     Locked,
-    /// Off for the rest of the process: no way to ask, or the prompt failed. Kept, so a
-    /// dismissed prompt is not asked again for every cache read.
+    /// Off for the rest of the process: nothing here can ask for the password.
     Off(String),
+    /// The terminal prompt failed (wrong passwords, none chosen, a store error). Kept, so the
+    /// prompt is not asked again for every cache read. The REPL `unlock` command can retry it.
+    Failed(String),
 }
 
 const LOCKED: &str = "the cache key is locked; unlock it in the dqlrs web page";
@@ -130,7 +134,7 @@ pub(crate) fn cache_key() -> Result<[u8; KEY_LEN], String> {
         let note = match &state {
             KeyState::Unlocked(_) => None,
             KeyState::Locked => Some(format!("dqlrs cache key: {LOCKED}")),
-            KeyState::Off(err) => Some(format!(
+            KeyState::Off(err) | KeyState::Failed(err) => Some(format!(
                 "dqlrs cache key: {err}; caches are off for this run"
             )),
         };
@@ -152,7 +156,7 @@ pub(crate) fn cache_key() -> Result<[u8; KEY_LEN], String> {
 pub(crate) fn disk_cache_available() -> bool {
     match lock(&KEY).as_ref() {
         Some(KeyState::Unlocked(_)) | Some(KeyState::Locked) => return true,
-        Some(KeyState::Off(_)) => return false,
+        Some(KeyState::Off(_)) | Some(KeyState::Failed(_)) => return false,
         None => {}
     }
     if key_file_override() || unlock::can_ask() {
@@ -161,6 +165,12 @@ pub(crate) fn disk_cache_available() -> bool {
     // Nothing can ask, so this settles the key as off without prompting, and notes it once.
     let _ = cache_key();
     false
+}
+
+/// Whether the terminal prompt for the key failed in this process, so its disk caches can't be
+/// used until the REPL `unlock` command succeeds.
+pub(crate) fn key_failed() -> bool {
+    matches!(lock(&KEY).as_ref(), Some(KeyState::Failed(_)))
 }
 
 /// Debug and test builds: a raw key file stands in for the password wrap.
@@ -177,9 +187,9 @@ fn key_file_override() -> bool {
 
 fn state_result(state: &KeyState) -> Result<[u8; KEY_LEN], String> {
     match state {
-        KeyState::Unlocked(key) => Ok(*key),
+        KeyState::Unlocked(keys) => Ok(*keys[0]),
         KeyState::Locked => Err(LOCKED.to_string()),
-        KeyState::Off(err) => Err(err.clone()),
+        KeyState::Off(err) | KeyState::Failed(err) => Err(err.clone()),
     }
 }
 
@@ -203,7 +213,7 @@ fn load_platform_key(secret: &SecretId) -> KeyState {
 
 fn file_state(found: Result<[u8; KEY_LEN], String>) -> KeyState {
     match found {
-        Ok(key) => KeyState::Unlocked(key),
+        Ok(key) => KeyState::Unlocked(vec![Zeroizing::new(key)]),
         Err(err) => KeyState::Off(err),
     }
 }
@@ -462,6 +472,22 @@ pub(crate) fn open(key: &[u8; KEY_LEN], blob: &[u8]) -> Result<Vec<u8>, String> 
         .map_err(|_| "authentication failed".to_string())
 }
 
+/// Open `blob` with the current key, then with each older key the wrap keeps. The flag is true
+/// when an older key opened it, so the caller can seal it again with the current key.
+pub(crate) fn open_with_cache_keys(blob: &[u8]) -> Result<(Vec<u8>, bool), String> {
+    cache_key()?;
+    let keys = match lock(&KEY).as_ref() {
+        Some(KeyState::Unlocked(keys)) => keys.clone(),
+        _ => return Err(LOCKED.to_string()),
+    };
+    for (index, key) in keys.iter().enumerate() {
+        if let Ok(plain) = open(key, blob) {
+            return Ok((plain, index > 0));
+        }
+    }
+    Err("authentication failed".to_string())
+}
+
 /// Write `plaintext` as a sealed file. The parent directory is created `0700`
 /// and the file is `0600`. Callers that own a further parent (`.dqlrs-web-cache`)
 /// tighten that directory themselves. This does not walk up to the workspace
@@ -483,8 +509,12 @@ pub(crate) fn read_bytes(path: &Path) -> Option<Vec<u8>> {
     if bytes.first() != Some(&VERSION) || bytes.len() < MIN_LEN {
         return None;
     }
-    let key = cache_key().ok()?;
-    open(&key, &bytes).ok()
+    let (plain, older) = open_with_cache_keys(&bytes).ok()?;
+    if older {
+        // Sealed by a key an older dqlrs made; seal it with the current key from now on.
+        let _ = write_sealed(path, &plain);
+    }
+    Some(plain)
 }
 
 /// Create `dir` and set it to `0700`. Ancestors created along the way keep

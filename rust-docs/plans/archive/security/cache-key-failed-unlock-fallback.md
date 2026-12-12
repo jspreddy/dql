@@ -1,7 +1,12 @@
 # Cache key: a failed terminal unlock leaves folders and drops caching for the run
 
 Found in the review of the password-wrapped cache key
-([`../password-wrapped-cache-key.md`](../password-wrapped-cache-key.md)). Not fixed yet.
+([`password-wrapped-cache-key.md`](../../password-wrapped-cache-key.md)). Fixed on
+`security/fix-20-cache-key-review`.
+
+## What shipped
+
+After every command (`Session::run_command` and `meta::dispatch`), `Session::fall_back_after_failed_unlock` switches to `MemoryTableCache` when the prompt failed, and `workspace_cache::remove_if_empty` removes the empty folders. Folders are still created at attach time; cleaning them up afterwards was simpler than creating them lazily.
 
 ## The problem
 

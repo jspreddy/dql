@@ -1,7 +1,12 @@
 # Cache key: no way to retry in the REPL after three wrong passwords
 
 Found in the review of the password-wrapped cache key
-([`../password-wrapped-cache-key.md`](../password-wrapped-cache-key.md)). Not fixed yet.
+([`password-wrapped-cache-key.md`](../../password-wrapped-cache-key.md)). Fixed on
+`security/fix-20-cache-key-review`.
+
+## What shipped
+
+The REPL `unlock` command (`meta/lifecycle.rs`) calls `cache_seal::retry_terminal_unlock` and reattaches the disk caches. A failed prompt is now `KeyState::Failed`, separate from `Off`, so `unlock` never turns caches on where they are off on purpose. After a failed prompt the REPL prints "Caches are off for this session. Run `unlock` to try the cache key password again."
 
 ## The problem
 
@@ -16,7 +21,7 @@ But dqlrs never asks again at all. In a REPL session:
 - **The rest of the session runs without the cache.** Queries still work, but local tables
   aren't available and no table definitions are cached. Because the disk cache stays attached,
   definitions aren't kept even in memory; that part is
-  [`cache_key_failed_unlock_fallback.md`](cache_key_failed_unlock_fallback.md).
+  [`cache_key_failed_unlock_fallback.md`](cache-key-failed-unlock-fallback.md).
 - **The only fix is quitting and restarting the REPL**, which loses its state: the connection,
   `opt` settings and the scrollback.
 

@@ -1,7 +1,12 @@
 # Cache key: copies of the web unlock password are not wiped
 
 Found in the review of the password-wrapped cache key
-([`../password-wrapped-cache-key.md`](../password-wrapped-cache-key.md)). Not fixed yet.
+([`password-wrapped-cache-key.md`](../../password-wrapped-cache-key.md)). Fixed on
+`security/fix-20-cache-key-review`.
+
+## What shipped
+
+`POST /api/cache-key` parses its body straight into `UnlockBody { password: Zeroizing<String> }` (the `zeroize` crate's `serde` feature), and the request loop zeroes `Incoming.body` after the request. Bytes the `BufReader` read ahead into its own buffer are not wiped; it has no API for that.
 
 ## The problem
 

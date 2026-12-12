@@ -603,6 +603,26 @@ impl Session {
     /// this again after they rebuild the engine, so both follow the connection; the new
     /// engine loads that connection's local tables. In-memory sessions keep their table
     /// cache and local tables in memory and write nothing to disk.
+    /// Keep table definitions in memory for this process and drop the disk caches.
+    fn use_memory_caches(&mut self) {
+        self.table_disk = None;
+        self.engine
+            .set_table_cache(Some(crate::table_cache::MemoryTableCache::shared()));
+        self.engine.set_local_store(None);
+    }
+
+    /// After a command: when the terminal prompt for the cache key failed during it, switch to
+    /// in-memory caches, so table definitions are still kept for the rest of the run, and remove
+    /// the empty folders attaching created. Returns true when it switched.
+    pub fn fall_back_after_failed_unlock(&mut self) -> bool {
+        if self.table_disk.is_none() || !crate::cache_seal::key_failed() {
+            return false;
+        }
+        self.use_memory_caches();
+        crate::workspace_cache::remove_if_empty(&self.workspace, &self.connection_key);
+        true
+    }
+
     pub fn attach_connection_storage(&mut self) {
         let identity = self.engine.session_identity();
         let port = self
@@ -626,10 +646,7 @@ impl Session {
         // terminal, DQLRS_NO_CACHE_PROMPT): skip the disk caches. Table definitions are still
         // kept in memory for this process; nothing is written to `.dqlrs-cache`.
         if !crate::cache_seal::disk_cache_available() {
-            self.table_disk = None;
-            self.engine
-                .set_table_cache(Some(crate::table_cache::MemoryTableCache::shared()));
-            self.engine.set_local_store(None);
+            self.use_memory_caches();
             return;
         }
         let dir = match crate::workspace_cache::ensure_connection_dir(
@@ -756,6 +773,14 @@ impl Session {
     }
 
     pub fn run_command(&mut self, command: &str, use_json: bool) -> Result<(), EngineError> {
+        let result = self.run_command_inner(command, use_json);
+        // A failed cache key prompt during the command: keep table definitions in memory and
+        // remove the empty cache folders.
+        self.fall_back_after_failed_unlock();
+        result
+    }
+
+    fn run_command_inner(&mut self, command: &str, use_json: bool) -> Result<(), EngineError> {
         let mut output_config = if use_json {
             OutputConfig::for_json_command()
         } else {

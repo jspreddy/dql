@@ -122,7 +122,7 @@ DQL statements: `SELECT`, `SCAN`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`,
 `DROP`, `ALTER`, `DUMP`, `LOAD`, `EXPLAIN`, `ANALYZE`.
 
 In the REPL, type `help` or `help <statement>`. Meta-commands include `opt`,
-`ls`, `use`, `local`, `file`, `throttle`, `unthrottle`, `whoami`, `shell`,
+`ls`, `use`, `local`, `file`, `throttle`, `unthrottle`, `whoami`, `unlock`, `shell`,
 `clear`, `exit`, and `version`. Build with `--features watch` to enable the
 `watch` CloudWatch dashboard.
 

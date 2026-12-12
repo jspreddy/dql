@@ -14,7 +14,10 @@ macOS, Windows, and Linux, and needs no signing.
 
 `key_wrap.rs` writes: the magic `DQLW`, a version, the Argon2id settings
 (memory, passes, lanes), a 16-byte salt, a 12-byte nonce, then the AES-256-GCM
-ciphertext of the key. New wraps use 64 MiB and 3 passes. The settings come
+ciphertext of the keys. Version 2 holds the current key followed by up to seven
+older keys, kept only to read caches an older dqlrs sealed with them (see
+[Upgrading](#upgrading)). Version 1 holds one key and still opens. New wraps use
+64 MiB and 3 passes. The settings come
 from the file, so `open` refuses anything above 1 GiB, 16 passes, or 8 lanes
 before it hashes. A new password needs at least 8 characters.
 
@@ -42,10 +45,15 @@ second, different key.
 - **CLI (`-c`) and REPL:** the terminal. dqlrs asks only when stdin is a
   terminal, and reads the password from `/dev/tty` or the Windows console with
   `rpassword`, so piped input is left alone. The REPL runs in raw mode, so raw
-  mode is switched off for the prompt and back on after. Three tries.
+  mode is switched off for the prompt and back on after. Three tries. If they
+  all fail, the session switches to in-memory caches for the rest of the run
+  and removes the empty cache folders it made. In the REPL, the `unlock`
+  command asks again and turns the disk caches back on.
 - **`dqlrs web`:** the page. `GET /api/cache-key` says `unlocked`, `locked`,
-  `new`, `upgrade`, or `off`, and `POST /api/cache-key` with `{ password }`
-  unlocks or creates. The terminal never asks. Until the page unlocks, cache
+  `new`, `upgrade`, or `off`, and `POST /api/cache-key` with
+  `{ password, new }` unlocks or creates. The body is parsed straight into a
+  field that is wiped when dropped, and the raw body is zeroed after the
+  request. The terminal never asks. Until the page unlocks, cache
   reads miss and writes are skipped. A wrong password leaves it locked.
 - **MCP over stdio, `--serve`, and the notebook:** nothing asks. They run
   without caches.
@@ -61,8 +69,20 @@ no sealed files, and no failed writes. `cache_seal::disk_cache_available`
 decides this without prompting, so the CLI and REPL still ask only when the
 cache is first needed.
 
-The answer is kept for the process. A failed terminal prompt turns caches off
-for that run instead of asking again on every read.
+The answer is kept for the process. A failed terminal prompt is not asked
+again on every read; only the REPL `unlock` command asks again. `unlock` never
+turns caches on where they are off on purpose (`DQLRS_NO_CACHE_PROMPT`, no
+terminal, or a mode that never asks).
+
+## Two first runs at once
+
+Creating a key happens under a lock file, `cache.key.lock` next to
+`cache.key.wrap`, held with the OS's file lock (released if the process dies).
+The new password is asked for first, without the lock, so a prompt left open
+never blocks another dqlrs process. Then dqlrs takes the lock and looks for a
+wrap again. If another process saved one meanwhile, dqlrs tries the chosen
+password on it, and otherwise asks for that process's password. `dqlrs web`
+answers `409` with state `locked`, and the page switches to the unlock form.
 
 ## Upgrading
 
@@ -71,6 +91,13 @@ When no wrap exists but an older version left a readable key (the
 DPAPI `cache.key`, or the `cache.key` file), dqlrs asks for a new password,
 wraps that same key, stores the wrap, and deletes the readable copies. The
 caches stay readable.
+
+Older versions fell back to the `cache.key` file when the keychain or Secret
+Service timed out or failed, and could make a second key there while the
+store still held the first. Every distinct old key is wrapped: the store's key
+is the current one, and the file's key is kept as an older key. A cache file
+that does not open with the current key is tried with the older ones, then
+written back sealed with the current key.
 
 ## What it protects
 

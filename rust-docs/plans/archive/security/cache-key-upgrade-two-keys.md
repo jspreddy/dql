@@ -1,7 +1,12 @@
 # Cache key: upgrading with two different old keys loses one set of caches
 
 Found in the review of the password-wrapped cache key
-([`../password-wrapped-cache-key.md`](../password-wrapped-cache-key.md)). Not fixed yet.
+([`password-wrapped-cache-key.md`](../../password-wrapped-cache-key.md)). Fixed on
+`security/fix-20-cache-key-review`.
+
+## What shipped
+
+Every distinct old key is wrapped in a version 2 wrap, the store's key first. `cache_seal::open_with_cache_keys` tries the older keys when the current one fails, and the table cache, web results and local tables write a file back sealed with the current key when an older key opened it. `dqlrs cache rekey` was not added.
 
 ## How someone ends up with two keys
 

@@ -25,6 +25,31 @@ function configFile(app, name) {
 test.describe("a first start with no cache key", () => {
   test.use({ cacheLock: true });
 
+  test("asks for the other password when another dqlrs process set one first", async ({ page, app }) => {
+    await page.goto(`${app.baseURL}/`);
+    await expect(page.locator("#cache-key-title")).toHaveText("Choose a cache password");
+
+    // Another dqlrs process saves its wrapped key while this page is choosing a password.
+    fs.mkdirSync(path.join(app.configHome, "dqlrs"), { recursive: true });
+    fs.writeFileSync(configFile(app, "cache.key.wrap"), Buffer.from(WRAP, "hex"));
+
+    await page.locator("#cache-key-password").fill("a different one");
+    await page.locator("#cache-key-confirm").fill("a different one");
+    await page.locator("#cache-key-ok").click();
+    await expect(page.locator("#cache-key-title")).toHaveText("Unlock the cache");
+    await expect(page.locator("#cache-key-error")).toHaveText(
+      "Another dqlrs process set the cache key password first; enter that password.",
+    );
+    await expect(page.locator("#cache-key-confirm")).toBeHidden();
+    // The other process's wrap is kept, not replaced.
+    expect(fs.readFileSync(configFile(app, "cache.key.wrap")).toString("hex")).toBe(WRAP);
+
+    await page.locator("#cache-key-password").fill("correct horse");
+    await page.locator("#cache-key-ok").click();
+    await expect(page.locator("#cache-key-pop")).toBeHidden();
+    expect(await keyState(page, app)).toBe("unlocked");
+  });
+
   test("asks for a new password, checks it, and saves only the wrapped key", async ({ page, app }, testInfo) => {
     await page.goto(`${app.baseURL}/`);
     const dialog = page.locator("#cache-key-pop");

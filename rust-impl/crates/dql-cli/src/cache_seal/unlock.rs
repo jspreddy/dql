@@ -28,7 +28,12 @@ const WRAP_SERVICE: &str = "dqlrs-cache-key-wrap";
 const WRAP_KIND: &str = "cache-key-wrap";
 const WRAP_LABEL: &str = "dqlrs cache key (password-wrapped)";
 const WRAP_NOUN: &str = "wrapped cache key";
+/// Held while deciding whether to create a key, so two first runs can't each make one.
+const LOCK_FILE: &str = "cache.key.lock";
 const TRIES: usize = 3;
+/// A wrap appeared between choosing a new password and saving it.
+const ANOTHER_PROCESS: &str =
+    "another dqlrs process set the cache key password first; enter that password";
 
 /// Who may ask for the cache key password in this process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,35 +120,53 @@ pub(super) fn load(secret: &SecretId) -> KeyState {
                 );
             }
             match terminal_unlock(secret, &Places::current()) {
-                Ok(key) => KeyState::Unlocked(key),
-                Err(err) => KeyState::Off(err),
+                Ok(keys) => KeyState::Unlocked(keys),
+                Err(err) => KeyState::Failed(err),
             }
         }
     }
 }
 
-fn terminal_unlock(secret: &SecretId, places: &Places) -> Result<[u8; KEY_LEN], String> {
+fn terminal_unlock(secret: &SecretId, places: &Places) -> Result<key_wrap::Keys, String> {
     if let Some(blob) = places.find_wrap()? {
-        for attempt in 1..=TRIES {
-            let password = key_wrap::prompt("Password for the dqlrs cache key: ")?;
-            match key_wrap::open(&blob, &password) {
-                Ok(key) => return Ok(key),
-                Err(err) if err == key_wrap::WRONG_PASSWORD && attempt < TRIES => {
-                    warn("That password did not open the cache key. Try again.");
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        return Err(key_wrap::WRONG_PASSWORD.to_string());
+        return unlock_at_terminal(&blob);
     }
-    let legacy = places.find_legacy(secret)?;
-    if legacy.is_some() {
+    if places.find_legacy(secret)?.is_some() {
         warn("dqlrs now keeps its cache key behind a password. Choose one; the caches you have stay readable.");
     } else {
         warn("dqlrs encrypts its workspace caches with a key kept behind a password. Choose one.");
     }
+    // Ask first: the lock is never held while someone types, so a prompt left open can't block
+    // other dqlrs processes.
     let password = ask_new_password()?;
+    let guard = places.lock()?;
+    if let Some(blob) = places.find_wrap()? {
+        drop(guard);
+        if let Ok(keys) = key_wrap::open_keys(&blob, &password) {
+            return Ok(keys);
+        }
+        warn("Another dqlrs process set the cache key password while you were choosing one. Enter that password.");
+        return unlock_at_terminal(&blob);
+    }
+    // Looked for again under the lock, so the old key another process just wrapped (and
+    // deleted) isn't mistaken for missing.
+    let legacy = places.find_legacy(secret)?;
     create(secret, places, legacy, &password)
+}
+
+/// Ask for the password of an existing wrap, up to [`TRIES`] times.
+fn unlock_at_terminal(blob: &[u8]) -> Result<key_wrap::Keys, String> {
+    for attempt in 1..=TRIES {
+        let password = key_wrap::prompt("Password for the dqlrs cache key: ")?;
+        match key_wrap::open_keys(blob, &password) {
+            Ok(keys) => return Ok(keys),
+            Err(err) if err == key_wrap::WRONG_PASSWORD && attempt < TRIES => {
+                warn("That password did not open the cache key. Try again.");
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(key_wrap::WRONG_PASSWORD.to_string())
 }
 
 fn ask_new_password() -> Result<Zeroizing<String>, String> {
@@ -163,30 +186,39 @@ fn ask_new_password() -> Result<Zeroizing<String>, String> {
     Err("no cache key password was chosen".to_string())
 }
 
-/// Wrap the old readable key, or a new one, store the wrap, then delete the readable copies.
+/// Wrap the old readable keys, or a new one, store the wrap, then delete the readable copies.
+///
+/// Call with [`Places::lock`] held, after looking for a wrap again, so two processes can't both
+/// create one.
 fn create(
     secret: &SecretId,
     places: &Places,
     legacy: Option<Legacy>,
     password: &str,
-) -> Result<[u8; KEY_LEN], String> {
-    let key = match &legacy {
-        Some(old) => *old.key,
-        None => random_key()?,
+) -> Result<key_wrap::Keys, String> {
+    let keys: key_wrap::Keys = match &legacy {
+        Some(old) => old.keys.clone(),
+        None => vec![Zeroizing::new(random_key()?)],
     };
-    let blob = key_wrap::seal(&key, password, kdf())?;
+    let plain: Zeroizing<Vec<[u8; KEY_LEN]>> =
+        Zeroizing::new(keys.iter().map(|key| **key).collect());
+    let blob = key_wrap::seal_keys(&plain, password, kdf())?;
     let place = places.store_wrap(&blob)?;
     match legacy {
         Some(old) => {
+            let several = old.keys.len() > 1;
             old.forget(secret);
             note(&format!(
                 "wrapped the {} with your password and saved it in {place}. The readable copy was deleted.",
                 secret.noun
             ));
+            if several {
+                note("dqlrs had made more than one cache key; all of them are wrapped, so caches sealed with any of them stay readable.");
+            }
         }
         None => announce(secret, &place),
     }
-    Ok(key)
+    Ok(keys)
 }
 
 /// The page's view of the key. It never prompts.
@@ -208,7 +240,7 @@ pub(crate) fn status() -> KeyStatus {
     };
     match state {
         KeyState::Unlocked(_) => return KeyStatus::Unlocked,
-        KeyState::Off(err) => return KeyStatus::Off(err),
+        KeyState::Off(err) | KeyState::Failed(err) => return KeyStatus::Off(err),
         KeyState::Locked => {}
     }
     let places = Places::current();
@@ -223,27 +255,104 @@ pub(crate) fn status() -> KeyStatus {
     }
 }
 
+/// What [`unlock_with_password`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum UnlockError {
+    /// Another process set a password first; the page should ask for that one.
+    AnotherProcess,
+    Other(String),
+}
+
+impl std::fmt::Display for UnlockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AnotherProcess => f.write_str(ANOTHER_PROCESS),
+            Self::Other(err) => f.write_str(err),
+        }
+    }
+}
+
+impl From<String> for UnlockError {
+    fn from(err: String) -> Self {
+        Self::Other(err)
+    }
+}
+
 /// The `dqlrs web` unlock form: open the wrap with `password`, or create one with it.
-pub(crate) fn unlock_with_password(password: &str) -> Result<(), String> {
+///
+/// `choosing` is true when the page asked for a new password. If a wrap exists by then, another
+/// process set a password first, and the page is told to ask for that one.
+pub(crate) fn unlock_with_password(password: &str, choosing: bool) -> Result<(), UnlockError> {
     let mut slot = lock(&KEY);
     match slot.as_ref() {
         Some(KeyState::Unlocked(_)) => return Ok(()),
-        Some(KeyState::Off(err)) => return Err(err.clone()),
+        Some(KeyState::Off(err)) => return Err(UnlockError::Other(err.clone())),
         _ => {}
     }
     let places = Places::current();
-    let key = match places.find_wrap()? {
-        Some(blob) => key_wrap::open(&blob, password)?,
+    let keys = match places.find_wrap()? {
+        Some(blob) => match key_wrap::open_keys(&blob, password) {
+            Ok(keys) => keys,
+            Err(_) if choosing => return Err(UnlockError::AnotherProcess),
+            Err(err) => return Err(UnlockError::Other(err)),
+        },
         None => {
             if let Some(problem) = key_wrap::new_password_problem(password) {
-                return Err(problem);
+                return Err(UnlockError::Other(problem));
             }
-            let legacy = places.find_legacy(&CACHE_SECRET)?;
-            create(&CACHE_SECRET, &places, legacy, password)?
+            let _guard = places.lock()?;
+            match places.find_wrap()? {
+                Some(blob) => {
+                    key_wrap::open_keys(&blob, password).map_err(|_| UnlockError::AnotherProcess)?
+                }
+                None => {
+                    let legacy = places.find_legacy(&CACHE_SECRET)?;
+                    create(&CACHE_SECRET, &places, legacy, password)?
+                }
+            }
         }
     };
-    *slot = Some(KeyState::Unlocked(key));
+    *slot = Some(KeyState::Unlocked(keys));
     Ok(())
+}
+
+/// What the REPL `unlock` command did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Retry {
+    Unlocked,
+    AlreadyUnlocked,
+}
+
+/// The REPL `unlock` command: ask at the terminal again after a failed prompt.
+///
+/// It never turns caches on where they are off on purpose: with `DQLRS_NO_CACHE_PROMPT`, without
+/// a terminal, or in a mode that never asks.
+pub(crate) fn retry_terminal_unlock() -> Result<Retry, String> {
+    if prompt_disabled_by_env() {
+        return Err(
+            "DQLRS_NO_CACHE_PROMPT is set, so dqlrs does not ask for the cache key password"
+                .to_string(),
+        );
+    }
+    if prompt_mode() != PromptMode::Terminal || !std::io::stdin().is_terminal() {
+        return Err("nothing here can ask for the cache key password".to_string());
+    }
+    let mut slot = lock(&KEY);
+    match slot.as_ref() {
+        Some(KeyState::Unlocked(_)) => return Ok(Retry::AlreadyUnlocked),
+        Some(KeyState::Off(err)) => return Err(err.clone()),
+        _ => {}
+    }
+    match terminal_unlock(&CACHE_SECRET, &Places::current()) {
+        Ok(keys) => {
+            *slot = Some(KeyState::Unlocked(keys));
+            Ok(Retry::Unlocked)
+        }
+        Err(err) => {
+            *slot = Some(KeyState::Failed(err.clone()));
+            Err(err)
+        }
+    }
 }
 
 /// Debug builds with `DQLRS_CACHE_WRAP_FILE` set use a cheap Argon2 so tests stay fast.
@@ -303,6 +412,31 @@ impl Places {
         }
     }
 
+    /// Take the lock that guards creating a key. It is released when the file is dropped, and by
+    /// the OS if the process dies.
+    fn lock(&self) -> Result<fs::File, String> {
+        let path = self.file.with_file_name(LOCK_FILE);
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                super::ensure_owner_dir(parent)
+                    .map_err(|err| format!("{}: {err}", parent.display()))?;
+            }
+        }
+        let mut options = fs::OpenOptions::new();
+        options.create(true).write(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options
+            .open(&path)
+            .map_err(|err| format!("{}: {err}", path.display()))?;
+        file.lock()
+            .map_err(|err| format!("could not lock {}: {err}", path.display()))?;
+        Ok(file)
+    }
+
     fn find_wrap(&self) -> Result<Option<Vec<u8>>, String> {
         let stored = match self.store {
             Store::Keychain if keychain_ready() => keychain_lookup_text(WRAP_SERVICE, WRAP_NOUN),
@@ -342,26 +476,28 @@ impl Places {
         Ok(self.file.display().to_string())
     }
 
-    /// The readable key an older version stored, if any.
+    /// The readable keys an older version stored, if any: the store's first, then the file's
+    /// when it differs. Older versions could leave a different key in the file when the store
+    /// timed out, and caches sealed with either must stay readable.
     fn find_legacy(&self, secret: &SecretId) -> Result<Option<Legacy>, String> {
-        let mut key: Option<Zeroizing<[u8; KEY_LEN]>> = None;
+        let mut keys: key_wrap::Keys = Vec::new();
         let mut places = Vec::new();
         match self.legacy_store {
             Some(Store::Keychain) if keychain_ready() => {
                 if let Some(found) = keychain_lookup(secret.keychain_service, secret.noun)? {
-                    key = Some(Zeroizing::new(found));
+                    keys.push(Zeroizing::new(found));
                     places.push(OldPlace::Keychain);
                 }
             }
             Some(Store::SecretService) => {
                 if let Some(found) = secret_lookup(secret.kind, secret.noun)? {
-                    key = Some(Zeroizing::new(found));
+                    keys.push(Zeroizing::new(found));
                     places.push(OldPlace::SecretService);
                 }
             }
             Some(Store::Dpapi) => {
                 if let Some((found, path)) = legacy_dpapi_key(secret)? {
-                    key = Some(Zeroizing::new(found));
+                    keys.push(Zeroizing::new(found));
                     places.push(OldPlace::File(path));
                 }
             }
@@ -370,13 +506,16 @@ impl Places {
         if let Ok(bytes) = fs::read(&self.legacy_file) {
             let bytes = Zeroizing::new(bytes);
             if let Ok(found) = key_from_exact(&bytes, "", secret.noun) {
-                if key.is_none() {
-                    key = Some(Zeroizing::new(found));
+                if keys.iter().all(|key| **key != found) {
+                    keys.push(Zeroizing::new(found));
                 }
                 places.push(OldPlace::File(self.legacy_file.clone()));
             }
         }
-        Ok(key.map(|key| Legacy { key, places }))
+        if keys.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Legacy { keys, places }))
     }
 }
 
@@ -458,9 +597,9 @@ fn legacy_dpapi_key(_secret: &SecretId) -> Result<Option<([u8; KEY_LEN], PathBuf
     Ok(None)
 }
 
-/// A readable key from an older version, and every place it was found.
+/// The readable keys from an older version, and every place they were found.
 struct Legacy {
-    key: Zeroizing<[u8; KEY_LEN]>,
+    keys: key_wrap::Keys,
     places: Vec<OldPlace>,
 }
 
@@ -514,7 +653,9 @@ mod tests {
         let places = file_places(dir.path());
         assert!(places.find_wrap().unwrap().is_none());
         assert!(places.find_legacy(&CACHE_SECRET).unwrap().is_none());
-        let key = create(&CACHE_SECRET, &places, None, "correct horse").unwrap();
+        let keys = create(&CACHE_SECRET, &places, None, "correct horse").unwrap();
+        assert_eq!(keys.len(), 1);
+        let key = *keys[0];
         let blob = places.find_wrap().unwrap().expect("wrap stored");
         assert!(blob.windows(KEY_LEN).all(|window| window != key));
         assert_eq!(key_wrap::open(&blob, "correct horse").unwrap(), key);
@@ -533,11 +674,93 @@ mod tests {
             .find_legacy(&CACHE_SECRET)
             .unwrap()
             .expect("old key found");
-        let key = create(&CACHE_SECRET, &places, Some(legacy), "correct horse").unwrap();
-        assert_eq!(key, old, "the caches stay readable");
+        let keys = create(&CACHE_SECRET, &places, Some(legacy), "correct horse").unwrap();
+        assert_eq!(*keys[0], old, "the caches stay readable");
         assert!(!places.legacy_file.exists(), "the readable copy is gone");
         let blob = places.find_wrap().unwrap().unwrap();
         assert_eq!(key_wrap::open(&blob, "correct horse").unwrap(), old);
+    }
+
+    #[test]
+    fn every_distinct_old_key_is_wrapped_and_the_first_stays_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = file_places(dir.path());
+        let from_store = [0x11u8; KEY_LEN];
+        let from_file = [0x22u8; KEY_LEN];
+        let legacy = Legacy {
+            keys: vec![Zeroizing::new(from_store), Zeroizing::new(from_file)],
+            places: Vec::new(),
+        };
+        let keys = create(&CACHE_SECRET, &places, Some(legacy), "correct horse").unwrap();
+        assert_eq!(*keys[0], from_store);
+        let blob = places.find_wrap().unwrap().unwrap();
+        let opened = key_wrap::open_keys(&blob, "correct horse").unwrap();
+        assert_eq!(opened.len(), 2);
+        assert_eq!(*opened[0], from_store);
+        assert_eq!(*opened[1], from_file);
+    }
+
+    #[test]
+    fn the_same_old_key_in_two_places_is_wrapped_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = file_places(dir.path());
+        let old = [0x33u8; KEY_LEN];
+        fs::write(&places.legacy_file, old).unwrap();
+        let legacy = places.find_legacy(&CACHE_SECRET).unwrap().unwrap();
+        assert_eq!(legacy.keys.len(), 1);
+    }
+
+    #[test]
+    fn the_create_lock_is_held_until_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = file_places(dir.path());
+        let held = places.lock().unwrap();
+        let other = fs::OpenOptions::new()
+            .write(true)
+            .open(dir.path().join(LOCK_FILE))
+            .unwrap();
+        assert!(other.try_lock().is_err(), "a second holder waits");
+        drop(held);
+        assert!(other.try_lock().is_ok(), "released when dropped");
+    }
+
+    #[test]
+    fn a_second_creator_finds_the_first_wrap_under_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = std::sync::Arc::new(file_places(dir.path()));
+        let first = {
+            let places = std::sync::Arc::clone(&places);
+            std::thread::spawn(move || {
+                let _guard = places.lock().unwrap();
+                match places.find_wrap().unwrap() {
+                    Some(blob) => key_wrap::open_keys(&blob, "first password")
+                        .ok()
+                        .map(|k| *k[0]),
+                    None => create(&CACHE_SECRET, &places, None, "first password")
+                        .ok()
+                        .map(|k| *k[0]),
+                }
+            })
+        };
+        let second = {
+            let places = std::sync::Arc::clone(&places);
+            std::thread::spawn(move || {
+                let _guard = places.lock().unwrap();
+                match places.find_wrap().unwrap() {
+                    Some(blob) => key_wrap::open_keys(&blob, "first password")
+                        .ok()
+                        .map(|k| *k[0]),
+                    None => create(&CACHE_SECRET, &places, None, "first password")
+                        .ok()
+                        .map(|k| *k[0]),
+                }
+            })
+        };
+        let (a, b) = (
+            first.join().unwrap().unwrap(),
+            second.join().unwrap().unwrap(),
+        );
+        assert_eq!(a, b, "both processes end with the one key that was saved");
     }
 
     #[test]

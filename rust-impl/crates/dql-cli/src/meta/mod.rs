@@ -47,6 +47,24 @@ pub fn dispatch(
     out: &mut dyn Write,
     repl: bool,
 ) -> Result<Option<StatementResult>, dql_engine::EngineError> {
+    let result = dispatch_line(session, line, out, repl);
+    // The cache key password is asked for inside a command, the first time it needs the cache.
+    // When that prompt failed, keep going on in-memory caches.
+    if session.fall_back_after_failed_unlock() && repl {
+        let _ = writeln!(
+            out,
+            "Caches are off for this session. Run `unlock` to try the cache key password again."
+        );
+    }
+    result
+}
+
+fn dispatch_line(
+    session: &mut Session,
+    line: &str,
+    out: &mut dyn Write,
+    repl: bool,
+) -> Result<Option<StatementResult>, dql_engine::EngineError> {
     let trimmed = line.trim();
     // Meta-commands may be typed with a trailing ';' (`opt;`). Strip that mark
     // before matching the command name — it is not part of a flag value
@@ -88,6 +106,7 @@ fn registry() -> HashMap<&'static str, ReplCommand> {
     register!("whoami", crate::meta::lifecycle::whoami);
     register!("iam", crate::meta::lifecycle::whoami);
     register!("history", crate::meta::history_cmd::handle);
+    register!("unlock", crate::meta::lifecycle::unlock);
     register!("use", crate::meta::connect::handle_use);
     register!("local", crate::meta::connect::handle_local);
     register!("file", crate::meta::file::handle);

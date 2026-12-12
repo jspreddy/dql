@@ -1,7 +1,12 @@
 # Cache key: two first runs at once make two keys
 
 Found in the review of the password-wrapped cache key
-([`../password-wrapped-cache-key.md`](../password-wrapped-cache-key.md)). Not fixed yet.
+([`password-wrapped-cache-key.md`](../../password-wrapped-cache-key.md)). Fixed on
+`security/fix-20-cache-key-review`.
+
+## What shipped
+
+Creating a key runs under `cache.key.lock` (`Places::lock`, `std::fs::File::lock`), after looking for a wrap again. The new password is asked for before the lock is taken. `dqlrs web` sends `new: true` when the page is choosing a password; if a wrap exists by then, it answers `409` with state `locked`. Create-only saves were not added: every dqlrs process takes the lock, so the re-check under it is enough.
 
 ## The problem
 

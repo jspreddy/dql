@@ -1,7 +1,9 @@
 //! Passphrase wrap for the cache key.
 //!
 //! The blob is magic, a version, Argon2id parameters, a salt, a nonce, then
-//! AES-256-GCM ciphertext of the 32-byte key. The password comes from the
+//! AES-256-GCM ciphertext. Version 1 holds one 32-byte key. Version 2 holds the
+//! current key followed by older keys, so caches sealed with a key an older dqlrs
+//! made stay readable after the upgrade. The password comes from the
 //! terminal or from the `dqlrs web` unlock form. Without the password the blob
 //! is useless, so where it is stored does not matter for its secrecy.
 
@@ -13,7 +15,10 @@ use zeroize::Zeroize;
 pub(crate) const WRAP_FILE: &str = "cache.key.wrap";
 
 const MAGIC: &[u8; 4] = b"DQLW";
-const VERSION: u8 = 1;
+const VERSION_ONE_KEY: u8 = 1;
+const VERSION: u8 = 2;
+/// The most keys one wrap holds: the current one and up to seven older ones.
+pub(crate) const MAX_KEYS: usize = 8;
 const KDF_ARGON2ID: u8 = 1;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
@@ -43,8 +48,29 @@ pub(crate) fn production() -> Kdf {
     }
 }
 
+/// The keys a wrap holds. The first is the current key; the rest are older keys kept only to
+/// read caches they sealed. Each key is wiped when dropped.
+pub(crate) type Keys = Vec<zeroize::Zeroizing<[u8; KEY_LEN]>>;
+
+#[cfg(test)]
 pub(crate) fn seal(key: &[u8; KEY_LEN], passphrase: &str, kdf: Kdf) -> Result<Vec<u8>, String> {
+    seal_keys(&[*key], passphrase, kdf)
+}
+
+/// Wrap `keys`, the current key first.
+pub(crate) fn seal_keys(
+    keys: &[[u8; KEY_LEN]],
+    passphrase: &str,
+    kdf: Kdf,
+) -> Result<Vec<u8>, String> {
     check_passphrase(passphrase)?;
+    if keys.is_empty() || keys.len() > MAX_KEYS {
+        return Err("a cache key wrap holds 1 to 8 keys".to_string());
+    }
+    let mut plain = zeroize::Zeroizing::new(Vec::with_capacity(keys.len() * KEY_LEN));
+    for key in keys {
+        plain.extend_from_slice(key);
+    }
     let mut salt = [0u8; SALT_LEN];
     let mut nonce = [0u8; NONCE_LEN];
     fill(&mut salt)?;
@@ -53,7 +79,7 @@ pub(crate) fn seal(key: &[u8; KEY_LEN], passphrase: &str, kdf: Kdf) -> Result<Ve
     let cipher = Aes256Gcm::new_from_slice(&derived).map_err(|_| "wrap key".to_string())?;
     derived.zeroize();
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce), key.as_slice())
+        .encrypt(Nonce::from_slice(&nonce), plain.as_slice())
         .map_err(|_| "cache key wrap failed".to_string())?;
     let mut out = Vec::with_capacity(HEADER_LEN + ciphertext.len());
     out.extend_from_slice(MAGIC);
@@ -68,12 +94,20 @@ pub(crate) fn seal(key: &[u8; KEY_LEN], passphrase: &str, kdf: Kdf) -> Result<Ve
     Ok(out)
 }
 
+/// The current key only. Callers that keep older keys use [`open_keys`].
+#[cfg(test)]
 pub(crate) fn open(blob: &[u8], passphrase: &str) -> Result<[u8; KEY_LEN], String> {
+    open_keys(blob, passphrase).map(|keys| *keys[0])
+}
+
+/// Every key in the wrap, the current key first.
+pub(crate) fn open_keys(blob: &[u8], passphrase: &str) -> Result<Keys, String> {
     check_passphrase(passphrase)?;
     if blob.len() < HEADER_LEN + KEY_LEN + 16 || &blob[..4] != MAGIC {
         return Err("not a wrapped cache key".to_string());
     }
-    if blob[4] != VERSION || blob[5] != KDF_ARGON2ID {
+    let version = blob[4];
+    if !matches!(version, VERSION_ONE_KEY | VERSION) || blob[5] != KDF_ARGON2ID {
         return Err("unsupported cache key wrap".to_string());
     }
     let kdf = Kdf {
@@ -92,12 +126,21 @@ pub(crate) fn open(blob: &[u8], passphrase: &str) -> Result<[u8; KEY_LEN], Strin
             .decrypt(Nonce::from_slice(&nonce), &blob[HEADER_LEN..])
             .map_err(|_| WRONG_PASSWORD.to_string())?,
     );
-    if plain.len() != KEY_LEN {
-        return Err("wrapped cache key is not 32 bytes".to_string());
+    let count = plain.len() / KEY_LEN;
+    let whole = plain.len().is_multiple_of(KEY_LEN);
+    let fits = match version {
+        VERSION_ONE_KEY => count == 1,
+        _ => (1..=MAX_KEYS).contains(&count),
+    };
+    if !whole || !fits {
+        return Err("the wrapped cache key has the wrong length".to_string());
     }
-    let mut key = [0u8; KEY_LEN];
-    key.copy_from_slice(&plain);
-    Ok(key)
+    Ok(plain
+        .as_chunks::<KEY_LEN>()
+        .0
+        .iter()
+        .map(|chunk| zeroize::Zeroizing::new(*chunk))
+        .collect())
 }
 
 /// The shortest password accepted for a new wrap.
@@ -249,6 +292,49 @@ mod tests {
         assert!(new_password_problem("").is_some());
         assert!(new_password_problem("eight ch").is_none());
         assert!(new_password_problem(&"x".repeat(2000)).is_some());
+    }
+
+    #[test]
+    fn a_wrap_keeps_older_keys_after_the_current_one() {
+        let current = [1u8; KEY_LEN];
+        let older = [2u8; KEY_LEN];
+        let blob = seal_keys(&[current, older], "pw", fast()).unwrap();
+        assert_eq!(blob[4], VERSION);
+        let keys = open_keys(&blob, "pw").unwrap();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(*keys[0], current);
+        assert_eq!(*keys[1], older);
+        assert_eq!(open(&blob, "pw").unwrap(), current);
+        assert!(seal_keys(&[], "pw", fast()).is_err());
+        assert!(seal_keys(&[current; MAX_KEYS + 1], "pw", fast()).is_err());
+    }
+
+    #[test]
+    fn a_version_one_wrap_still_opens() {
+        let key = [9u8; KEY_LEN];
+        let mut salt = [0u8; SALT_LEN];
+        let mut nonce = [0u8; NONCE_LEN];
+        fill(&mut salt).unwrap();
+        fill(&mut nonce).unwrap();
+        let kdf = fast();
+        let derived = derive("pw", &salt, kdf).unwrap();
+        let cipher = Aes256Gcm::new_from_slice(&derived).unwrap();
+        let ciphertext = cipher
+            .encrypt(Nonce::from_slice(&nonce), key.as_slice())
+            .unwrap();
+        let mut blob = Vec::new();
+        blob.extend_from_slice(MAGIC);
+        blob.push(VERSION_ONE_KEY);
+        blob.push(KDF_ARGON2ID);
+        blob.extend_from_slice(&kdf.m_kib.to_le_bytes());
+        blob.extend_from_slice(&kdf.t.to_le_bytes());
+        blob.extend_from_slice(&kdf.p.to_le_bytes());
+        blob.extend_from_slice(&salt);
+        blob.extend_from_slice(&nonce);
+        blob.extend_from_slice(&ciphertext);
+        let keys = open_keys(&blob, "pw").unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(*keys[0], key);
     }
 
     #[test]

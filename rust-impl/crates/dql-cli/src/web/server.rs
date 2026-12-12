@@ -510,7 +510,7 @@ fn handle_connection(app: Arc<App>, stream: TcpStream) -> io::Result<()> {
     let mut reader = BufReader::new(stream);
     loop {
         reader.get_ref().set_read_timeout(Some(IDLE_TIMEOUT))?;
-        let request = match read_request(&mut reader) {
+        let mut request = match read_request(&mut reader) {
             Ok(Some(request)) => request,
             Ok(None) => return Ok(()),
             Err(err) if is_disconnect(&err) => return Ok(()),
@@ -530,6 +530,10 @@ fn handle_connection(app: Arc<App>, stream: TcpStream) -> io::Result<()> {
         }
         let keep_alive = request.keep_alive;
         let reply = dispatch(&app, &request);
+        if request.path == "/api/cache-key" {
+            // The unlock form's body holds the cache key password.
+            zeroize::Zeroize::zeroize(&mut request.body);
+        }
         match write_reply(reader.get_mut(), reply, keep_alive) {
             Ok(true) => {}
             Ok(false) => {
@@ -2745,16 +2749,24 @@ fn cache_key_payload() -> Value {
 
 /// The unlock form: open the wrapped cache key with the password, or wrap a new or older key
 /// with it. On success the connection's caches are attached again, so local tables load.
+/// The unlock form's body. Parsed straight into a field that is wiped when dropped, so no
+/// unwiped copy of the password is left in a parsed JSON value.
+#[derive(serde::Deserialize)]
+struct UnlockBody {
+    password: zeroize::Zeroizing<String>,
+    /// The page asked for a new password rather than the existing one.
+    #[serde(default)]
+    new: bool,
+}
+
 fn cache_key_unlock(app: &Arc<App>, body: &[u8]) -> Reply {
-    let body = parse_json(body);
-    let password = zeroize::Zeroizing::new(
-        body.get("password")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-    );
-    drop(body);
-    match crate::cache_seal::unlock_with_password(&password) {
+    let Ok(UnlockBody { password, new }) = serde_json::from_slice::<UnlockBody>(body) else {
+        return Reply::Json(
+            400,
+            json!({"ok": false, "error": "the cache key password was empty"}),
+        );
+    };
+    match crate::cache_seal::unlock_with_password(&password, new) {
         Ok(()) => {
             {
                 let mut state = lock_state(app);
@@ -2766,7 +2778,15 @@ fn cache_key_unlock(app: &Arc<App>, body: &[u8]) -> Reply {
             app.hub.cache_key();
             Reply::Json(200, cache_key_payload())
         }
-        Err(err) => Reply::Json(400, json!({"ok": false, "error": err})),
+        Err(crate::cache_seal::UnlockError::AnotherProcess) => Reply::Json(
+            409,
+            json!({
+                "ok": false,
+                "error": crate::cache_seal::UnlockError::AnotherProcess.to_string(),
+                "state": "locked",
+            }),
+        ),
+        Err(err) => Reply::Json(400, json!({"ok": false, "error": err.to_string()})),
     }
 }
 
@@ -3165,6 +3185,15 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_unlock_body_parses_only_a_string_password() {
+        let parsed: UnlockBody =
+            serde_json::from_slice(br#"{"password":"correct horse"}"#).unwrap();
+        assert_eq!(parsed.password.as_str(), "correct horse");
+        assert!(serde_json::from_slice::<UnlockBody>(br#"{}"#).is_err());
+        assert!(serde_json::from_slice::<UnlockBody>(br#"{"password":3}"#).is_err());
+    }
 
     #[test]
     fn serves_config_files_and_a_query() {
