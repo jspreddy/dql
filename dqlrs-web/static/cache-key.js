@@ -46,6 +46,22 @@ function sentence(message) {
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }
 
+// What the form says when POST /api/cache-key fails.
+// A reply that names the problem is shown as a sentence. Unlocking, saving a new
+// password, and a request that never got a reply each get their own line.
+export function cacheSubmitError(failure, state) {
+  const raw = String(failure?.message ?? "").trim();
+  const answered = Number.isInteger(failure?.status) && failure.status > 0;
+  if (!answered || failure?.serverAway) {
+    return "The cache password could not be checked. Try again.";
+  }
+  if (!raw || raw.toLowerCase() === "request failed") {
+    if (state === "new" || state === "upgrade") return "That password could not be saved.";
+    return "That password didn't unlock the cache.";
+  }
+  return sentence(raw);
+}
+
 function field(id, label) {
   const input = element("input", {
     id,
@@ -148,13 +164,15 @@ export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = docum
       onUnlocked();
     } catch (failure) {
       // Another dqlrs process chose a password first: switch to asking for that one.
+      // The message stays about the attempt that failed, even if the form then changes.
+      const tried = state;
       const next = failure?.payload?.state;
       if (next && next !== state && Object.hasOwn(COPY, next)) {
         paint(next);
         password.input.value = "";
         confirm.input.value = "";
       }
-      showError(sentence(failure?.message) || "That password didn't unlock the cache.");
+      showError(cacheSubmitError(failure, tried));
       password.input.select();
     } finally {
       ok.disabled = false;
