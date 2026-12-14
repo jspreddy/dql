@@ -29,8 +29,8 @@ test("grants a temp table, reads it over MCP, then revokes it", async ({ page, a
   // Attack 06: a run that grants asks first, naming the table. Nothing has run yet.
   const confirm = page.locator("#confirm-pop");
   await expect(confirm).toBeVisible();
-  await expect(page.locator("#confirm-pop-title")).toHaveText("Grant MCP read access");
-  await expect(confirm).toContainText(`grants MCP read access on ${temp}`);
+  await expect(page.locator("#confirm-pop-title")).toHaveText("Let agents read these rows?");
+  await expect(confirm).toContainText(`read every row of ${temp}`);
   await page.locator("#confirm-ok").click();
   const granted = page.locator("[data-testid='result-note']", { hasText: "Granted MCP read" });
   await expect(granted).toBeVisible();

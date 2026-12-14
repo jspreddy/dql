@@ -36,7 +36,7 @@ test.describe("a server that has only the token's hash", () => {
     const menu = page.locator("#mcp-pop");
     await expect(menu).toBeVisible();
     await expect(page.locator("#mcp-pop-hidden")).toBeVisible();
-    await expect(page.locator("#mcp-pop-hidden")).toContainText("only a hash");
+    await expect(page.locator("#mcp-pop-hidden")).toContainText("fingerprint");
     await expect(page.locator("#mcp-pop-config")).toBeHidden();
     await expect(page.locator("#mcp-copy")).toBeHidden();
     expect(await menu.textContent()).not.toContain(OLD_TOKEN);
@@ -93,7 +93,7 @@ test("the MCP menu names AWS credentials agents can use without dqlrs", async ({
   await expect(page.locator("#mcp-pop-exposure")).toBeHidden();
   await page.keyboard.press("Escape");
 
-  const hint = "Agents and other programs you run can use these AWS credentials directly, without dqlrs, its grants, or the MCP switch. Keep the keys in aws-vault and start dqlrs with `aws-vault exec`; see Credentials in the README.";
+  const hint = "Other programs on this computer can use these AWS keys without dqlrs. Turning agents off does not hide the keys. Start dqlrs with `aws-vault exec` so the keys stay in aws-vault.";
   await page.route("**/api/mcp", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch();

@@ -6962,8 +6962,8 @@ async function postRun(doc) {
   const tables = (payload.tables || []).join(", ");
   const where = doc.path ? ` in ${doc.path}` : "";
   const confirmed = await confirmAction(
-    `This run${where} grants MCP read access on ${tables}. Agents can then read every row of ${payload.tables?.length === 1 ? "that table" : "those tables"}. Check who wrote the GRANT before you run it.`,
-    { title: "Grant MCP read access", okLabel: "Run and grant", danger: true },
+    `This run${where} will let agents read every row of ${tables}. Look at who wrote that part of the file before you run it.`,
+    { title: "Let agents read these rows?", okLabel: "Run and allow reading", danger: true },
   );
   if (!confirmed) {
     const cancelled = new Error("cancelled");
