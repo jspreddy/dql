@@ -49,17 +49,16 @@ test.describe("a server that has only the token's hash", () => {
     });
     expect(refused.status()).toBe(401);
 
-    // New config asks first; Cancel keeps the old token.
+    // New config asks in the menu; Cancel keeps the old token.
     await page.locator("#mcp-new-token").click();
-    const dialog = page.locator("dialog[open]");
-    await expect(dialog).toContainText("lose access");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator("#mcp-new-warn")).toContainText("lose access");
+    await page.locator("#mcp-new-cancel").click();
+    await expect(page.locator("#mcp-new-warn")).toBeHidden();
     expect(await mcpAnswers(app, agent.request, OLD_TOKEN)).toBe(200);
 
-    await page.locator("#mcp-toggle").click();
     await expect(menu).toBeVisible();
     await page.locator("#mcp-new-token").click();
-    await page.locator("dialog[open]").getByRole("button", { name: "Make new config" }).click();
+    await page.locator("#mcp-new-go").click();
     await expect(page.locator("#mcp-pop-config")).toBeVisible();
     await expect(page.locator("#mcp-pop-hidden")).toBeHidden();
     const config = JSON.parse(await page.locator("#mcp-pop-config").textContent());

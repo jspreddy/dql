@@ -121,9 +121,9 @@ function field(id, label) {
 }
 
 /**
- * `startCacheKey({ api, pill, onUnlocked })` checks the key once and opens the form when it is
- * locked. `api(url, options)` is the page's fetch helper. Returns `{ unlocked() }`, which a
- * "cache-key" server event calls so every tab drops the form.
+ * `startCacheKey({ api, pill, onUnlocked })` checks the key once. `api(url, options)` is the
+ * page's fetch helper. Returns `{ unlocked(), open(), ready }`. `unlocked()` drops the form.
+ * `ready` settles when the status is known. `open()` shows the form after the file tree loads.
  */
 export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = document.body }) {
   const title = element("h2", { id: "cache-key-title", class: "dialog-title" });
@@ -253,18 +253,15 @@ export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = docum
     password.input.focus();
   });
   later.addEventListener("click", () => dialog.close());
-  dialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    dialog.close();
-  });
   pill.addEventListener("click", open);
 
-  api("/api/cache-key")
+  // Escape uses the dialog's own dismiss. The form stays closed until the
+  // page has finished loading the file tree, then `open` shows it.
+  const ready = api("/api/cache-key")
     .then((reply) => {
       paint(reply.state || "unlocked");
-      open();
     })
     .catch(() => paint("unlocked"));
 
-  return { unlocked };
+  return { unlocked, open, ready };
 }
