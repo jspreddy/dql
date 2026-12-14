@@ -4153,7 +4153,7 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
 
 .cache-lock[hidden] { display: none; }
 
-.cache-lock::before { background: var(--danger); }
+.cache-lock[data-state="locked"]::before { background: var(--danger); }
 
 #confirm-pop-message {
   margin: 8px 0 16px;

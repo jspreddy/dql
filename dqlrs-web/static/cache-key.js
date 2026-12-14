@@ -5,7 +5,9 @@
 // "upgrade" (wrap an older readable key with a new password), or "off". POST /api/cache-key
 // with { password, new } unlocks or creates; `new` says the page asked for a new password. If
 // another dqlrs process set one first, the reply is 409 with state "locked", and the form switches
-// to asking for that password. The header pill reopens the form after "Not now".
+// to asking for that password. The header pill reopens the form after "Not now". Its label
+// follows the state: a lock, a first password, or wrapping an older key. In every case it
+// says the workspace caches stay off.
 
 const MIN_PASSWORD = 8;
 
@@ -36,6 +38,33 @@ function element(tag, props = {}, children = []) {
   }
   el.append(...children);
   return el;
+}
+
+// The header button for each state that still needs a password. `tone` is "locked" only
+// when a password already exists; choosing or upgrading one is setup, not an error.
+export function cacheStatus(state) {
+  if (state === "locked") {
+    return {
+      label: "Cache locked, caches off",
+      detail: "Workspace caches stay off until you unlock.",
+      tone: "locked",
+    };
+  }
+  if (state === "new") {
+    return {
+      label: "Set a password, caches off",
+      detail: "Workspace caches stay off until you set a password.",
+      tone: "setup",
+    };
+  }
+  if (state === "upgrade") {
+    return {
+      label: "Protect the cache, caches off",
+      detail: "Workspace caches stay off until you protect them.",
+      tone: "setup",
+    };
+  }
+  return null;
 }
 
 // The server's errors are lowercase clauses ("that password didn't unlock the cache").
@@ -116,6 +145,10 @@ export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = docum
       return;
     }
     const copy = COPY[state];
+    const status = cacheStatus(state);
+    pill.textContent = status.label;
+    pill.dataset.state = status.tone === "locked" ? "locked" : "setup";
+    pill.title = status.detail;
     title.textContent = copy.title;
     text.textContent = copy.text;
     ok.textContent = copy.ok;
