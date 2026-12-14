@@ -67,6 +67,24 @@ export function cacheStatus(state) {
   return null;
 }
 
+// Autofill and the length rules for the password pair. A new password and the
+// "type it again" field share `new-password`, so a password manager treats them
+// as one password. The length is shown before submit. The server refuses a
+// password longer than 1024 bytes (`key_wrap::check_passphrase`).
+export function passwordFieldHelp(state) {
+  if (state === "locked") {
+    return { password: "current-password", confirm: "off", hint: "" };
+  }
+  if (state === "new" || state === "upgrade") {
+    return {
+      password: "new-password",
+      confirm: "new-password",
+      hint: "At least 8 characters, and at most 1024 bytes.",
+    };
+  }
+  return null;
+}
+
 // The server's errors are lowercase clauses ("that password didn't unlock the cache").
 function sentence(message) {
   const text = String(message || "").trim();
@@ -112,6 +130,8 @@ export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = docum
   const text = element("p", { id: "cache-key-text", class: "cache-key-text" });
   const password = field("cache-key-password", "Password");
   const confirm = field("cache-key-confirm", "Type it again");
+  const reveal = element("button", { type: "button", id: "cache-key-reveal", class: "btn cache-key-reveal" }, ["Show password"]);
+  const hint = element("p", { id: "cache-key-hint", class: "cache-key-hint", hidden: true });
   const error = element("p", { id: "cache-key-error", class: "cache-key-error", role: "alert", hidden: true });
   const later = element("button", { type: "button", id: "cache-key-later", class: "btn" }, ["Not now"]);
   const ok = element("button", { type: "submit", id: "cache-key-ok", class: "btn btn-primary" }, ["Unlock"]);
@@ -119,7 +139,9 @@ export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = docum
     title,
     text,
     password.row,
+    reveal,
     confirm.row,
+    hint,
     error,
     element("div", { class: "dialog-actions" }, [later, ok]),
   ]);
@@ -153,13 +175,24 @@ export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = docum
     text.textContent = copy.text;
     ok.textContent = copy.ok;
     confirm.row.hidden = state === "locked";
-    password.input.autocomplete = state === "locked" ? "current-password" : "new-password";
+    const help = passwordFieldHelp(state);
+    password.input.autocomplete = help.password;
+    confirm.input.autocomplete = help.confirm;
+    hint.textContent = help.hint;
+    hint.hidden = !help.hint;
+  }
+
+  function hidePassword() {
+    password.input.type = "password";
+    confirm.input.type = "password";
+    reveal.textContent = "Show password";
   }
 
   function open() {
     if (!Object.hasOwn(COPY, state)) return;
     password.input.value = "";
     confirm.input.value = "";
+    hidePassword();
     showError("");
     if (!dialog.open) dialog.showModal();
     password.input.focus();
@@ -210,6 +243,14 @@ export function startCacheKey({ api, pill, onUnlocked = () => {}, parent = docum
     } finally {
       ok.disabled = false;
     }
+  });
+  reveal.addEventListener("click", () => {
+    const showing = password.input.type === "text";
+    const type = showing ? "password" : "text";
+    password.input.type = type;
+    confirm.input.type = type;
+    reveal.textContent = showing ? "Show password" : "Hide password";
+    password.input.focus();
   });
   later.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => {

@@ -4151,6 +4151,17 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
 
 .cache-key-error[hidden] { display: none; }
 
+.cache-key-reveal { margin: -4px 0 12px; }
+
+.cache-key-hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cache-key-hint[hidden] { display: none; }
+
 .cache-lock[hidden] { display: none; }
 
 .cache-lock[data-state="locked"]::before { background: var(--danger); }
