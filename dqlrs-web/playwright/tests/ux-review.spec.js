@@ -65,6 +65,17 @@ test.describe("unlocking a wrapped cache key", () => {
     await page.locator("#cache-key-ok").click();
     await expect(page.locator("#cache-key-error")).toHaveText("The cache password could not be checked. Try again.");
     await page.screenshot({ path: playwrightArtifact(`ux-unlock-unreachable-${testInfo.project.name}.png`) });
+    // The page also shows its "server went away" notice. The server is up, so Retry closes
+    // it and leaves the unlock form with its message.
+    const retry = page.locator("#server-retry");
+    if (await retry.isVisible()) {
+      await retry.click();
+      await expect(page.locator("#server-pop")).toBeHidden();
+    }
+    await expect(page.locator("#cache-key-error")).toHaveText("The cache password could not be checked. Try again.");
+    await page
+      .locator("#cache-key-pop")
+      .screenshot({ path: playwrightArtifact(`ux-unlock-unreachable-form-${testInfo.project.name}.png`) });
   });
 });
 
