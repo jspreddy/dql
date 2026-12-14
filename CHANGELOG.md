@@ -6,11 +6,12 @@ A "Bump version" commit closes a section. Changes after that bump belong to the
 next bump, or to Unreleased when no later bump exists. Each line is a commit; the
 latest commit of each pull request, stacked ones included, names that pull request.
 
-## Unreleased (2026-12-12)
+## Unreleased (2026-12-14)
 
 Contributors: [Sai Jonnala](https://github.com/jspreddy)\
-Agents: Claude, Cursor Agent
+Agents: Claude, Cursor Agent, <a href="https://github.com/dependabot%5Bbot%5D">dependabot[bot]</a>
 
+- [881c0bc](https://github.com/jspreddy/dql/commit/881c0bcca772e3b10c50213fca74d5d0d95c464a) build(deps): Bump nbconvert from 7.17.1 to 7.17.2 in /notebook ([#375](https://github.com/jspreddy/dql/pull/375))
 - [b1b7a21](https://github.com/jspreddy/dql/commit/b1b7a21a9c6693b4f17d013cd2def14e41f0ab4f) docs(security): update the HTML review for feat/security after the cache key merge ([#361](https://github.com/jspreddy/dql/pull/361))
 - [5308921](https://github.com/jspreddy/dql/commit/5308921ea12329b146f2f6e9ea97cf06be641e69) docs(security): add HTML code review of feat/security through fix-18
 - [ec094b5](https://github.com/jspreddy/dql/commit/ec094b5e18d3d5b7d37dd5faccacab20ef930f51) fix(cli): address the cache key review findings ([#367](https://github.com/jspreddy/dql/pull/367))
