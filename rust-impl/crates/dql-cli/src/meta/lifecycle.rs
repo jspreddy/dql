@@ -45,6 +45,30 @@ pub fn version(
     writeln!(out, "{}", env!("CARGO_PKG_VERSION")).map_err(|err| err.to_string())
 }
 
+/// `unlock`: ask for the cache key password again after a failed prompt, and turn the disk
+/// caches back on for this session.
+pub fn unlock(
+    session: &mut Session,
+    _: &[String],
+    _: &HashMap<String, String>,
+    out: &mut dyn Write,
+    _repl: bool,
+) -> Result<(), String> {
+    match crate::cache_seal::retry_terminal_unlock()? {
+        crate::cache_seal::Retry::AlreadyUnlocked => {
+            writeln!(out, "The cache key is already unlocked.").map_err(|err| err.to_string())
+        }
+        crate::cache_seal::Retry::Unlocked => {
+            session.attach_connection_storage();
+            writeln!(
+                out,
+                "Unlocked the cache key. Caches are on for this session."
+            )
+            .map_err(|err| err.to_string())
+        }
+    }
+}
+
 pub fn exit(
     _session: &mut Session,
     _: &[String],

@@ -41,8 +41,14 @@ pub fn run(argv: &[String]) -> color_eyre::Result<()> {
 
     let data_dir = layout::data_dir();
     let notebook_dir = std::env::current_dir().wrap_err("current directory")?;
-    layout::materialize(&data_dir, &dqlrs, &notebook_dir, args.no_browser)
-        .wrap_err("failed to write notebook kernel files")?;
+    layout::materialize(
+        &data_dir,
+        &dqlrs,
+        &notebook_dir,
+        args.no_browser,
+        args.save_outputs,
+    )
+    .wrap_err("failed to write notebook kernel files")?;
 
     if args.local {
         apply_local_env(&args);
@@ -69,7 +75,7 @@ pub fn run(argv: &[String]) -> color_eyre::Result<()> {
 
     if args.dry_run {
         let jupyter = venv::jupyter_bin(&data_dir);
-        let output = Command::new(&jupyter)
+        let output = crate::process_guard::command(&jupyter)
             .args(["kernelspec", "list"])
             .env("JUPYTER_PATH", layout::jupyter_path(&data_dir))
             .env("JUPYTER_DATA_DIR", data_dir.join("jupyter-data"))
@@ -268,7 +274,7 @@ fn running_notebook_servers(runtime_dir: &Path) -> io::Result<Vec<RunningServer>
 }
 
 fn pid_is_running(pid: u32) -> bool {
-    Command::new("kill")
+    crate::process_guard::command("kill")
         .args(["-0", &pid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -360,7 +366,7 @@ fn shutdown_notebook_servers(data_dir: &Path) -> color_eyre::Result<()> {
             server.port, server.pid
         );
         let stopped = if jupyter.is_file() {
-            Command::new(&jupyter)
+            crate::process_guard::command(&jupyter)
                 .args(["server", "stop", &server.port.to_string()])
                 .env("JUPYTER_RUNTIME_DIR", &runtime)
                 .status()
@@ -372,7 +378,7 @@ fn shutdown_notebook_servers(data_dir: &Path) -> color_eyre::Result<()> {
         if stopped {
             continue;
         }
-        let signaled = Command::new("kill")
+        let signaled = crate::process_guard::command("kill")
             .args(["-TERM", &server.pid.to_string()])
             .status()
             .wrap_err("failed to signal notebook server")?

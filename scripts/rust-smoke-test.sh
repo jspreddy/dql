@@ -20,6 +20,10 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/dqlrs-smoke.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 
+# Run from a terminal, dqlrs would ask for the cache password and wait. The smoke test
+# must not stop for input, so it runs without the disk cache.
+export DQLRS_NO_CACHE_PROMPT=1
+
 run() {
   echo "+ $*"
   "$@"

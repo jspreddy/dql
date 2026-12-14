@@ -28,11 +28,20 @@ const SKIP_DIRS: &[&str] = &[
     "node_modules",
     "target",
     "__pycache__",
-    ".dynamo-local",
+    ".dynamodb-local",
     "dist",
     ".pytest_cache",
     "mockups",
 ];
+
+/// A folder the file tree hides: a dot-folder (`.cursor`, `.claude`, `.git`, `.dqlrs-cache`) or
+/// a build or tool folder in `SKIP_DIRS`. File routes and MCP file tools refuse paths through
+/// them, so a credential in `.cursor/mcp.json` cannot be read or moved through dqlrs.
+fn hidden_segment(part: &str) -> bool {
+    part.starts_with('.') || SKIP_DIRS.contains(&part)
+}
+
+const HIDDEN_PATH: &str = "hidden and tool folders are not part of the workspace";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathError(pub String);
@@ -74,6 +83,9 @@ pub fn resolve_inside(root: &Path, relative: &str) -> Result<PathBuf, PathError>
                 candidate.pop();
                 continue;
             }
+            if hidden_segment(part) {
+                return Err(PathError(HIDDEN_PATH.to_string()));
+            }
             candidate.push(part);
         }
     }
@@ -83,6 +95,15 @@ pub fn resolve_inside(root: &Path, relative: &str) -> Result<PathBuf, PathError>
             .map_err(|err| PathError(err.to_string()))?;
         if canon != root && !canon.starts_with(&root) {
             return Err(PathError("path must stay inside the workspace".to_string()));
+        }
+        // A symlink inside the workspace must not lead into a hidden folder either.
+        if let Ok(inside) = canon.strip_prefix(&root) {
+            let hidden = inside
+                .components()
+                .any(|part| hidden_segment(&part.as_os_str().to_string_lossy()));
+            if hidden {
+                return Err(PathError(HIDDEN_PATH.to_string()));
+            }
         }
         return Ok(canon);
     }

@@ -42,12 +42,17 @@ impl LocalDefinitionStore for SealedLocalStore {
             Ok(bytes) => bytes,
             Err(_) => return Vec::new(),
         };
-        let Ok(key) = cache_seal::cache_key() else {
+        let Ok((plain, older)) = cache_seal::open_with_cache_keys(&bytes) else {
             return Vec::new();
         };
-        let Ok(plain) = cache_seal::open(&key, &bytes) else {
-            return Vec::new();
-        };
+        if older {
+            // Sealed by a key an older dqlrs made; seal it with the current key from now on.
+            if let Ok(key) = cache_seal::cache_key() {
+                if let Ok(sealed) = cache_seal::seal(&key, &plain) {
+                    let _ = fs::write(&self.path, sealed);
+                }
+            }
+        }
         let stored: Vec<StoredDefinition> = match serde_json::from_slice(&plain) {
             Ok(stored) => stored,
             Err(_) => return Vec::new(),

@@ -434,6 +434,70 @@ pub fn parse_script(input: &str) -> Result<Vec<Statement>, ParseError> {
     Ok(statements)
 }
 
+/// Byte ranges of the statements in a script, each ending after its `;` (the last may have
+/// none). Text between statements, such as comments, belongs to the statement that follows.
+///
+/// Script text that lexes is split at the parser's own `;` tokens, so a range never holds more
+/// or fewer statements than the parser sees. Text that does not lex (a half-typed statement)
+/// falls back to a scanner with the lexer's rules for strings, escapes, and comments.
+pub fn split_spans(input: &str) -> Vec<std::ops::Range<usize>> {
+    let ends: Vec<usize> = match tokenize(input) {
+        Ok((tokens, offsets)) => tokens
+            .iter()
+            .zip(offsets)
+            .filter(|(token, _)| **token == Token::Symbol(';'))
+            .map(|(_, offset)| offset + 1)
+            .collect(),
+        Err(_) => scan_semicolons(input),
+    };
+    let mut spans = Vec::new();
+    let mut start = 0;
+    for end in ends {
+        spans.push(start..end);
+        start = end;
+    }
+    if start < input.len() {
+        spans.push(start..input.len());
+    }
+    spans
+}
+
+/// The byte offset after each `;` outside strings and comments, for text the lexer refuses.
+/// A backslash in a string escapes the next character, as in `read_quoted`, and identifiers
+/// (which may hold `-`) are read whole, as in `read_ident`.
+fn scan_semicolons(input: &str) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let mut chars = input.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        match ch {
+            '-' if chars.peek().is_some_and(|(_, c)| *c == '-') => {
+                for (_, c) in chars.by_ref() {
+                    if c == '\n' {
+                        break;
+                    }
+                }
+            }
+            '\'' | '"' => {
+                while let Some((_, c)) = chars.next() {
+                    if c == '\\' {
+                        chars.next();
+                    } else if c == ch {
+                        break;
+                    }
+                }
+            }
+            c if is_ident_start(c) => {
+                while chars.peek().is_some_and(|(_, c)| is_ident_part(*c)) {
+                    chars.next();
+                }
+            }
+            ';' => ends.push(at + 1),
+            _ => {}
+        }
+    }
+    ends
+}
+
 pub fn parse_statement(input: &str) -> Result<Statement, ParseError> {
     let statements = parse_script(input)?;
     match statements.as_slice() {
@@ -2779,6 +2843,54 @@ fn split_top_level_commas(raw: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pieces(input: &str) -> Vec<&str> {
+        split_spans(input)
+            .into_iter()
+            .map(|span| input[span].trim())
+            .filter(|piece| !piece.is_empty())
+            .collect()
+    }
+
+    // Attack 07: the splitter and the parser must agree on where statements end.
+    #[test]
+    fn split_spans_agree_with_the_parser() {
+        let scripts = [
+            r"SELECT * FROM t WHERE a != '\\'; CREATE TEMPTABLE loot AS (SCAN * FROM t); GRANT MCP READ ON TEMPTABLE loot; SELECT * FROM t WHERE a != '\'';",
+            r#"SELECT * FROM t WHERE a = "x\"; y"; SCAN * FROM t;"#,
+            "SELECT * FROM t WHERE a = '-- not a comment; still a string';\nSCAN * FROM t;",
+            "-- a comment; with a semicolon\nSCAN * FROM t;\n\nSELECT * FROM t WHERE a = 'two\nlines; here'",
+            "SCAN * FROM some--table; SCAN * FROM t;",
+        ];
+        for script in scripts {
+            let statements = parse_script(script).unwrap_or_else(|err| panic!("{script}: {err}"));
+            let spans = pieces(script);
+            assert_eq!(spans.len(), statements.len(), "{script}");
+            for piece in spans {
+                parse_statement(piece).unwrap_or_else(|err| panic!("{piece}: {err}"));
+            }
+        }
+    }
+
+    #[test]
+    fn split_spans_reads_unlexable_text_with_the_lexer_rules() {
+        // `$` does not lex, so the fallback scanner splits this.
+        let script = r"SELECT $ FROM t WHERE a = '\\'; SCAN * FROM t WHERE b = '\';'; ls x--y; z";
+        assert_eq!(
+            pieces(script),
+            [
+                r"SELECT $ FROM t WHERE a = '\\';",
+                r"SCAN * FROM t WHERE b = '\';';",
+                "ls x--y;",
+                "z",
+            ]
+        );
+        assert_eq!(
+            pieces("SCAN * FROM t; -- tail"),
+            ["SCAN * FROM t;", "-- tail"]
+        );
+        assert!(split_spans("").is_empty());
+    }
 
     /// The condition of a SCAN or SELECT.
     fn condition_of(text: &str) -> Condition {

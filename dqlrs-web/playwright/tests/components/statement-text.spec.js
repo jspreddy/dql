@@ -84,3 +84,29 @@ test("classifies reads and writes and totals run counts", async ({ page }) => {
   expect(result.summary).toBe("3 queries · one read · one write · 2 ok · 1 failed");
   expect(result.saveInString).toBe(false);
 });
+
+// Attack 07: the browser splits and reads strings as the parser does. A backslash escapes the
+// next character, so '\\' is a closed string and '\'' is one quote.
+test("splits statements and reads strings as the parser does", async ({ page }) => {
+  const seen = await page.evaluate(async () => {
+    const { statementSpans } = await import("/dql-tokens.js");
+    const { isSaveStatement } = await import("/statement-text.js");
+    const pieces = (text) => statementSpans(text).map(({ from, to }) => text.slice(from, to));
+    return {
+      smuggled: pieces(String.raw`SELECT * FROM t WHERE a != '\\'; GRANT MCP READ ON TEMPTABLE loot; SELECT * FROM t WHERE a != '\'';`),
+      dashes: pieces("SCAN * FROM some--table; SCAN * FROM t;"),
+      saveAfterEscape: isSaveStatement(String.raw`SCAN * FROM t WHERE a = '\\' SAVE 'out.json';`),
+      saveInString: isSaveStatement(String.raw`SCAN * FROM t WHERE a = '\' save x';`),
+    };
+  });
+  expect(seen).toEqual({
+    smuggled: [
+      String.raw`SELECT * FROM t WHERE a != '\\';`,
+      "GRANT MCP READ ON TEMPTABLE loot;",
+      String.raw`SELECT * FROM t WHERE a != '\'';`,
+    ],
+    dashes: ["SCAN * FROM some--table;", "SCAN * FROM t;"],
+    saveAfterEscape: true,
+    saveInString: false,
+  });
+});

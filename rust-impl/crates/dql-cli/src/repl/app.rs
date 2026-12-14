@@ -72,7 +72,7 @@ pub fn run_repl(session: &mut Session) -> eyre::Result<()> {
     }
     session.history.try_to_write_history();
     if let Some((editor, path)) = take_history_edit_request() {
-        let status = std::process::Command::new(&editor)
+        let status = crate::process_guard::command(&editor)
             .arg(&path)
             .status()
             .wrap_err_with(|| format!("Failed to open history with {editor:?}"))?;

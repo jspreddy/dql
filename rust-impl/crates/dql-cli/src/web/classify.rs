@@ -43,9 +43,18 @@ pub struct ValueHit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpaqueHit {
+    pub attribute: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Classification {
     pub attributes: Vec<NameHit>,
     pub values: Vec<ValueHit>,
+    /// Attributes whose values the checks cannot read well: `binary`, or `opaque` (long strings
+    /// that look like keys or encoded data). The person should look at these by eye.
+    pub opaque: Vec<OpaqueHit>,
     pub scanned: usize,
     pub total: usize,
 }
@@ -53,29 +62,52 @@ pub struct Classification {
 pub fn classify(rows: &[Item], total: usize) -> Classification {
     let scanned = rows.len().min(SCAN_CAP);
     let rows = &rows[..scanned];
-    let mut attributes = Vec::new();
-    let mut seen_names = BTreeSet::new();
-    let mut values = Vec::new();
-    let mut seen_values = BTreeSet::new();
+    let mut found = Found::default();
     for row in rows {
-        walk(
-            row,
-            "",
-            &mut attributes,
-            &mut seen_names,
-            &mut values,
-            &mut seen_values,
-        );
+        walk(row, "", &mut found);
     }
     Classification {
-        attributes,
-        values,
+        attributes: found.attributes,
+        values: found.values,
+        opaque: found
+            .opaque
+            .into_iter()
+            .map(|(attribute, kind)| OpaqueHit {
+                attribute,
+                kind: kind.to_string(),
+            })
+            .collect(),
         scanned,
         total,
     }
 }
 
+#[derive(Default)]
+struct Found {
+    attributes: Vec<NameHit>,
+    seen_names: BTreeSet<(String, String)>,
+    values: Vec<ValueHit>,
+    seen_values: BTreeSet<(String, String, String)>,
+    opaque: std::collections::BTreeMap<String, &'static str>,
+}
+
 pub fn line(found: &Classification) -> String {
+    let mut text = findings_line(found);
+    if !found.opaque.is_empty() {
+        text.push_str(". Check by eye, the checks cannot read these well: ");
+        text.push_str(
+            &found
+                .opaque
+                .iter()
+                .map(|hit| format!("{} ({})", hit.attribute, hit.kind))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+    text
+}
+
+fn findings_line(found: &Classification) -> String {
     if found.attributes.is_empty() && found.values.is_empty() {
         return if found.total > found.scanned {
             format!(
@@ -126,6 +158,10 @@ pub fn to_json(found: &Classification) -> Json {
             "classifier": hit.classifier,
             "value": hit.value,
         })).collect::<Vec<_>>(),
+        "opaque": found.opaque.iter().map(|hit| json!({
+            "attribute": hit.attribute,
+            "kind": hit.kind,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -142,62 +178,109 @@ fn value_phrase(hits: &[ValueHit]) -> String {
     parts.join(", ")
 }
 
-fn walk(
-    row: &Item,
-    prefix: &str,
-    attributes: &mut Vec<NameHit>,
-    seen_names: &mut BTreeSet<(String, String)>,
-    values: &mut Vec<ValueHit>,
-    seen_values: &mut BTreeSet<(String, String, String)>,
-) {
+fn walk(row: &Item, prefix: &str, found: &mut Found) {
     for (key, value) in row {
         let path = if prefix.is_empty() {
             key.clone()
         } else {
             format!("{prefix}.{key}")
         };
-        note_name(&path, key, attributes, seen_names);
-        walk_value(&path, value, attributes, seen_names, values, seen_values);
+        note_name(&path, key, &mut found.attributes, &mut found.seen_names);
+        walk_value(&path, value, found);
     }
 }
 
-fn walk_value(
-    path: &str,
-    value: &Value,
-    attributes: &mut Vec<NameHit>,
-    seen_names: &mut BTreeSet<(String, String)>,
-    values: &mut Vec<ValueHit>,
-    seen_values: &mut BTreeSet<(String, String, String)>,
-) {
+fn walk_value(path: &str, value: &Value, found: &mut Found) {
     match value {
-        Value::Null | Value::Binary(_) | Value::Timestamp(_) | Value::Interval(_) => {}
+        Value::Null | Value::Timestamp(_) | Value::Interval(_) => {}
+        // Binary values are read as text and, when they look like it, as base64 text (attack 09).
+        Value::Binary(bytes) => {
+            found.opaque.insert(path.to_string(), "binary");
+            let text = String::from_utf8_lossy(bytes);
+            note_values(path, &text, &mut found.values, &mut found.seen_values);
+            if let Some(decoded) = base64_text(&text) {
+                note_values(path, &decoded, &mut found.values, &mut found.seen_values);
+            }
+        }
         Value::Bool(flag) => note_values(
             path,
             if *flag { "true" } else { "false" },
-            values,
-            seen_values,
+            &mut found.values,
+            &mut found.seen_values,
         ),
-        Value::Number(text) | Value::String(text) => note_values(path, text, values, seen_values),
+        Value::Number(text) => note_values(path, text, &mut found.values, &mut found.seen_values),
+        Value::String(text) => {
+            note_values(path, text, &mut found.values, &mut found.seen_values);
+            if let Some(decoded) = base64_text(text) {
+                note_values(path, &decoded, &mut found.values, &mut found.seen_values);
+            }
+            if looks_opaque(text) {
+                found.opaque.entry(path.to_string()).or_insert("opaque");
+            }
+        }
         Value::List(items) | Value::Set(items) => {
             for item in items {
-                walk_value(path, item, attributes, seen_names, values, seen_values);
+                walk_value(path, item, found);
             }
         }
         Value::Map(map) => {
             for (key, child) in map {
                 let child_path = format!("{path}.{key}");
-                note_name(&child_path, key, attributes, seen_names);
-                walk_value(
+                note_name(
                     &child_path,
-                    child,
-                    attributes,
-                    seen_names,
-                    values,
-                    seen_values,
+                    key,
+                    &mut found.attributes,
+                    &mut found.seen_names,
                 );
+                walk_value(&child_path, child, found);
             }
         }
     }
+}
+
+/// A long string with no spaces made of key-like characters, mixing letters and digits: an API
+/// key, a token, or encoded data the value checks cannot read.
+fn looks_opaque(text: &str) -> bool {
+    text.len() >= 32
+        && text
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '=' | '_' | '-' | '.'))
+        && text.chars().any(|ch| ch.is_ascii_digit())
+        && text.chars().any(|ch| ch.is_ascii_alphabetic())
+}
+
+/// The text inside standard or URL-safe base64, when `text` is base64 of mostly printable
+/// UTF-8. Short strings are skipped: too many words are valid base64.
+fn base64_text(text: &str) -> Option<String> {
+    let trimmed = text.trim().trim_end_matches('=');
+    if trimmed.len() < 16 {
+        return None;
+    }
+    let mut bits: u32 = 0;
+    let mut count = 0;
+    let mut out = Vec::with_capacity(trimmed.len() * 3 / 4);
+    for ch in trimmed.bytes() {
+        let value = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        bits = (bits << 6) | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push(((bits >> count) & 0xff) as u8);
+        }
+    }
+    let decoded = String::from_utf8(out).ok()?;
+    let printable = decoded
+        .chars()
+        .filter(|ch| !ch.is_control() || ch.is_whitespace())
+        .count();
+    (printable * 10 >= decoded.chars().count() * 9).then_some(decoded)
 }
 
 fn note_name(
@@ -601,6 +684,49 @@ mod tests {
             .any(|hit| hit.classifier == "phone" && hit.value == "14155550134"));
     }
 
+    // Attack 09: secrets in binary or encoded values used to pass unread.
+    #[test]
+    fn binary_and_encoded_values_are_read() {
+        let mut binary = Item::new();
+        binary.insert(
+            "payload".to_string(),
+            Value::Binary(br#"{"email":"hidden@example.com"}"#.to_vec()),
+        );
+        let found = classify(&[binary], 1);
+        assert!(found
+            .values
+            .iter()
+            .any(|hit| hit.classifier == "email" && hit.value.contains("hidden@example.com")));
+        assert_eq!(
+            found.opaque,
+            [OpaqueHit {
+                attribute: "payload".to_string(),
+                kind: "binary".to_string()
+            }]
+        );
+        assert!(
+            line(&found).contains("payload (binary)"),
+            "{}",
+            line(&found)
+        );
+
+        // base64 of the same text, in a string attribute with a plain name.
+        let encoded = row(&[("notes", "eyJlbWFpbCI6ImhpZGRlbkBleGFtcGxlLmNvbSJ9")]);
+        let found = classify(&[encoded], 1);
+        assert!(found.values.iter().any(|hit| hit.classifier == "email"));
+        assert!(found.opaque.iter().any(|hit| hit.attribute == "notes"));
+
+        // A long key-like string is flagged for a look; ordinary words are not decoded.
+        let key = row(&[
+            ("data", "k9Xq2Lr7Vb4Np8Ts1Wy6Zc3Hm5Jd0FgQ4"),
+            ("title", "Administrator"),
+        ]);
+        let found = classify(&[key], 1);
+        assert_eq!(found.opaque.len(), 1);
+        assert_eq!(found.opaque[0].attribute, "data");
+        assert_eq!(base64_text("Administrator"), None);
+    }
+
     #[test]
     fn a_clean_table_names_the_rows_scanned() {
         let found = classify(&[row(&[("order_id", "100")])], 1);
@@ -613,6 +739,7 @@ mod tests {
         let wide = Classification {
             attributes: Vec::new(),
             values: Vec::new(),
+            opaque: Vec::new(),
             scanned: 1000,
             total: 8000,
         };

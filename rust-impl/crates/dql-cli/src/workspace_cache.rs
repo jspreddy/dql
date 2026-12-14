@@ -56,6 +56,36 @@ pub fn ensure_connection_dir(workspace: &Path, connection_key: &str) -> io::Resu
     Ok(dir)
 }
 
+/// Remove the connection folder when it holds nothing but empty folders, and the cache root when
+/// all that is left in it is its `.gitignore`. Files are never removed, except that
+/// `.gitignore`. Used when a failed unlock leaves the folders `attach` created unused.
+pub fn remove_if_empty(workspace: &Path, connection_key: &str) {
+    let dir = connection_dir(workspace, connection_key);
+    remove_empty_dirs(&dir);
+    let root = root(workspace);
+    let only_ignore = fs::read_dir(&root).is_ok_and(|entries| {
+        let names: Vec<_> = entries.flatten().map(|entry| entry.file_name()).collect();
+        names.len() == 1 && names[0] == ".gitignore"
+    });
+    if only_ignore {
+        let _ = fs::remove_file(root.join(".gitignore"));
+        let _ = fs::remove_dir(&root);
+    }
+}
+
+/// Remove `dir` and the folders under it, deepest first, only where they are empty.
+fn remove_empty_dirs(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_empty_dirs(&entry.path());
+        }
+    }
+    let _ = fs::remove_dir(dir);
+}
+
 fn sha256_hex(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
@@ -66,6 +96,28 @@ fn sha256_hex(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_folders_left_by_a_failed_unlock_are_removed() {
+        let workspace = tempfile::tempdir().unwrap();
+        let dir = ensure_connection_dir(workspace.path(), "aws|us-west-1|a").unwrap();
+        fs::create_dir_all(dir.join("endpoint").join("definitions")).unwrap();
+        remove_if_empty(workspace.path(), "aws|us-west-1|a");
+        assert!(!root(workspace.path()).exists());
+    }
+
+    #[test]
+    fn cached_files_are_never_removed() {
+        let workspace = tempfile::tempdir().unwrap();
+        let other = ensure_connection_dir(workspace.path(), "aws|us-west-1|b").unwrap();
+        fs::write(other.join("list.json"), b"sealed").unwrap();
+        let dir = ensure_connection_dir(workspace.path(), "aws|us-west-1|a").unwrap();
+        fs::write(dir.join("local-tables.seal"), b"sealed").unwrap();
+        remove_if_empty(workspace.path(), "aws|us-west-1|a");
+        assert!(dir.join("local-tables.seal").is_file());
+        assert!(other.join("list.json").is_file());
+        assert!(root(workspace.path()).join(".gitignore").is_file());
+    }
 
     #[test]
     fn each_connection_gets_its_own_folder_under_the_workspace() {

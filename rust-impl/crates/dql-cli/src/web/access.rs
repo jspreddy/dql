@@ -37,6 +37,8 @@ struct Request {
     /// A grant has been accepted and `GRANT` has not finished or failed yet.
     /// Deny and a second grant wait until that settles.
     granting: bool,
+    /// Why dqlrs refused the request itself, such as a result over the row cap.
+    reason: Option<String>,
 }
 
 struct Inner {
@@ -93,6 +95,7 @@ impl Store {
                 phase: Phase::Open,
                 owns_table: false,
                 granting: false,
+                reason: None,
             },
         );
         self.changed.notify_all();
@@ -256,6 +259,35 @@ impl Store {
         Ok(table)
     }
 
+    /// Deny a request for the person, with a reason the agent sees. Returns the temp table to
+    /// drop, as `deny` does.
+    pub fn refuse(&self, id: &str, reason: &str) -> Result<Option<String>, String> {
+        let table = self.deny(id)?;
+        if let Some(request) = self.lock().requests.get_mut(id) {
+            request.reason = Some(reason.to_string());
+        }
+        Ok(table)
+    }
+
+    /// The agent whose request a granted table came from. `None` for a table granted any other
+    /// way, such as `GRANT MCP READ` in a script, which every MCP client may read.
+    pub fn owner(&self, table: &str) -> Option<String> {
+        let inner = self.lock();
+        inner
+            .requests
+            .values()
+            .find(|request| matches!(&request.phase, Phase::Granted { table: granted } if granted == table))
+            .map(|request| request.agent.clone())
+    }
+
+    /// Whether request `id` was opened by `agent`. Another client's request reads as unknown.
+    pub fn opened_by(&self, id: &str, agent: &str) -> bool {
+        self.lock()
+            .requests
+            .get(id)
+            .is_some_and(|request| request.agent == agent)
+    }
+
     pub fn request_for_table(&self, table: &str) -> Option<String> {
         let inner = self.lock();
         inner.requests.iter().find_map(|(id, request)| {
@@ -333,10 +365,17 @@ fn answer(request: &Request) -> Value {
             "status": "granted",
             "table": table,
         }),
-        Phase::Denied => json!({
-            "request": request.id,
-            "status": "denied",
-        }),
+        Phase::Denied => match &request.reason {
+            Some(reason) => json!({
+                "request": request.id,
+                "status": "denied",
+                "reason": reason,
+            }),
+            None => json!({
+                "request": request.id,
+                "status": "denied",
+            }),
+        },
         Phase::Open | Phase::Ran { .. } => json!({
             "request": request.id,
             "status": "pending",

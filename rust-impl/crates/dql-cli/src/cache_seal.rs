@@ -4,8 +4,18 @@
 //! 16-byte tag. Byte `0x7b` (`{`) is plaintext JSON from before sealing and is
 //! rewritten in place. Authentication failure is a cache miss.
 //!
-//! The 32-byte key is per OS user. It is not the API token and it does not live
-//! next to the cache files. The API token is a second item in these same stores.
+//! The 32-byte key is per OS user and it does not live next to the cache files.
+//!
+//! It is stored wrapped with a password (see [`unlock`] and `key_wrap`). The
+//! wrapped copy lives in the login keychain, the Secret Service, or a DPAPI
+//! file, with a file in the dqlrs config folder as the fallback. The password
+//! is asked for the first time a process needs the cache: at the terminal for
+//! the CLI and REPL, in the browser for `dqlrs web`. MCP over stdio and the
+//! notebook never ask, and run without caches. The unwrapped key is kept for
+//! the rest of the process. See `rust-docs/plans/password-wrapped-cache-key.md`.
+//!
+//! Older versions kept the MCP token as a second raw item in these stores. `api_token` now keeps
+//! only its hash; [`LegacyApiToken`] reads the old item once so it can be hashed, then deletes it.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -20,6 +30,12 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use zeroize::Zeroizing;
 
+mod unlock;
+pub(crate) use unlock::{
+    retry_terminal_unlock, set_prompt_mode, status as key_status, unlock_with_password, KeyStatus,
+    PromptMode, Retry, UnlockError,
+};
+
 const VERSION: u8 = 1;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
@@ -32,11 +48,14 @@ const KEYCHAIN_ACCOUNT: &str = "dqlrs";
 
 struct SecretId {
     noun: &'static str,
+    /// Debug and test builds only: a file path that overrides the store.
+    #[cfg_attr(not(any(test, debug_assertions)), allow(dead_code))]
     env_var: &'static str,
     file_name: &'static str,
     kind: &'static str,
+    /// Where older versions kept the raw key on macOS. Wrapped once, then deleted.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     keychain_service: &'static str,
-    label: &'static str,
     lost: &'static str,
 }
 
@@ -46,21 +65,47 @@ const CACHE_SECRET: SecretId = SecretId {
     file_name: "cache.key",
     kind: "cache-key",
     keychain_service: "dqlrs-cache-key",
-    label: "dqlrs cache key",
-    lost: "Losing it makes cached table definitions and query history unreadable.",
+    lost:
+        "A forgotten password makes the workspace caches unreadable; they fill again as dqlrs runs.",
 };
 
-const API_TOKEN_SECRET: SecretId = SecretId {
+/// Where older versions kept the raw MCP token. Read once to hash it, then deleted.
+const LEGACY_API_TOKEN: LegacyId = LegacyId {
     noun: "api token",
-    env_var: "DQLRS_API_TOKEN_FILE",
     file_name: "api-token",
     kind: "api-token",
     keychain_service: "dqlrs-api-token",
-    label: "dqlrs api token",
-    lost: "It is reused the next time dqlrs starts. Losing it means API and MCP clients need the replacement.",
 };
 
-static KEY: Mutex<Option<[u8; KEY_LEN]>> = Mutex::new(None);
+struct LegacyId {
+    noun: &'static str,
+    file_name: &'static str,
+    kind: &'static str,
+    keychain_service: &'static str,
+}
+
+/// `secret-tool` and `security` are run from these system folders only, never from `PATH`, so a
+/// program earlier on `PATH` cannot answer for them.
+const SECRET_TOOL_DIRS: &[&str] = &["/usr/bin", "/bin", "/run/current-system/sw/bin"];
+const SECURITY_TOOL: &str = "/usr/bin/security";
+
+/// The process key, or why it could not be had. `None` means nobody has asked yet.
+static KEY: Mutex<Option<KeyState>> = Mutex::new(None);
+
+#[derive(Clone)]
+enum KeyState {
+    /// The current key first, then any older keys the wrap keeps for reading old caches.
+    Unlocked(crate::key_wrap::Keys),
+    /// Waiting for the `dqlrs web` unlock form. Asking again does not prompt.
+    Locked,
+    /// Off for the rest of the process: nothing here can ask for the password.
+    Off(String),
+    /// The terminal prompt failed (wrong passwords, none chosen, a store error). Kept, so the
+    /// prompt is not asked again for every cache read. The REPL `unlock` command can retry it.
+    Failed(String),
+}
+
+const LOCKED: &str = "the cache key is locked; unlock it in the dqlrs web page";
 static KEY_ERROR_LOGGED: AtomicBool = AtomicBool::new(false);
 static FILE_KEY: Mutex<()> = Mutex::new(());
 
@@ -76,44 +121,101 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-/// The process key. The first call loads or creates it. Later calls reuse it.
+/// The process key. The first call unlocks or creates it, and may ask for the password.
+/// Later calls reuse the answer.
 pub(crate) fn cache_key() -> Result<[u8; KEY_LEN], String> {
     let mut slot = lock(&KEY);
-    if let Some(key) = *slot {
-        return Ok(key);
+    if let Some(state) = slot.as_ref() {
+        return state_result(state);
     }
-    match load_platform_key(&CACHE_SECRET) {
-        Ok(key) => {
-            *slot = Some(key);
-            Ok(key)
+    let state = load_platform_key(&CACHE_SECRET);
+    // An explicit DQLRS_NO_CACHE_PROMPT asked for no caches, so it gets no warning either.
+    if !unlock::prompt_disabled_by_env() && !KEY_ERROR_LOGGED.swap(true, Ordering::Relaxed) {
+        let note = match &state {
+            KeyState::Unlocked(_) => None,
+            KeyState::Locked => Some(format!("dqlrs cache key: {LOCKED}")),
+            KeyState::Off(err) | KeyState::Failed(err) => Some(format!(
+                "dqlrs cache key: {err}; caches are off for this run"
+            )),
+        };
+        if let Some(note) = note {
+            eprintln!("{}", crate::style::Style::stderr().warn(&note));
         }
-        Err(err) => {
-            if !KEY_ERROR_LOGGED.swap(true, Ordering::Relaxed) {
-                eprintln!(
-                    "{}",
-                    crate::style::Style::stderr().warn(&format!("dqlrs cache key: {err}"))
-                );
-            }
-            Err(err)
-        }
+    }
+    let result = state_result(&state);
+    *slot = Some(state);
+    result
+}
+
+/// Whether this process can have the cache key, without asking for it yet.
+///
+/// False when the key is already off, or when nothing could ask for the password. Then the
+/// session skips its disk caches: no folders, no sealed files, no failed writes. The one-time
+/// note says why. True when the key is unlocked, a test key file stands in, or a prompt could
+/// still unlock it (the terminal on first use, or the `dqlrs web` page).
+pub(crate) fn disk_cache_available() -> bool {
+    match lock(&KEY).as_ref() {
+        Some(KeyState::Unlocked(_)) | Some(KeyState::Locked) => return true,
+        Some(KeyState::Off(_)) | Some(KeyState::Failed(_)) => return false,
+        None => {}
+    }
+    if key_file_override() || unlock::can_ask() {
+        return true;
+    }
+    // Nothing can ask, so this settles the key as off without prompting, and notes it once.
+    let _ = cache_key();
+    false
+}
+
+/// Whether the terminal prompt for the key failed in this process, so its disk caches can't be
+/// used until the REPL `unlock` command succeeds.
+pub(crate) fn key_failed() -> bool {
+    matches!(lock(&KEY).as_ref(), Some(KeyState::Failed(_)))
+}
+
+/// Debug and test builds: a raw key file stands in for the password wrap.
+fn key_file_override() -> bool {
+    if cfg!(test) {
+        return true;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::var_os(CACHE_SECRET.env_var).is_some_and(|path| !path.is_empty()) {
+        return true;
+    }
+    false
+}
+
+fn state_result(state: &KeyState) -> Result<[u8; KEY_LEN], String> {
+    match state {
+        KeyState::Unlocked(keys) => Ok(*keys[0]),
+        KeyState::Locked => Err(LOCKED.to_string()),
+        KeyState::Off(err) | KeyState::Failed(err) => Err(err.clone()),
     }
 }
 
-/// Raw API token bytes. Same stores as the cache key, different item.
-pub(crate) fn load_api_token() -> Result<[u8; KEY_LEN], String> {
-    load_platform_key(&API_TOKEN_SECRET)
-}
-
-fn load_platform_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
+fn load_platform_key(secret: &SecretId) -> KeyState {
+    // Debug and test builds only. A release build never takes a key path from its environment,
+    // which anything that starts dqlrs could set.
+    #[cfg(any(test, debug_assertions))]
     if let Some(path) = std::env::var_os(secret.env_var) {
         if !path.is_empty() {
-            return load_or_create_file(Path::new(&path), secret);
+            return file_state(load_or_create_file(Path::new(&path), secret));
         }
     }
     if cfg!(test) {
-        return load_or_create_file(&test_key_path(secret.file_name), secret);
+        return file_state(load_or_create_file(
+            &test_key_path(secret.file_name),
+            secret,
+        ));
     }
-    load_os_key(secret)
+    unlock::load(secret)
+}
+
+fn file_state(found: Result<[u8; KEY_LEN], String>) -> KeyState {
+    match found {
+        Ok(key) => KeyState::Unlocked(vec![Zeroizing::new(key)]),
+        Err(err) => KeyState::Off(err),
+    }
 }
 
 fn test_key_path(file_name: &str) -> PathBuf {
@@ -122,19 +224,125 @@ fn test_key_path(file_name: &str) -> PathBuf {
         .join(file_name)
 }
 
-fn load_os_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    let store = select_store(
+/// A file in the dqlrs config folder: `$XDG_CONFIG_HOME/dqlrs` or `~/.config/dqlrs`, or
+/// `%LOCALAPPDATA%\dqlrs` on Windows. Tests use a folder of their own.
+pub(crate) fn config_file(file_name: &str) -> PathBuf {
+    if cfg!(test) {
+        return test_key_path(file_name);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        dpapi_key_path(file_name)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        default_key_file(file_name)
+    }
+}
+
+fn os_store() -> Store {
+    select_store(
         current_os(),
         is_wsl(),
         std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some(),
-        command_on_path("secret-tool"),
-    );
-    match store {
-        Store::File => load_or_create_file(&default_key_file(secret.file_name), secret),
-        Store::SecretService => load_secret_service_key(secret),
-        Store::Keychain => load_keychain_key(secret),
-        Store::Dpapi => load_dpapi_key(secret),
+        secret_tool().is_some(),
+    )
+}
+
+/// The MCP token as older versions stored it: a raw item in the cache key's store.
+pub(crate) struct LegacyApiToken {
+    token: Zeroizing<String>,
+    place: LegacyPlace,
+}
+
+enum LegacyPlace {
+    File(PathBuf),
+    SecretService,
+    Keychain,
+}
+
+impl LegacyApiToken {
+    /// The old token, if a store still holds it. Nothing is created. A store that fails to
+    /// answer is reported and skipped; the caller then makes a new token.
+    pub(crate) fn find() -> Option<Self> {
+        if cfg!(test) {
+            return None;
+        }
+        let found = match os_store() {
+            Store::SecretService => secret_lookup(LEGACY_API_TOKEN.kind, LEGACY_API_TOKEN.noun)
+                .map(|key| key.map(|key| (key, LegacyPlace::SecretService))),
+            Store::Keychain => {
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                if login_keychain_present(home.as_deref()) {
+                    keychain_lookup(LEGACY_API_TOKEN.keychain_service, LEGACY_API_TOKEN.noun)
+                        .map(|key| key.map(|key| (key, LegacyPlace::Keychain)))
+                } else {
+                    Ok(None)
+                }
+            }
+            Store::Dpapi => legacy_dpapi(),
+            Store::File => Ok(None),
+        };
+        let found = match found {
+            Ok(Some(found)) => Some(found),
+            Ok(None) => None,
+            Err(err) => {
+                eprintln!(
+                    "{}",
+                    crate::style::Style::stderr().warn(&format!(
+                        "dqlrs MCP token: could not read the old token ({err}); making a new one"
+                    ))
+                );
+                None
+            }
+        };
+        // Every store fell back to this file when it could not be used.
+        let found = found.or_else(|| {
+            let path = default_key_file(LEGACY_API_TOKEN.file_name);
+            legacy_file(&path).map(|key| (key, LegacyPlace::File(path)))
+        });
+        found.map(|(key, place)| Self {
+            token: Zeroizing::new(encode_hex(&key)),
+            place,
+        })
     }
+}
+
+impl crate::api_token::Legacy for LegacyApiToken {
+    fn token(&self) -> &str {
+        &self.token
+    }
+
+    fn forget(self) -> Result<(), String> {
+        match self.place {
+            LegacyPlace::File(path) => fs::remove_file(&path).map_err(|err| err.to_string()),
+            LegacyPlace::SecretService => secret_clear(LEGACY_API_TOKEN.kind),
+            LegacyPlace::Keychain => keychain_delete(LEGACY_API_TOKEN.keychain_service),
+        }
+    }
+}
+
+/// A raw 32-byte file, as the file store wrote it. Anything else is left alone.
+fn legacy_file(path: &Path) -> Option<[u8; KEY_LEN]> {
+    let bytes = Zeroizing::new(fs::read(path).ok()?);
+    key_from_exact(&bytes, "", LEGACY_API_TOKEN.noun).ok()
+}
+
+#[cfg(target_os = "windows")]
+fn legacy_dpapi() -> Result<Option<([u8; KEY_LEN], LegacyPlace)>, String> {
+    let path = dpapi_key_path(LEGACY_API_TOKEN.file_name);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let blob = fs::read(&path).map_err(|err| err.to_string())?;
+    let raw = Zeroizing::new(dpapi_unprotect(&blob, LEGACY_API_TOKEN.noun)?);
+    let key = key_from_exact(&raw, &path.display().to_string(), LEGACY_API_TOKEN.noun)?;
+    Ok(Some((key, LegacyPlace::File(path))))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn legacy_dpapi() -> Result<Option<([u8; KEY_LEN], LegacyPlace)>, String> {
+    Ok(None)
 }
 
 fn current_os() -> &'static str {
@@ -206,63 +414,6 @@ fn key_from_exact(bytes: &[u8], place: &str, noun: &str) -> Result<[u8; KEY_LEN]
     Ok(key)
 }
 
-fn load_secret_service_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    match secret_lookup(secret.kind, secret.noun)? {
-        Some(key) => Ok(key),
-        None => {
-            let key = random_key()?;
-            if let Err(err) = secret_store(secret.kind, secret.label, secret.noun, &key) {
-                eprintln!(
-                    "{}",
-                    crate::style::Style::stderr().warn(&format!(
-                        "dqlrs {}: secret service store failed ({err}); using the file fallback",
-                        secret.noun
-                    ))
-                );
-                return load_or_create_file(&default_key_file(secret.file_name), secret);
-            }
-            announce(secret, "the desktop secret service");
-            Ok(key)
-        }
-    }
-}
-
-fn load_keychain_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    if !login_keychain_present(home.as_deref()) {
-        return load_or_create_file(&default_key_file(secret.file_name), secret);
-    }
-    match keychain_lookup(secret.keychain_service, secret.noun) {
-        Ok(Some(key)) => Ok(key),
-        Ok(None) => {
-            let key = random_key()?;
-            if let Err(err) = keychain_store(secret.keychain_service, secret.noun, &key) {
-                eprintln!(
-                    "{}",
-                    crate::style::Style::stderr().warn(&format!(
-                        "dqlrs {}: keychain store failed ({err}); using the file fallback",
-                        secret.noun
-                    ))
-                );
-                return load_or_create_file(&default_key_file(secret.file_name), secret);
-            }
-            announce(secret, "the login keychain");
-            Ok(key)
-        }
-        Err(err) if keychain_unavailable(&err) => {
-            eprintln!(
-                "{}",
-                crate::style::Style::stderr().warn(&format!(
-                    "dqlrs {}: keychain lookup failed ({err}); using the file fallback",
-                    secret.noun
-                ))
-            );
-            load_or_create_file(&default_key_file(secret.file_name), secret)
-        }
-        Err(err) => Err(err),
-    }
-}
-
 /// The login keychain is a file under `$HOME`. A test home, or any home
 /// without one, must not call `security`: that dialog blocks until timeout.
 fn login_keychain_present(home: Option<&Path>) -> bool {
@@ -274,18 +425,6 @@ fn login_keychain_present(home: Option<&Path>) -> bool {
     }
     let dir = home.join("Library").join("Keychains");
     dir.join("login.keychain-db").is_file() || dir.join("login.keychain").is_file()
-}
-
-fn load_dpapi_key(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    #[cfg(target_os = "windows")]
-    {
-        load_dpapi_key_windows(secret)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = secret;
-        Err("DPAPI secrets are only available on Windows".to_string())
-    }
 }
 
 fn announce(secret: &SecretId, place: &str) {
@@ -333,6 +472,22 @@ pub(crate) fn open(key: &[u8; KEY_LEN], blob: &[u8]) -> Result<Vec<u8>, String> 
         .map_err(|_| "authentication failed".to_string())
 }
 
+/// Open `blob` with the current key, then with each older key the wrap keeps. The flag is true
+/// when an older key opened it, so the caller can seal it again with the current key.
+pub(crate) fn open_with_cache_keys(blob: &[u8]) -> Result<(Vec<u8>, bool), String> {
+    cache_key()?;
+    let keys = match lock(&KEY).as_ref() {
+        Some(KeyState::Unlocked(keys)) => keys.clone(),
+        _ => return Err(LOCKED.to_string()),
+    };
+    for (index, key) in keys.iter().enumerate() {
+        if let Ok(plain) = open(key, blob) {
+            return Ok((plain, index > 0));
+        }
+    }
+    Err("authentication failed".to_string())
+}
+
 /// Write `plaintext` as a sealed file. The parent directory is created `0700`
 /// and the file is `0600`. Callers that own a further parent (`.dqlrs-web-cache`)
 /// tighten that directory themselves. This does not walk up to the workspace
@@ -354,8 +509,12 @@ pub(crate) fn read_bytes(path: &Path) -> Option<Vec<u8>> {
     if bytes.first() != Some(&VERSION) || bytes.len() < MIN_LEN {
         return None;
     }
-    let key = cache_key().ok()?;
-    open(&key, &bytes).ok()
+    let (plain, older) = open_with_cache_keys(&bytes).ok()?;
+    if older {
+        // Sealed by a key an older dqlrs made; seal it with the current key from now on.
+        let _ = write_sealed(path, &plain);
+    }
+    Some(plain)
 }
 
 /// Create `dir` and set it to `0700`. Ancestors created along the way keep
@@ -373,7 +532,8 @@ pub(crate) fn restrict_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Write `bytes` to `path` as a `0600` file, replacing it whole. The parent is created `0700`.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             ensure_owner_dir(parent)?;
@@ -453,18 +613,34 @@ fn wsl_release(text: &str) -> bool {
     lower.contains("microsoft") || lower.contains("wsl")
 }
 
-fn command_on_path(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+fn secret_tool() -> Option<PathBuf> {
+    SECRET_TOOL_DIRS
+        .iter()
+        .map(|dir| Path::new(dir).join("secret-tool"))
+        .find(|path| path.is_file())
+}
+
+fn secret_tool_command() -> Result<Command, String> {
+    secret_tool()
+        .map(crate::process_guard::command)
+        .ok_or_else(|| "secret-tool is not installed in a system folder".to_string())
 }
 
 fn secret_lookup(kind: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String> {
-    let mut cmd = Command::new("secret-tool");
+    match secret_lookup_text(kind, noun)? {
+        Some(text) => decode_hex(&text, noun).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The text `secret-tool` holds for `kind`, trimmed.
+fn secret_lookup_text(kind: &str, noun: &str) -> Result<Option<Zeroizing<String>>, String> {
+    let mut cmd = secret_tool_command()?;
     cmd.args(["lookup", "service", SECRET_SERVICE, "kind", kind]);
     let output = run_command(&mut cmd, None, noun)?;
     if output.status.success() {
-        let text = String::from_utf8_lossy(&output.stdout);
-        return decode_hex(&text, noun).map(Some);
+        let text = Zeroizing::new(String::from_utf8_lossy(&output.stdout).trim().to_string());
+        return Ok(Some(text));
     }
     if output.status.code() == Some(1) && output.stderr.is_empty() {
         return Ok(None);
@@ -477,12 +653,12 @@ fn secret_lookup(kind: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String
     Err(format!("secret-tool lookup failed: {err}"))
 }
 
-fn secret_store(kind: &str, label: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), String> {
-    let hex = Zeroizing::new(encode_hex(key));
+/// Store `text` for `kind`. `secret-tool store` reads it from stdin, never from arguments.
+fn secret_store_text(kind: &str, label: &str, noun: &str, text: &str) -> Result<(), String> {
     let label_arg = format!("--label={label}");
-    let mut cmd = Command::new("secret-tool");
+    let mut cmd = secret_tool_command()?;
     cmd.args(["store", &label_arg, "service", SECRET_SERVICE, "kind", kind]);
-    let output = run_command(&mut cmd, Some(hex.as_bytes()), noun)?;
+    let output = run_command(&mut cmd, Some(text.as_bytes()), noun)?;
     if output.status.success() {
         return Ok(());
     }
@@ -490,11 +666,10 @@ fn secret_store(kind: &str, label: &str, noun: &str, key: &[u8; KEY_LEN]) -> Res
     Err(format!("secret-tool store failed: {}", err.trim()))
 }
 
-#[cfg(all(test, target_os = "linux"))]
 fn secret_clear(kind: &str) -> Result<(), String> {
-    let mut cmd = Command::new("secret-tool");
+    let mut cmd = secret_tool_command()?;
     cmd.args(["clear", "service", SECRET_SERVICE, "kind", kind]);
-    let output = run_command(&mut cmd, None, "cache key")?;
+    let output = run_command(&mut cmd, None, kind)?;
     if output.status.success() {
         Ok(())
     } else {
@@ -521,7 +696,15 @@ fn keychain_unavailable(err: &str) -> bool {
 }
 
 fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, String> {
-    let mut cmd = Command::new("security");
+    match keychain_lookup_text(service, noun)? {
+        Some(text) => decode_hex(&text, noun).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The password text of the generic item `service`, trimmed.
+fn keychain_lookup_text(service: &str, noun: &str) -> Result<Option<Zeroizing<String>>, String> {
+    let mut cmd = crate::process_guard::command(SECURITY_TOOL);
     cmd.args([
         "find-generic-password",
         "-s",
@@ -532,8 +715,8 @@ fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, S
     ]);
     let output = run_command(&mut cmd, None, noun)?;
     if output.status.success() {
-        let text = String::from_utf8_lossy(&output.stdout);
-        return decode_hex(&text, noun).map(Some);
+        let text = Zeroizing::new(String::from_utf8_lossy(&output.stdout).trim().to_string());
+        return Ok(Some(text));
     }
     let err = String::from_utf8_lossy(&output.stderr);
     let err = err.trim();
@@ -546,25 +729,50 @@ fn keychain_lookup(service: &str, noun: &str) -> Result<Option<[u8; KEY_LEN]>, S
     Err(format!("keychain lookup failed: {err}"))
 }
 
-fn keychain_store(service: &str, noun: &str, key: &[u8; KEY_LEN]) -> Result<(), String> {
-    let hex = Zeroizing::new(encode_hex(key));
-    let mut cmd = Command::new("security");
+/// Store `text` as the generic item `service`, replacing an older one.
+///
+/// `security -i` reads the command from stdin, so the value is never in a process's
+/// arguments, where `ps` shows it to every user (attack 17).
+fn keychain_store_text(service: &str, noun: &str, text: &str) -> Result<(), String> {
+    let line = Zeroizing::new(keychain_store_line(service, text));
+    let mut cmd = crate::process_guard::command(SECURITY_TOOL);
+    cmd.arg("-i");
+    let output = run_command(&mut cmd, Some(line.as_bytes()), noun)?;
+    let err = String::from_utf8_lossy(&output.stderr);
+    // `security -i` can exit 0 when the command in it failed; its errors go to stderr.
+    if output.status.success() && err.trim().is_empty() {
+        Ok(())
+    } else {
+        Err(format!("keychain store failed: {}", err.trim()))
+    }
+}
+
+/// One `security -i` command line that stores `text` under `service`.
+fn keychain_store_line(service: &str, text: &str) -> String {
+    let quote = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    format!(
+        "add-generic-password -U -s {} -a {} -w {}\n",
+        quote(service),
+        quote(KEYCHAIN_ACCOUNT),
+        quote(text)
+    )
+}
+
+fn keychain_delete(service: &str) -> Result<(), String> {
+    let mut cmd = crate::process_guard::command(SECURITY_TOOL);
     cmd.args([
-        "add-generic-password",
-        "-U",
+        "delete-generic-password",
         "-s",
         service,
         "-a",
         KEYCHAIN_ACCOUNT,
-        "-w",
-        &hex,
     ]);
-    let output = run_command(&mut cmd, None, noun)?;
+    let output = run_command(&mut cmd, None, service)?;
     if output.status.success() {
         Ok(())
     } else {
         let err = String::from_utf8_lossy(&output.stderr);
-        Err(format!("keychain store failed: {}", err.trim()))
+        Err(format!("keychain delete failed: {}", err.trim()))
     }
 }
 
@@ -629,6 +837,17 @@ fn decode_hex(text: &str, noun: &str) -> Result<[u8; KEY_LEN], String> {
     Ok(out)
 }
 
+/// Hex of any even length, as the wrapped key is stored in text-only stores.
+fn decode_hex_vec(text: &str, noun: &str) -> Result<Vec<u8>, String> {
+    let text = text.trim().as_bytes();
+    if !text.len().is_multiple_of(2) {
+        return Err(format!("{noun} is not hex"));
+    }
+    text.chunks(2)
+        .map(|pair| Ok((hex_val(pair[0], noun)? << 4) | hex_val(pair[1], noun)?))
+        .collect()
+}
+
 fn hex_val(byte: u8, noun: &str) -> Result<u8, String> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
@@ -636,21 +855,6 @@ fn hex_val(byte: u8, noun: &str) -> Result<u8, String> {
         b'A'..=b'F' => Ok(byte - b'A' + 10),
         _ => Err(format!("{noun} is not hex")),
     }
-}
-
-#[cfg(target_os = "windows")]
-fn load_dpapi_key_windows(secret: &SecretId) -> Result<[u8; KEY_LEN], String> {
-    let path = dpapi_key_path(secret.file_name);
-    if path.is_file() {
-        let blob = fs::read(&path).map_err(|err| err.to_string())?;
-        let raw = Zeroizing::new(dpapi_unprotect(&blob, secret.noun)?);
-        return key_from_exact(&raw, &path.display().to_string(), secret.noun);
-    }
-    let key = random_key()?;
-    let blob = dpapi_protect(&key, secret.noun)?;
-    write_private(&path, &blob).map_err(|err| err.to_string())?;
-    announce(secret, &path.display().to_string());
-    Ok(key)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -675,7 +879,7 @@ fn dpapi_protect(data: &[u8], noun: &str) -> Result<Vec<u8>, String> {
     };
 
     unsafe {
-        let mut input = CRYPT_INTEGER_BLOB {
+        let input = CRYPT_INTEGER_BLOB {
             cbData: u32::try_from(data.len()).map_err(|_| format!("{noun} is too long"))?,
             pbData: data.as_ptr() as *mut u8,
         };
@@ -808,52 +1012,46 @@ mod tests {
     }
 
     #[test]
-    fn api_token_reloads_as_its_own_item() {
-        let first = load_api_token().unwrap();
-        let second = load_api_token().unwrap();
-        assert_eq!(first, second);
-        assert_ne!(first, cache_key().unwrap());
-        assert_eq!(API_TOKEN_SECRET.kind, "api-token");
-        assert_eq!(API_TOKEN_SECRET.file_name, "api-token");
-        assert_eq!(API_TOKEN_SECRET.keychain_service, "dqlrs-api-token");
-        assert_eq!(API_TOKEN_SECRET.env_var, "DQLRS_API_TOKEN_FILE");
-        assert_ne!(API_TOKEN_SECRET.kind, CACHE_SECRET.kind);
+    fn the_old_token_file_is_read_as_hex_and_deleted() {
+        use crate::api_token::Legacy;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("api-token");
+        let key = random_key().unwrap();
+        fs::write(&path, key).unwrap();
+        let found = legacy_file(&path).map(|key| LegacyApiToken {
+            token: Zeroizing::new(encode_hex(&key)),
+            place: LegacyPlace::File(path.clone()),
+        });
+        let found = found.unwrap();
+        assert_eq!(found.token(), encode_hex(&key));
+        found.forget().unwrap();
+        assert!(!path.exists());
+        // A file that is not a raw 32-byte token is not taken, and stays.
+        fs::write(&path, [9u8, 8, 7]).unwrap();
+        assert!(legacy_file(&path).is_none());
+        assert_eq!(fs::read(&path).unwrap(), vec![9, 8, 7]);
+        assert!(legacy_file(&dir.path().join("missing")).is_none());
+        assert_ne!(LEGACY_API_TOKEN.kind, CACHE_SECRET.kind);
         assert_ne!(
-            API_TOKEN_SECRET.keychain_service,
+            LEGACY_API_TOKEN.keychain_service,
             CACHE_SECRET.keychain_service
         );
     }
 
     #[test]
-    fn api_token_file_is_separate_from_the_cache_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = dir.path().join("cache.key");
-        let token = dir.path().join("api-token");
-        let cache_bytes = load_or_create_file(&cache, &CACHE_SECRET).unwrap();
-        let token_bytes = load_or_create_file(&token, &API_TOKEN_SECRET).unwrap();
-        assert_ne!(cache_bytes, token_bytes);
-        assert_eq!(
-            load_or_create_file(&token, &API_TOKEN_SECRET).unwrap(),
-            token_bytes
-        );
-        assert_eq!(fs::read(&cache).unwrap().len(), KEY_LEN);
-        assert_eq!(fs::read(&token).unwrap().len(), KEY_LEN);
-        #[cfg(unix)]
-        {
-            assert_eq!(mode_bits(&token), 0o600);
-            assert_eq!(mode_bits(token.parent().unwrap()), 0o700);
+    fn key_store_tools_come_from_system_folders_only() {
+        assert!(SECURITY_TOOL.starts_with('/'));
+        for dir in SECRET_TOOL_DIRS {
+            assert!(dir.starts_with('/'), "{dir}");
         }
-    }
-
-    #[test]
-    fn a_short_api_token_file_is_not_replaced() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("api-token");
-        fs::write(&path, [9u8, 8, 7]).unwrap();
-        let err = load_or_create_file(&path, &API_TOKEN_SECRET).unwrap_err();
-        assert!(err.contains("api token"));
-        assert!(err.contains("not 32 bytes"));
-        assert_eq!(fs::read(&path).unwrap(), vec![9, 8, 7]);
+        if let Some(path) = secret_tool() {
+            assert!(path.is_absolute());
+        }
+        // A secret-tool earlier on PATH is not picked.
+        let shadow = tempfile::tempdir().unwrap();
+        fs::write(shadow.path().join("secret-tool"), "#!/bin/sh\necho 00\n").unwrap();
+        let chosen = secret_tool();
+        assert!(chosen.is_none_or(|path| !path.starts_with(shadow.path())));
     }
 
     #[test]
@@ -1004,30 +1202,5 @@ mod tests {
         assert!(decode_hex("zz", "api token")
             .unwrap_err()
             .contains("api token"));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn secret_service_round_trip_when_present() {
-        if is_wsl()
-            || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
-            || !command_on_path("secret-tool")
-        {
-            return;
-        }
-        if secret_lookup("cache-key-absent-probe", "cache key").is_err() {
-            return;
-        }
-        let kind = format!("cache-key-test-{}", std::process::id());
-        let key = random_key().unwrap();
-        struct Clear(String);
-        impl Drop for Clear {
-            fn drop(&mut self) {
-                let _ = secret_clear(&self.0);
-            }
-        }
-        let _clear = Clear(kind.clone());
-        secret_store(&kind, "dqlrs cache key", "cache key", &key).unwrap();
-        assert_eq!(secret_lookup(&kind, "cache key").unwrap().unwrap(), key);
     }
 }

@@ -17,6 +17,7 @@ watch = ["dql-engine/cloudwatch"]
 
 [dependencies]
 aes-gcm = "0.10"
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 better-panic = "0.3.0"
 clap.workspace = true
 color-eyre = "0.6.5"
@@ -34,12 +35,16 @@ include_dir = "0.7"
 notify = "6.1"
 ratatui.workspace = true
 regex = "1.11"
+rpassword = "7.5"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10.9"
 shell-words.workspace = true
 strip-ansi-escapes = "0.2.1"
-zeroize = "1.9"
+zeroize = { version = "1.9", features = ["serde"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

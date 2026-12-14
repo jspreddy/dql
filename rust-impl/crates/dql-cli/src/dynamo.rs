@@ -221,7 +221,7 @@ fn scan_java() -> Vec<JavaProcess> {
     if !cfg!(unix) {
         return Vec::new();
     }
-    match Command::new("ps")
+    match crate::process_guard::system_command("ps")
         .args(["-ax", "-o", "pid=,command="])
         .output()
     {
@@ -269,7 +269,7 @@ fn host_port(ports: &str) -> Option<u16> {
 }
 
 fn scan_containers() -> Vec<Container> {
-    let output = Command::new("docker")
+    let output = crate::process_guard::command("docker")
         .args([
             "ps",
             "-a",
@@ -289,14 +289,14 @@ fn scan_containers() -> Vec<Container> {
 
 fn pid_alive(pid: u32) -> bool {
     if cfg!(unix) {
-        Command::new("kill")
+        crate::process_guard::system_command("kill")
             .args(["-0", &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
             .is_ok_and(|status| status.success())
     } else {
-        Command::new("tasklist")
+        crate::process_guard::command("tasklist")
             .args(["/FI", &format!("PID eq {pid}"), "/NH"])
             .output()
             .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
@@ -610,7 +610,7 @@ fn start_java(
         let log = log_path(port);
         let file =
             std::fs::File::create(&log).wrap_err_with(|| format!("create {}", log.display()))?;
-        let mut command = Command::new("java");
+        let mut command = crate::process_guard::command("java");
         command
             .arg(format!(
                 "-Djava.library.path={}",
@@ -698,9 +698,9 @@ fn compose_command() -> Command {
         DockerState::Ready {
             compose: Compose::Standalone,
             ..
-        } => Command::new("docker-compose"),
+        } => crate::process_guard::command("docker-compose"),
         _ => {
-            let mut command = Command::new("docker");
+            let mut command = crate::process_guard::command("docker");
             command.arg("compose");
             command
         }
@@ -771,7 +771,7 @@ fn start_docker(
 
 /// `ps -ww -p <pid>` output, or `None` when `ps` itself cannot be run.
 fn unix_process_command(pid: u32) -> Option<String> {
-    let output = Command::new("ps")
+    let output = crate::process_guard::system_command("ps")
         .args(["-ww", "-p", &pid.to_string(), "-o", "pid=,command="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -817,9 +817,11 @@ pub(crate) fn stop(server: &Server) -> color_eyre::Result<Stopped> {
                 }
             }
             let status = if cfg!(unix) {
-                Command::new("kill").arg(pid.to_string()).status()
+                crate::process_guard::system_command("kill")
+                    .arg(pid.to_string())
+                    .status()
             } else {
-                Command::new("taskkill")
+                crate::process_guard::command("taskkill")
                     .args(["/PID", &pid.to_string(), "/F"])
                     .status()
             }
@@ -858,7 +860,7 @@ pub(crate) fn stop(server: &Server) -> color_eyre::Result<Stopped> {
 }
 
 fn docker(args: &[&str]) -> color_eyre::Result<String> {
-    let output = Command::new("docker")
+    let output = crate::process_guard::command("docker")
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -950,7 +952,7 @@ pub(crate) fn logs(server: &Server) -> color_eyre::Result<String> {
                 .container
                 .as_deref()
                 .ok_or_else(|| eyre!("no container for port {}", server.port))?;
-            let output = Command::new("docker")
+            let output = crate::process_guard::command("docker")
                 .args(["logs", "--tail", "200", container])
                 .output()
                 .wrap_err("run docker logs")?;

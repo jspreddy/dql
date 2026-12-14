@@ -146,3 +146,13 @@ export async function lineOverlaps(page) {
 export function lineByText(overlaps, text) {
   return overlaps.find((line) => line.text.includes(text));
 }
+
+// The MCP bearer token, from the client config `/api/mcp` returns to the browser session. The
+// page itself carries no token (attack 01); MCP clients still use one on /mcp.
+export async function mcpToken(page, app) {
+  const response = await page.request.get(`${app.baseURL}/api/mcp`);
+  if (!response.ok()) throw new Error(`/api/mcp answered ${response.status()}`);
+  const { config } = await response.json();
+  const header = JSON.parse(config.cursor).mcpServers.dqlrs.headers.Authorization;
+  return header.replace(/^Bearer /, "");
+}

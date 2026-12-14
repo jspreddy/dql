@@ -465,6 +465,100 @@ fn sha256_hex(text: &str) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The table cache for a session that skips the disk cache because nothing can ask for the
+/// cache key password. It keeps the same list and definitions in memory, so lookups within one
+/// process still work, and writes nothing to disk.
+#[derive(Default)]
+pub struct MemoryTableCache {
+    generation: AtomicU64,
+    names: Mutex<Option<CachedNameList>>,
+    definitions: Mutex<std::collections::BTreeMap<String, CachedDefinition>>,
+}
+
+impl MemoryTableCache {
+    pub fn shared() -> SharedTableCache {
+        Arc::new(Self::default())
+    }
+
+    fn bump(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+}
+
+impl TableCacheStore for MemoryTableCache {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn refreshing(&self) -> bool {
+        false
+    }
+
+    fn get_names(&self) -> Option<CachedNameList> {
+        self.names.lock().ok()?.clone()
+    }
+
+    fn put_names(&self, names: &[String]) -> u64 {
+        let saved_at_ms = now_ms();
+        if let Ok(mut slot) = self.names.lock() {
+            *slot = Some(CachedNameList {
+                saved_at_ms,
+                names: names.to_vec(),
+            });
+        }
+        self.bump();
+        saved_at_ms
+    }
+
+    fn forget_names(&self) {
+        if let Ok(mut slot) = self.names.lock() {
+            *slot = None;
+        }
+        self.bump();
+    }
+
+    fn get_definition(&self, name: &str) -> Option<CachedDefinition> {
+        self.definitions.lock().ok()?.get(name).cloned()
+    }
+
+    fn put_definition(&self, meta: &TableMeta) -> u64 {
+        let saved_at_ms = now_ms();
+        if let Ok(mut map) = self.definitions.lock() {
+            map.insert(
+                name_of(meta).to_string(),
+                CachedDefinition {
+                    saved_at_ms,
+                    meta: meta.clone(),
+                },
+            );
+        }
+        self.bump();
+        saved_at_ms
+    }
+
+    fn remove_definition(&self, name: &str) {
+        if let Ok(mut map) = self.definitions.lock() {
+            map.remove(name);
+        }
+        self.bump();
+    }
+
+    fn definition_names(&self) -> Vec<String> {
+        self.definitions
+            .lock()
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn clear(&self) {
+        self.forget_names();
+        if let Ok(mut map) = self.definitions.lock() {
+            map.clear();
+        }
+        self.bump();
+    }
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -602,6 +696,23 @@ mod tests {
         cache.refreshing.store(true, Ordering::Release);
         assert!(cache.start_load());
         assert!(cache.refreshing());
+    }
+
+    #[test]
+    fn the_memory_table_cache_keeps_names_and_definitions_in_process() {
+        let cache = MemoryTableCache::default();
+        let start = cache.generation();
+        assert!(cache.get_names().is_none());
+        cache.put_names(&["posts".to_string(), "users".to_string()]);
+        assert_eq!(cache.get_names().unwrap().names, vec!["posts", "users"]);
+        cache.put_definition(&posts());
+        assert_eq!(cache.get_definition("posts").unwrap().meta.name, "posts");
+        assert_eq!(cache.definition_names(), vec!["posts"]);
+        assert!(cache.generation() > start);
+        cache.remove_definition("posts");
+        assert!(cache.get_definition("posts").is_none());
+        cache.clear();
+        assert!(cache.get_names().is_none());
     }
 
     #[test]

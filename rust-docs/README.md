@@ -21,6 +21,10 @@ This repository ([jspreddy/dql](https://github.com/jspreddy/dql)) is a fork of
 | [release-plans.md](release-plans.md) | Plans for prebuilt binaries and a `dqlrs update` command |
 | [`metrics/`](metrics/) | How long the rewrite took and what it cost: [by day](metrics/rewrite-metrics.html), [by hour](metrics/rewrite-metrics-hours.html), [Plotly charts](metrics/work-metrics.html) |
 | [`plans/`](plans/README.md) | Architecture notes, testing strategy, open design debt, and the archive of finished plans (including the security design) |
+| [`security/summary.html`](security/summary.html) | One page: a summary table of the 17 attacks, then each attack and its fix, setup, and isolation answers, with diagrams |
+| [`security/review.html`](security/review.html) | Code review and full commit/file inventory from `v-rust` to `feat/security` |
+| [`security/attacks/`](security/attacks/README.md) | Ways an agent on the same machine can get around the data-access model, with fixes |
+| [`security/attack-fixes/`](security/attack-fixes/README.md) | Proposed `dqlrs` code fixes, `aws-vault` user setup steps, and OS/filesystem isolation per attack |
 
 ## Install
 
@@ -119,7 +123,7 @@ DQL statements: `SELECT`, `SCAN`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`,
 `DROP`, `ALTER`, `DUMP`, `LOAD`, `EXPLAIN`, `ANALYZE`.
 
 In the REPL, type `help` or `help <statement>`. Meta-commands include `opt`,
-`ls`, `use`, `local`, `file`, `throttle`, `unthrottle`, `whoami`, `shell`,
+`ls`, `use`, `local`, `file`, `throttle`, `unthrottle`, `whoami`, `unlock`, `shell`,
 `clear`, `exit`, and `version`. Build with `--features watch` to enable the
 `watch` CloudWatch dashboard.
 
@@ -155,6 +159,31 @@ questions and skips DynamoDB Local unless `--dynamodb java|docker` is given;
 without a terminal `--yes` is required). Then it runs `git init`, copies
 `dqlrs-web/examples` (bundled into the binary without its ignored caches), and
 commits it as "Initialized dqlrs web examples".
+
+The workspace caches (table definitions, local tables, and web query results)
+are sealed with a cache key that dqlrs keeps only behind a password. The first
+time a process needs the cache, dqlrs asks for that password:
+
+- **CLI and REPL:** at the terminal, when stdin is a terminal.
+- **`dqlrs web`:** in the page. A **Cache locked** pill reopens the form after
+  **Not now**.
+- **MCP over stdio, `--serve`, and the notebook:** never. They run without
+  caches.
+- **`DQLRS_NO_CACHE_PROMPT=1`:** never, in any mode. For scripts that run
+  `dqlrs` from a terminal and should not wait for a password.
+
+When nothing can ask, `dqlrs` skips its disk caches for that run and writes
+nothing to `.dqlrs-cache`. A CLI run with piped stdin is one of those.
+
+The first run asks you to choose a password (at least 8 characters). An older
+readable cache key is wrapped with it and then deleted, so existing caches stay
+readable. The wrapped key is kept in the login keychain on macOS, the Secret
+Service on Linux, or a DPAPI-protected file on Windows, with a file in the
+dqlrs config folder as the fallback. The files on disk stay encrypted while
+dqlrs runs. If you forget the password, delete `cache.key.wrap` (or the
+`dqlrs-cache-key-wrap` keychain item, or the Secret Service item) to start
+over; the caches fill again as you work. See
+[`password-wrapped-cache-key`](plans/password-wrapped-cache-key.md).
 
 DynamoDB Local is not bundled. `--init-examples` starts it through
 [`dqlrs dynamo start`](#dynamodb-local-dqlrs-dynamo) on port 8000. With Java it
@@ -220,7 +249,16 @@ lint, and edit `.dql` files. It cannot run a query.
 In `dqlrs web`, the MCP pill next to the endpoint shows whether `/mcp` is on.
 It opens a menu with a switch to turn MCP on or off, the `/mcp` address, and
 the Cursor (`.cursor/mcp.json`) or Claude (`.mcp.json`) config to copy, with
-this server's token in it. `--mcp` only sets where MCP starts. Off, `/mcp`
+this server's token in it. That token works only on `/mcp`: it cannot call the
+web API, run a query, approve an access request, or turn MCP back on. `dqlrs`
+stores only the token's hash, so the menu shows the config only in the process
+that made the token. After a restart, agents already set up keep working;
+**New config** makes a new token and the old one stops working. Against live
+AWS, the menu (and the startup output) also lists AWS credentials an agent could
+use without `dqlrs`, such as keys in `~/.aws/credentials`; start `dqlrs` with
+`aws-vault exec` and keep no keys on disk. The file
+view and the MCP file tools also leave out hidden folders such as `.cursor` and
+`.claude`. `--mcp` only sets where MCP starts. Off, `/mcp`
 answers 404 and open agent streams close. Grants and pending access requests
 stay, so turning MCP back on picks up where it was.
 
@@ -235,6 +273,8 @@ GRANT MCP READ ON TEMPTABLE late_orders;
 
 `REVOKE MCP READ ON TEMPTABLE late_orders` takes one grant back.
 `REVOKE MCP READ ALL` clears every grant. `SHOW MCP GRANTS` lists them.
+In `dqlrs web`, a run that contains `GRANT MCP READ` asks before anything runs
+and names the tables, because an agent can write a `GRANT` into a `.dql` file.
 Only temp tables can be granted. A grant is not saved. `DROP TEMPTABLE`
 removes it, and a new temp table of the same name is not granted.
 
@@ -324,6 +364,11 @@ Needs Python 3.10+ or [uv](https://docs.astral.sh/uv/). `--local` points cells
 at DynamoDB Local (`localhost:8000`) and sets dummy AWS keys if they are unset.
 Start Local yourself; this command does not bundle it.
 
+Saving a notebook drops cell outputs, so query results are not left in `.ipynb` files or their
+checkpoints; `--save-outputs` keeps them. Lab's terminals are off, because they would inherit
+the AWS credentials dqlrs was started with. Each start clears the `jupyter-config` folder and any
+`sitecustomize.py` in the venv, and the notebook folder is readable only by you.
+
 Repo checkout alternative (Python + Rust kernels): [`../notebook/README.md`](../notebook/README.md)
 `./notebook/start.sh`.
 
@@ -337,6 +382,12 @@ Repo checkout alternative (Python + Rust kernels): [`../notebook/README.md`](../
 
 Legacy pickle (`.p` / `.pkl` / `.pickle`) is rejected; re-export from Python as
 JSON or CSV first if needed.
+
+In `dqlrs web`, `SAVE`, `LOAD`, and `CREATE LOCALTABLE` files must be inside the
+workspace (`--dir`). Absolute paths, `..` above the workspace, hidden folders
+such as `.cursor`, tool folders such as `node_modules`, and symlinks that lead
+out are refused, since an agent can write a `.dql` file you run. The REPL and
+`-c` take any path.
 
 ## Quick examples
 
