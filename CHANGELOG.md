@@ -6,11 +6,62 @@ A "Bump version" commit closes a section. Changes after that bump belong to the
 next bump, or to Unreleased when no later bump exists. Each line is a commit; the
 latest commit of each pull request, stacked ones included, names that pull request.
 
-## Unreleased (2026-11-27)
+## Unreleased (2026-12-12)
 
 Contributors: [Sai Jonnala](https://github.com/jspreddy)\
-Agents: Claude Opus 5.5, Cursor Agent
+Agents: Claude, Cursor Agent
 
+- [b1b7a21](https://github.com/jspreddy/dql/commit/b1b7a21a9c6693b4f17d013cd2def14e41f0ab4f) docs(security): update the HTML review for feat/security after the cache key merge ([#361](https://github.com/jspreddy/dql/pull/361))
+- [5308921](https://github.com/jspreddy/dql/commit/5308921ea12329b146f2f6e9ea97cf06be641e69) docs(security): add HTML code review of feat/security through fix-18
+- [ec094b5](https://github.com/jspreddy/dql/commit/ec094b5e18d3d5b7d37dd5faccacab20ef930f51) fix(cli): address the cache key review findings ([#367](https://github.com/jspreddy/dql/pull/367))
+- [79e2958](https://github.com/jspreddy/dql/commit/79e29585f19980b1aaf97b12cd30bdad5112bc33) docs(plans): record the missing REPL retry after a failed cache unlock ([#366](https://github.com/jspreddy/dql/pull/366))
+- [3cd41b4](https://github.com/jspreddy/dql/commit/3cd41b42db8665bf76f0875a94628c0bcce74d8c) docs(plans): record cache loss when upgrading with two old keys
+- [1dbf66d](https://github.com/jspreddy/dql/commit/1dbf66dd039d85fd922d255e4796af077ddfbc4f) docs: fix the 03-fix title, rename it for the password wrap, and put a test comment back
+- [0a4f581](https://github.com/jspreddy/dql/commit/0a4f581002406a646605d5711821ce62da406593) docs(plans): record the failed-unlock cache fallback gap
+- [7273d4a](https://github.com/jspreddy/dql/commit/7273d4aa5ac9f32adf913d7dd69fd9423258b024) docs(plans): record the unwiped copies of the web unlock password
+- [f27e1f5](https://github.com/jspreddy/dql/commit/f27e1f515a8c5108546ee31e12b07dcc357dda81) docs(plans): record the cache key first-run race between processes
+- [f4ace64](https://github.com/jspreddy/dql/commit/f4ace644a60d0fde77b13932b5c2da748d0cdb49) cargo update ([#365](https://github.com/jspreddy/dql/pull/365))
+- [f6d883e](https://github.com/jspreddy/dql/commit/f6d883efc62c1431404f6cd24be6f1aede6b8e5e) test(smoke): run the Rust smoke test without the cache prompt
+- [996c6cf](https://github.com/jspreddy/dql/commit/996c6cf9556d6f4a3c747a09a50d9038f7e2d31a) test(web): give workspace-cache's own CLI runs the server's test key
+- [9525b1f](https://github.com/jspreddy/dql/commit/9525b1feb4cae3553f9eb8afd3aea2475656bf1c) test(black-box): answer the cache password prompt; keep tables in memory without a key
+- [ed40c41](https://github.com/jspreddy/dql/commit/ed40c4154911c29652f051254c75c9c7a740161a) feat(cli): skip the disk caches when nothing can ask for the cache password
+- [d58eb22](https://github.com/jspreddy/dql/commit/d58eb222aedc9e6ffabf800d5bd609824f7bc24d) feat(cli): keep the cache key behind a password, unlocked at the terminal or in dqlrs web
+- [81e77ac](https://github.com/jspreddy/dql/commit/81e77aca15b18944c7f773a61695af0cb1b5551e) docs: spell out which keychain item can decipher the cache ([#358](https://github.com/jspreddy/dql/pull/358))
+- [58dec85](https://github.com/jspreddy/dql/commit/58dec859d86feb2630088cdb1ff1a1b51a2c71ec) feat(cli): wrap the cache key so the prompt is the decrypt
+- [688b1aa](https://github.com/jspreddy/dql/commit/688b1aa3c134f8529853173b9130b84d1be48c75) style(cli): rustfmt locked_collection
+- [1165ea6](https://github.com/jspreddy/dql/commit/1165ea6168d9dd38e2789f03ecdeeac20eb59a19) feat(cli): ask for Touch ID, Windows Hello or the keyring password before using the cache key
+- [92e3bdd](https://github.com/jspreddy/dql/commit/92e3bddc1392a66dd40df320e9cf24245869cbc2) fix(cli): private REPL history and no keychain secret in arguments ([#357](https://github.com/jspreddy/dql/pull/357))
+- [2fae1a8](https://github.com/jspreddy/dql/commit/2fae1a8c4c0916cb2742446708aa1a4e235ac377) fix(cli): run system tools from system folders and warn when dqlrs is replaceable ([#356](https://github.com/jspreddy/dql/pull/356))
+- [30c2a53](https://github.com/jspreddy/dql/commit/30c2a5343131e4c160ef80edfeee6b836f9cdc27) feat(web): warn about aws-vault settings that hand credentials to agents ([#355](https://github.com/jspreddy/dql/pull/355))
+- [d0dd300](https://github.com/jspreddy/dql/commit/d0dd3005ce54c0c8400f78879e0e1160739172ad) fix(cli): make dqlrs non-dumpable and keep AWS credentials out of children ([#354](https://github.com/jspreddy/dql/pull/354))
+- [66df392](https://github.com/jspreddy/dql/commit/66df392b2ac499999b42d15acb5a8bec4bd771f5) fix(notebook): no terminals, no saved outputs, no planted Jupyter config ([#352](https://github.com/jspreddy/dql/pull/352))
+- [97bc54f](https://github.com/jspreddy/dql/commit/97bc54fb385a6a46f98da9c88c84f8f9f7218619) fix(web): bind MCP requests and grants to the session that asked ([#350](https://github.com/jspreddy/dql/pull/350))
+- [cc43456](https://github.com/jspreddy/dql/commit/cc434567f68ca191896e41d509d345f7a1c5d24c) fix(web): a grant covers only rows the person saw and the classifier read ([#349](https://github.com/jspreddy/dql/pull/349))
+- [ae15c53](https://github.com/jspreddy/dql/commit/ae15c5369cd8286e94ad564abd02c9f248842f0c) fix(engine): a granted temp table cannot change until the grant is revoked ([#348](https://github.com/jspreddy/dql/pull/348))
+- [35cfab4](https://github.com/jspreddy/dql/commit/35cfab48a47abdc7751f52d614c26a38a68d102a) fix(web): split scripts with the parser and run one statement per step ([#347](https://github.com/jspreddy/dql/pull/347))
+- [b7f272f](https://github.com/jspreddy/dql/commit/b7f272f93299903e4ce1e66244eb2d438f4f822c) fix(web): ask before a run grants MCP access and keep file paths in the workspace ([#346](https://github.com/jspreddy/dql/pull/346))
+- [b2fa514](https://github.com/jspreddy/dql/commit/b2fa514c23b3971c1eeb3292d8117157896693b1) feat(web): name AWS credentials agents can use without dqlrs ([#344](https://github.com/jspreddy/dql/pull/344))
+- [53e4ee4](https://github.com/jspreddy/dql/commit/53e4ee447b27ff92998b7dfe631d29ab44fd333d) fix(mcp): store only the MCP token's hash; release builds ignore key paths ([#343](https://github.com/jspreddy/dql/pull/343))
+- [0774103](https://github.com/jspreddy/dql/commit/0774103ec2cc4026a1993da30ad6a2bfdf41613c) fix(web): the MCP token works only on /mcp; refuse hidden folders ([#342](https://github.com/jspreddy/dql/pull/342))
+- [1dd76b2](https://github.com/jspreddy/dql/commit/1dd76b2dab12c127bc4e9cabb1933c54d39c7687) fix(web): stop serving the token; launch link, session cookie, Host check ([#340](https://github.com/jspreddy/dql/pull/340))
+- [2741151](https://github.com/jspreddy/dql/commit/2741151d975c96840cf26b4f5afd226a47d51dc3) docs(security): one-page summary of the attacks and their fixes
+- [a9a7aee](https://github.com/jspreddy/dql/commit/a9a7aee9b8a90da5db80efeea9a02f66c2a5ce2b) docs(security): close out the attack-fixes rounds
+- [cdcf0f2](https://github.com/jspreddy/dql/commit/cdcf0f2bfadc1052c6df19ae2b7a33d57c943a10) docs(security): audit cross-cutting details across 01-17 fixes, setup, and isolation
+- [2243382](https://github.com/jspreddy/dql/commit/2243382fa0d328a5ed6545c477ffbd4b2cc5153e) docs(security): review 13-17 and round-3 edits; add a Start here order
+- [fa1c8ab](https://github.com/jspreddy/dql/commit/fa1c8abe366a5d8dad51eebbf23580ba393b3f1f) docs(security): add 13-17 fixes, setup, and isolation and refine 07/11/12
+- [07d34f4](https://github.com/jspreddy/dql/commit/07d34f4dfcfca1ea35d4e07e11557b21fc3cf52d) docs(security): solutions for attacks 07-12 (fix, setup, isolation)
+- [d38f8cc](https://github.com/jspreddy/dql/commit/d38f8cc97450f73d948a7da0a2d633ec80773cd9) docs(security): add attack-fixes index and 01-06 fix/setup/isolation solutions
+- [5b53a8f](https://github.com/jspreddy/dql/commit/5b53a8f0c332b14548c3b73867dd7dae85bfda55) docs(security): confirm 08 SAVE+LOAD unseen-row copy; close out the review
+- [4f36af4](https://github.com/jspreddy/dql/commit/4f36af4110aac0646da73da93f75b93f0bb1862a) docs(security): verify 08 SAVE+LOAD unseen-row copy into mcp_r1 and held checks
+- [068aa8a](https://github.com/jspreddy/dql/commit/068aa8a8519ec9f058b5a579de698f82a23e9ece) docs(security): confirm 06 LOCALTABLE path escape via MCP, both path forms
+- [75be6bb](https://github.com/jspreddy/dql/commit/75be6bb914e997699525565e51eaabd091983a32) docs(security): verify live notebook 12, offline decrypt 05, helper shadowing 16, PTY REPL 17
+- [f12a47f](https://github.com/jspreddy/dql/commit/f12a47f8e1aece8fc23c7718c0fcea326ade47eb) docs(security): verify 06, 13, 14, 17 on the binary; fix turn-1 details
+- [b223419](https://github.com/jspreddy/dql/commit/b22341973fa1aff6142369b98ee1c9ba8d6e623b) docs(security): verify binary attacks 02/07/09/10/11/12 and correct 10/12 claims
+- [f5677f0](https://github.com/jspreddy/dql/commit/f5677f0951c87df6a18945d56625245fffb8335b) docs(security): reconcile the two attack reviews ([#338](https://github.com/jspreddy/dql/pull/338))
+- [7d6dfe6](https://github.com/jspreddy/dql/commit/7d6dfe66a549d2c0b1614d6163ba21b48258abe3) docs(security): prune the attacks for aws-vault exec ([#337](https://github.com/jspreddy/dql/pull/337))
+- [439174f](https://github.com/jspreddy/dql/commit/439174fbe3b81e2be392aa6056624e5af756f924) docs(security): attacks on the agent data-access model
+- [034d2ac](https://github.com/jspreddy/dql/commit/034d2ac981d896c291af429c8490521d40026407) Prune security attacks for aws-vault exec credential vending ([#336](https://github.com/jspreddy/dql/pull/336))
+- [ba965e4](https://github.com/jspreddy/dql/commit/ba965e463aced5f7b946403086cc2667cd0b462b) Document CLI and local-agent security circumvention paths
 - [77e8e52](https://github.com/jspreddy/dql/commit/77e8e526ff5ee98f6a418f1027aaef3b2920832b) test(web): cover the API's untested routes and error replies ([#334](https://github.com/jspreddy/dql/pull/334))
 - [6d9d881](https://github.com/jspreddy/dql/commit/6d9d88186077130b3e2e2c1c33a10f321c60e622) refactor(web): remove the JavaScript read builder and the dql= path ([#331](https://github.com/jspreddy/dql/pull/331))
 - [111a577](https://github.com/jspreddy/dql/commit/111a577babe910f511d7777691646368780217d1) feat(web): the table browser sends its read and shows the server's preview ([#330](https://github.com/jspreddy/dql/pull/330))
