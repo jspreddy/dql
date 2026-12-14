@@ -39,10 +39,10 @@ test("a request that never got a reply is not a wrong password", () => {
 test("a reason from the server is shown as a sentence", () => {
   assert.equal(
     cacheSubmitError(
-      { message: "the cache key password was not accepted", status: 400 },
+      { message: "that password didn't unlock the cache", status: 400 },
       "locked",
     ),
-    "The cache key password was not accepted.",
+    "That password didn't unlock the cache.",
   );
   assert.equal(
     cacheSubmitError(

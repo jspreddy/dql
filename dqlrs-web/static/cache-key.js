@@ -22,7 +22,7 @@ const COPY = {
   },
   upgrade: {
     title: "Protect the cache with a password",
-    text: "dqlrs now keeps its cache key behind a password. Choose one. The caches you have stay readable.",
+    text: "dqlrs now keeps its cache key behind a password. Choose one to keep using the caches you have. Until it is saved, they can't be read.",
     ok: "Save password",
   },
 };
@@ -38,7 +38,7 @@ function element(tag, props = {}, children = []) {
   return el;
 }
 
-// The server's errors are lowercase clauses ("the cache key password was not accepted").
+// The server's errors are lowercase clauses ("that password didn't unlock the cache").
 function sentence(message) {
   const text = String(message || "").trim();
   if (!text) return "";

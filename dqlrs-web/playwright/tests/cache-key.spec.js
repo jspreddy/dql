@@ -99,7 +99,7 @@ test.describe("a start with a wrapped cache key", () => {
 
     await page.locator("#cache-key-password").fill("wrong horse");
     await page.locator("#cache-key-ok").click();
-    await expect(page.locator("#cache-key-error")).toHaveText("The cache key password was not accepted.");
+    await expect(page.locator("#cache-key-error")).toHaveText("That password didn't unlock the cache.");
     expect(await keyState(page, app)).toBe("locked");
     await dialog.screenshot({ path: playwrightArtifact(`cache-key-wrong-${testInfo.project.name}.png`) });
 

@@ -179,7 +179,7 @@ pub(crate) fn new_password_problem(passphrase: &str) -> Option<String> {
 }
 
 /// The error `open` gives for a password that does not open the wrap.
-pub(crate) const WRONG_PASSWORD: &str = "the cache key password was not accepted";
+pub(crate) const WRONG_PASSWORD: &str = "that password didn't unlock the cache";
 
 /// The Argon2id settings come from the file, so a crafted file must not be able to ask for
 /// gigabytes of memory or hours of work before the password is even checked.
