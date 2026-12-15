@@ -141,3 +141,34 @@ pointing at the last stable release.
 
 When `version` is the current version and has no tag yet, nothing is bumped:
 the job tags the `v-rust` commit where that version landed.
+
+### Binaries on the GitHub Release
+
+After tagging, the same run builds `dqlrs` and publishes it on the tag's GitHub
+Release ([`publish-binaries.yml`](../.github/workflows/publish-binaries.yml)). It runs
+in the same run because a tag pushed with the job token starts no other workflow.
+
+| Target | Runner | File |
+| --- | --- | --- |
+| `x86_64-unknown-linux-gnu` (also WSL) | `ubuntu-22.04` | `dqlrs-<version>-linux-x86_64.tar.gz` |
+| `aarch64-unknown-linux-gnu` (also WSL on ARM) | `ubuntu-22.04-arm` | `dqlrs-<version>-linux-aarch64.tar.gz` |
+| `x86_64-apple-darwin` | `macos-15-intel` | `dqlrs-<version>-macos-x86_64.tar.gz` |
+| `aarch64-apple-darwin` | `macos-15` | `dqlrs-<version>-macos-aarch64.tar.gz` |
+| `x86_64-pc-windows-msvc` | `windows-2022` | `dqlrs-<version>-windows-x86_64.zip` |
+
+- The Release starts as a draft, with that version's `CHANGELOG.md` section and a
+  download table as its notes (`scripts/release_assets.py notes`).
+- Each build runs `dqlrs --version`, which must print the tag's version. Then it packs
+  the binary with `LICENSE` and `README.md` (`scripts/release_assets.py package`), and
+  uploads the archive and a `.sha256` file to the draft.
+- When all five have uploaded, the draft is published. A version with a pre-release
+  suffix is marked as a pre-release; any other version becomes the latest release.
+- With `dry_run`, every target is built from `v-rust` and nothing is published.
+
+The Linux builds link against the glibc of Ubuntu 22.04 (2.35), so they need that or
+newer. The macOS and Windows binaries are not signed.
+
+To build and publish binaries for a tag that already exists, run **Actions →
+Publish dqlrs binaries** with that tag. Turn off `publish` to only build. A run on a
+Release that already exists replaces its files. `just release-assets-test` checks the
+asset names, the packing and the notes; `just check` runs it.

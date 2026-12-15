@@ -1,6 +1,11 @@
 # Release plans: prebuilt binaries and `dqlrs update`
 
-Status: planned. Nothing here is built yet.
+Status: section 1's builds and publishing are done: `release.yml` calls
+[`publish-binaries.yml`](../.github/workflows/publish-binaries.yml), which builds Linux
+(x86_64 and aarch64, which WSL also runs), macOS (x86_64 and aarch64), and Windows x86_64, and
+publishes them on the tag's GitHub Release. See "Binaries on the GitHub Release" in
+[`rust-impl/README.md`](../rust-impl/README.md). The install script and `dqlrs update` are
+not started.
 
 Today a release is a `dqlrs-<version>` tag made by the **Release dqlrs** workflow
 ([`release.yml`](../.github/workflows/release.yml)). Users build from source with

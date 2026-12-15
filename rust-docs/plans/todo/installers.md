@@ -2,7 +2,7 @@
 
 **Priority:** High  
 **Area:** Release packaging, CI, `scripts/rust-install.sh`  
-**Status:** Not started. The README offers only git-URL installs until this is done.
+**Status:** In progress. Releases now carry binaries built by `.github/workflows/publish-binaries.yml`, named `dqlrs-<version>-<linux|macos>-<x86_64|aarch64>.tar.gz` and `dqlrs-<version>-windows-x86_64.zip`, each with a `.sha256` (recommendation steps 2 and 4). The install script, the duplicate `bin/install-rust.sh`, and the README still need the remaining steps. The README offers only git-URL installs until a release with binaries exists.
 
 ## Problem
 

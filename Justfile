@@ -479,6 +479,11 @@ changelog *args: (_title "changelog")
 changelog-check: (_title "changelog-check")
     cd "{{justfile_directory()}}" && { git fetch -q origin '+refs/pull/*/head:refs/remotes/origin/pull/*' 2>/dev/null || true; } && python3 scripts/changelog.py --check
 
+# Check the release asset names, packing, and notes (scripts/release_assets.py). Part of check.
+[group('other')]
+release-assets-test: (_title "release-assets-test")
+    cd "{{justfile_directory()}}" && python3 scripts/release_assets.py self-test
+
 # Bump Python (bump2version) or Rust (cargo-release) and refresh that lockfile. Flags need `--`: just version -- rust --dry-run patch
 [group('other')]
 version *args: (_title "version")
@@ -499,7 +504,7 @@ version *args: (_title "version")
 # Root recipes.
 
 # Report Python and Rust lint without editing source. Syncs the Python env first.
-check: (_title "check") py-sync py-lint rust-fmt rust-clippy
+check: (_title "check") py-sync py-lint rust-fmt rust-clippy release-assets-test
 
 # Format Python and Rust and apply Clippy suggestions. Syncs the Python env first.
 fix: (_title "fix") py-sync py-fix rust-fix
