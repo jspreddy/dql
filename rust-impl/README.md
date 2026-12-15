@@ -163,7 +163,7 @@ in the same run because a tag pushed with the job token starts no other workflow
   uploads the archive and a `.sha256` file to the draft.
 - When all five have uploaded, the draft is published. A version with a pre-release
   suffix is marked as a pre-release; any other version becomes the latest release.
-- With `dry_run`, every target is built from `v-rust` and nothing is published.
+- With `dry_run`, every target is built from `v-rust` and nothing is published. Each archive is kept on the run as an artifact for 7 days, to try by hand.
 
 The Linux builds link against the glibc of Ubuntu 22.04 (2.35), so they need that or
 newer. The macOS and Windows binaries are not signed.
