@@ -6,11 +6,12 @@ A "Bump version" commit closes a section. Changes after that bump belong to the
 next bump, or to Unreleased when no later bump exists. Each line is a commit; the
 latest commit of each pull request, stacked ones included, names that pull request.
 
-## Unreleased (2026-12-15)
+## dqlrs 0.7.12-alpha.2 (2026-12-15)
 
 Contributors: [Sai Jonnala](https://github.com/jspreddy)\
 Agents: Claude, Cursor Agent, <a href="https://github.com/dependabot%5Bbot%5D">dependabot[bot]</a>
 
+- [e4662a7](https://github.com/jspreddy/dql/commit/e4662a738abb6716bda5750749a3cbc421feb5fb) Bump dqlrs to 0.7.12-alpha.2 ([#381](https://github.com/jspreddy/dql/pull/381))
 - [6c9b9bc](https://github.com/jspreddy/dql/commit/6c9b9bcfe49f442e0acdf80949745e23d089c67b) chore(web): drop the mermaid version guard; the exact pin is enough ([#378](https://github.com/jspreddy/dql/pull/378))
 - [2e1e213](https://github.com/jspreddy/dql/commit/2e1e213e7332475a4ed022d86fa0de796be1c01e) chore(web): mark the vendor bundles as generated, and lock mermaid to 12.3.0
 - [6bd03d5](https://github.com/jspreddy/dql/commit/6bd03d545fd5c5530ff3a536473b6c5589f11858) chore(web): fix the Biome warnings and fail the lint on new ones
