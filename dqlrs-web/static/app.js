@@ -1671,6 +1671,8 @@ async function boot() {
     void loadDynamo();
     startEvents();
     await refreshTree();
+    await state.cacheKey.ready;
+    state.cacheKey.open();
     if (location.hash === "#tables") {
       setMode("tables");
       state.booted = true;
@@ -1711,6 +1713,9 @@ const mcpPop = document.querySelector("#mcp-pop");
 const mcpSwitch = document.querySelector("#mcp-switch");
 const mcpCopy = document.querySelector("#mcp-copy");
 const mcpNewToken = document.querySelector("#mcp-new-token");
+const mcpNewGo = document.querySelector("#mcp-new-go");
+const mcpNewCancel = document.querySelector("#mcp-new-cancel");
+const mcpNewWarn = document.querySelector("#mcp-new-warn");
 const MCP_FILES = { cursor: ".cursor/mcp.json", claude: ".mcp.json" };
 // null when this server has only the token's hash and cannot show the config.
 let mcpConfig = null;
@@ -1768,7 +1773,10 @@ function paintMcpExposure(exposure, hint) {
 mcpPop.addEventListener("toggle", (event) => {
   const open = event.newState === "open";
   mcpToggle.setAttribute("aria-expanded", open ? "true" : "false");
-  if (!open) return;
+  if (!open) {
+    showNewConfigAsk(false);
+    return;
+  }
   const chip = mcpToggle.getBoundingClientRect();
   mcpPop.style.top = `${Math.round(chip.bottom + 6)}px`;
   mcpPop.style.left = `${Math.round(Math.max(8, chip.right - mcpPop.offsetWidth))}px`;
@@ -1798,22 +1806,28 @@ for (const button of mcpPop.querySelectorAll("[data-client]")) {
 
 // A new token for the config. The old token stops working, so agents set up with it need the
 // new config. dqlrs stores only the new token's hash; the menu shows it while this server runs.
-mcpNewToken.addEventListener("click", async () => {
-  const confirmed = await confirmAction(
-    "Agents using the current config lose access until you paste the new config into them.",
-    { title: "New MCP config", okLabel: "Make new config", danger: true },
-  );
-  if (!confirmed) return;
-  mcpNewToken.disabled = true;
+// The question stays in this menu. A modal would cover the page in the middle of the task.
+function showNewConfigAsk(asking) {
+  mcpNewWarn.hidden = !asking;
+  mcpNewToken.hidden = asking;
+  mcpNewGo.hidden = !asking;
+  mcpNewCancel.hidden = !asking;
+}
+
+mcpNewToken.addEventListener("click", () => showNewConfigAsk(true));
+mcpNewCancel.addEventListener("click", () => showNewConfigAsk(false));
+mcpNewGo.addEventListener("click", async () => {
+  mcpNewGo.disabled = true;
   try {
     const info = await api("/api/mcp/token", { method: "POST", body: {} });
     mcpConfig = info.config || null;
     paintMcpConfig();
+    showNewConfigAsk(false);
     if (!mcpPop.matches(":popover-open")) mcpPop.showPopover();
   } catch (error) {
     reportError(error);
   } finally {
-    mcpNewToken.disabled = false;
+    mcpNewGo.disabled = false;
   }
 });
 
@@ -2992,6 +3006,7 @@ function inlineMarkdown(text) {
   const pattern = /(`[^`]+`)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*/g;
   let last = 0;
   let match;
+  // biome-ignore lint/suspicious/noAssignInExpressions: the usual RegExp.exec loop
   while ((match = pattern.exec(text))) {
     out.push(escapeHtml(text.slice(last, match.index)));
     if (match[1]) out.push("<code>" + escapeHtml(match[1].slice(1, -1)) + "</code>");
@@ -4953,7 +4968,7 @@ async function runDocuments(documents, hooks = {}) {
       if (!results.length || results.some((item) => !item.ok)) break;
     }
   } catch (error) {
-    if (error && error.serverAway) return;
+    if (error && (error.serverAway || error.cancelled)) return;
     if (isUnreachable(error)) {
       showServerAway();
       return;
@@ -6628,7 +6643,7 @@ function orderedRow(row, columns) {
   const out = {};
   const seen = new Set();
   for (const column of columns) {
-    if (Object.prototype.hasOwnProperty.call(row, column.name)) {
+    if (Object.hasOwn(row, column.name)) {
       out[column.name] = row[column.name];
       seen.add(column.name);
     }
@@ -6654,7 +6669,7 @@ function fillRowKeyChips(row, columns, titleColumn) {
   for (const column of columns) {
     if (titleColumn && column.name === titleColumn.name) continue;
     if (!isKeyColumn(column)) continue;
-    if (!Object.prototype.hasOwnProperty.call(row, column.name)) continue;
+    if (!Object.hasOwn(row, column.name)) continue;
     rowPopKeys.append(rowKeyChip(column, row[column.name]));
   }
 }
@@ -6709,7 +6724,7 @@ function highlightedJson(text) {
 
 function jsonParts(text) {
   const parts = [];
-  const pattern = /"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}\[\],:]|\s+/g;
+  const pattern = /"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}[\],:]|\s+/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index > last) parts.push({ text: text.slice(last, match.index) });
@@ -6947,10 +6962,14 @@ async function postRun(doc) {
   const tables = (payload.tables || []).join(", ");
   const where = doc.path ? ` in ${doc.path}` : "";
   const confirmed = await confirmAction(
-    `This run${where} grants MCP read access on ${tables}. Agents can then read every row of ${payload.tables?.length === 1 ? "that table" : "those tables"}. Check who wrote the GRANT before you run it.`,
-    { title: "Grant MCP read access", okLabel: "Run and grant", danger: true },
+    `This run${where} will let agents read every row of ${tables}. Look at who wrote that part of the file before you run it.`,
+    { title: "Let agents read these rows?", okLabel: "Run and allow reading", danger: true },
   );
-  if (!confirmed) throw new Error(`Not run: it grants MCP read access on ${tables}, and the grant was not confirmed.`);
+  if (!confirmed) {
+    const cancelled = new Error("cancelled");
+    cancelled.cancelled = true;
+    throw cancelled;
+  }
   return send(true);
 }
 

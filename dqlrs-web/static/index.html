@@ -18,17 +18,13 @@
   <script type="importmap">
   {
     "imports": {
-      "@codemirror/state": "/vendor/codemirror-state.js",
-      "@codemirror/view": "/vendor/codemirror-view.js",
-      "@codemirror/language": "/vendor/codemirror-language.js",
-      "@codemirror/commands": "/vendor/codemirror-commands.js",
-      "@codemirror/streamparser": "/vendor/streamparser.js",
-      "@lezer/common": "/vendor/lezer-common.js",
-      "@lezer/highlight": "/vendor/lezer-highlight.js",
-      "@marijn/find-cluster-break": "/vendor/find-cluster-break.js",
-      "crelt": "/vendor/crelt.js",
-      "style-mod": "/vendor/style-mod.js",
-      "w3c-keyname": "/vendor/w3c-keyname.js",
+      "@codemirror/commands": "/vendor/codemirror.js",
+      "@codemirror/language": "/vendor/codemirror.js",
+      "@codemirror/state": "/vendor/codemirror.js",
+      "@codemirror/streamparser": "/vendor/codemirror.js",
+      "@codemirror/view": "/vendor/codemirror.js",
+      "@lezer/common": "/vendor/codemirror.js",
+      "@lezer/highlight": "/vendor/codemirror.js",
       "mermaid": "/vendor/mermaid.js"
     }
   }
@@ -58,7 +54,7 @@
           <svg class="icon theme-sun" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons/light_mode.svg#icon"></use></svg>
         </button>
       </div>
-      <button type="button" class="mcp-toggle cache-lock" id="cache-lock" data-state="off" aria-haspopup="dialog" aria-controls="cache-key-pop" hidden>Cache locked</button>
+      <button type="button" class="mcp-toggle cache-lock" id="cache-lock" data-state="locked" aria-haspopup="dialog" aria-controls="cache-key-pop" hidden>Cache locked, caches off</button>
       <button type="button" class="mcp-toggle" id="mcp-toggle" data-state="off" popovertarget="mcp-pop" aria-haspopup="dialog" aria-controls="mcp-pop" aria-expanded="false" hidden>MCP off</button>
       <button type="button" class="endpoint" id="endpoint" data-kind="local">localhost:8000</button>
     </div>
@@ -127,10 +123,15 @@
           </button>
         </div>
         <pre id="mcp-pop-config" class="mcp-pop-config" tabindex="0"></pre>
-        <p id="mcp-pop-hidden" class="mcp-pop-hidden" hidden>dqlrs keeps only a hash of the token, so it cannot show this config again. Agents already set up keep working.</p>
+        <p id="mcp-pop-hidden" class="mcp-pop-hidden" hidden>This setup can't be shown again. Only a fingerprint of its secret was kept. Agents you already connected keep working.</p>
         <div class="mcp-pop-token">
           <p class="mcp-pop-note">The config holds the token. dqlrs shows it only after it makes one. Keep it out of shared files.</p>
-          <button type="button" id="mcp-new-token" class="mcp-new-token">New config</button>
+          <p id="mcp-new-warn" class="mcp-pop-note" hidden>Agents using the current setup lose access until you paste the new one into them.</p>
+          <div class="mcp-pop-token-actions">
+            <button type="button" id="mcp-new-token" class="mcp-new-token">New config</button>
+            <button type="button" id="mcp-new-go" class="mcp-new-token" hidden>Make new config</button>
+            <button type="button" id="mcp-new-cancel" class="btn" hidden>Cancel</button>
+          </div>
         </div>
       </div>
     </div>

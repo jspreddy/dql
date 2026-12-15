@@ -134,8 +134,12 @@ pub(crate) fn cache_key() -> Result<[u8; KEY_LEN], String> {
         let note = match &state {
             KeyState::Unlocked(_) => None,
             KeyState::Locked => Some(format!("dqlrs cache key: {LOCKED}")),
-            KeyState::Off(err) | KeyState::Failed(err) => Some(format!(
+            KeyState::Off(err) => Some(format!(
                 "dqlrs cache key: {err}; caches are off for this run"
+            )),
+            // The REPL `unlock` command can try again, so this is not for the whole run.
+            KeyState::Failed(err) => Some(format!(
+                "dqlrs cache key: {err}; caches are off until it is unlocked"
             )),
         };
         if let Some(note) = note {

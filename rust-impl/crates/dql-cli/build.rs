@@ -25,6 +25,13 @@ fn main() {
     let example = manifest.join("../../../notebook/examples/getting-started-rust.ipynb");
     println!("cargo:rerun-if-changed={}", kernel_dir.display());
     println!("cargo:rerun-if-changed={}", example.display());
+    // `include_dir!` in web/server.rs bundles dqlrs-web/static into the binary, but on stable
+    // Rust it does not tell Cargo which files it read. Watching the folder here rebuilds the
+    // binary when the page or its vendor bundle changes, so it never ships an old copy.
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest.join("../../../dqlrs-web/static").display()
+    );
 
     if !kernel_dir.is_dir() {
         panic!(

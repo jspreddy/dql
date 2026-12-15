@@ -192,7 +192,7 @@ test("a lint throw does not block editing recent.dql", async ({ page }, testInfo
 
 test("a thrown lint update is logged and the edit still applies", async ({ page }) => {
   const result = await page.evaluate(async () => {
-    const { EditorState } = await import("/vendor/codemirror-state.js");
+    const { EditorState } = await import("/vendor/codemirror.js");
     const { lintExtension, setLintIssues } = await import("/dql-mode.js");
     const logs = [];
     const original = console.error;

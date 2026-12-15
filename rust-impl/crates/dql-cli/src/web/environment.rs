@@ -212,7 +212,7 @@ impl CredentialPlaces {
 }
 
 /// The message shown with a non-empty exposure list.
-pub const EXPOSURE_HINT: &str = "Agents and other programs you run can use these AWS credentials directly, without dqlrs, its grants, or the MCP switch. Keep the keys in aws-vault and start dqlrs with `aws-vault exec`; see Credentials in the README.";
+pub const EXPOSURE_HINT: &str = "Other programs on this computer can use these AWS keys without dqlrs. Turning agents off does not hide the keys. Start dqlrs with `aws-vault exec` so the keys stay in aws-vault.";
 
 /// AWS credentials any program of this user can use without dqlrs. Only for a live AWS session:
 /// memory and DynamoDB Local need none.

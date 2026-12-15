@@ -425,7 +425,7 @@ function clampLintPos(value, limit) {
 
 function clipLintIssue(issue, limit) {
   const offset = clampLintPos(issue && issue.offset, limit);
-  let end = clampLintPos(issue && issue.end, limit);
+  const end = clampLintPos(issue && issue.end, limit);
   if (end <= offset && offset > 0) {
     return { ...issue, offset: offset - 1, end: offset };
   }

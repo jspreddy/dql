@@ -132,7 +132,7 @@ fn terminal_unlock(secret: &SecretId, places: &Places) -> Result<key_wrap::Keys,
         return unlock_at_terminal(&blob);
     }
     if places.find_legacy(secret)?.is_some() {
-        warn("dqlrs now keeps its cache key behind a password. Choose one; the caches you have stay readable.");
+        warn("dqlrs now keeps its cache key behind a password. Choose one to keep using the caches you have; until it is saved, they can't be read.");
     } else {
         warn("dqlrs encrypts its workspace caches with a key kept behind a password. Choose one.");
     }
@@ -161,7 +161,7 @@ fn unlock_at_terminal(blob: &[u8]) -> Result<key_wrap::Keys, String> {
         match key_wrap::open_keys(blob, &password) {
             Ok(keys) => return Ok(keys),
             Err(err) if err == key_wrap::WRONG_PASSWORD && attempt < TRIES => {
-                warn("That password did not open the cache key. Try again.");
+                warn("That password didn't unlock the cache. Try again.");
             }
             Err(err) => return Err(err),
         }

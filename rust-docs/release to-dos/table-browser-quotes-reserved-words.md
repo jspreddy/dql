@@ -14,7 +14,7 @@ A table, index, or attribute whose name is a DQL word cannot be read from the ta
 
 The lexer in `rust-impl/crates/dql-parser/src/lib.rs` treats `'...'` as a string. `expect_ident` accepts only an identifier token. A keyword is an ordinary identifier unless the parser is looking for that keyword, so `size` and `from` are legal names when written bare. `WHERE 'size' = 1` fails in `parse_field_path`.
 
-`dqlrs-web/tests/test_table_query.mjs` locks in the quoted form (`quoteIdent("size") === "'size'"`).
+`dqlrs-web/tests/table-query.test.mjs` locks in the quoted form (`quoteIdent("size") === "'size'"`).
 
 ## What to change
 
