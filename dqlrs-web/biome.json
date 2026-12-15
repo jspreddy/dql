@@ -35,6 +35,10 @@
 		{
 			"includes": ["static/**"],
 			"linter": { "rules": { "suspicious": { "noFocusedTests": "off" } } }
+		},
+		{
+			"includes": ["playwright/**"],
+			"linter": { "rules": { "performance": { "useDomNodeTextContent": "off" } } }
 		}
 	]
 }

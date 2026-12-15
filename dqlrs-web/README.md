@@ -27,7 +27,7 @@ Design guidelines, the shared components (`static/components.css`), and the late
 | --- | --- | --- |
 | `just web-dev` | `npm run dev` | Vite dev server on `127.0.0.1:5173` with hot reload, in front of a running `just web`. `/api` and the launch link go to `dqlrs` (`DQLRS_WEB_URL`, default `http://127.0.0.1:8765`). |
 | `just web-unit` | `npm test` | Vitest unit tests in `tests/*.test.mjs`. `npm run test:watch` reruns them on save. |
-| `just web-lint` | `npm run lint` | Biome lint of `static/`, `tests/`, and `playwright/`. `npm run lint:fix` applies safe fixes. The formatter is off, so existing files keep their layout. |
+| `just web-lint` | `npm run lint` | Biome lint of `static/`, `tests/`, and `playwright/`. Warnings fail it, as errors do. `npm run lint:fix` applies safe fixes. The formatter is off, so existing files keep their layout. |
 | `just web-vendor` | `npm run vendor` | Writes `static/vendor/` from the npm packages pinned in `package.json` (see below). `just web-vendor-check` (`npm run vendor -- --check`) fails when the committed files differ. |
 | `just web-build` | `npm run build` | Vite production build into `dist/` (ignored by git). It checks that the module graph resolves and bundles; `npm run preview` serves it. The binary does not ship `dist/`. |
 

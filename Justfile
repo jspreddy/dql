@@ -332,7 +332,7 @@ web-unit: (_title "web-unit") web-install
 # Biome lint for the DQLRS Web scripts, styles, and tests
 [group('web')]
 web-lint: (_title "web-lint") web-install
-    cd "{{justfile_directory()}}/dqlrs-web" && ./node_modules/.bin/biome lint
+    cd "{{justfile_directory()}}/dqlrs-web" && ./node_modules/.bin/biome lint --error-on-warnings
 
 # Vite production build of DQLRS Web into dqlrs-web/dist. A check that the modules bundle; the binary serves static/ as it is.
 [group('web')]

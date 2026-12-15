@@ -67,7 +67,17 @@ export function createKeysEditor(textarea, { submit = () => {} } = {}) {
       doc: textarea.value,
       extensions: [
         history(),
-        Prec.highest(keymap.of([{ key: "Mod-Enter", run: () => (submit(), true) }])),
+        Prec.highest(
+          keymap.of([
+            {
+              key: "Mod-Enter",
+              run: () => {
+                submit();
+                return true;
+              },
+            },
+          ]),
+        ),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
         placeholderSlot.of(placeholder(textarea.placeholder || "")),

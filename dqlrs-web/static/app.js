@@ -6643,7 +6643,7 @@ function orderedRow(row, columns) {
   const out = {};
   const seen = new Set();
   for (const column of columns) {
-    if (Object.prototype.hasOwnProperty.call(row, column.name)) {
+    if (Object.hasOwn(row, column.name)) {
       out[column.name] = row[column.name];
       seen.add(column.name);
     }
@@ -6669,7 +6669,7 @@ function fillRowKeyChips(row, columns, titleColumn) {
   for (const column of columns) {
     if (titleColumn && column.name === titleColumn.name) continue;
     if (!isKeyColumn(column)) continue;
-    if (!Object.prototype.hasOwnProperty.call(row, column.name)) continue;
+    if (!Object.hasOwn(row, column.name)) continue;
     rowPopKeys.append(rowKeyChip(column, row[column.name]));
   }
 }
@@ -6724,7 +6724,7 @@ function highlightedJson(text) {
 
 function jsonParts(text) {
   const parts = [];
-  const pattern = /"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}\[\],:]|\s+/g;
+  const pattern = /"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}[\],:]|\s+/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index > last) parts.push({ text: text.slice(last, match.index) });
