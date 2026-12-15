@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "dql-cli"
-version = "0.7.12-alpha.2"
+version = "0.7.12-alpha.3"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "dql-engine"
-version = "0.7.12-alpha.2"
+version = "0.7.12-alpha.3"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -1223,21 +1223,21 @@ dependencies = [
 
 [[package]]
 name = "dql-expr"
-version = "0.7.12-alpha.2"
+version = "0.7.12-alpha.3"
 dependencies = [
  "dql-parser",
 ]
 
 [[package]]
 name = "dql-models"
-version = "0.7.12-alpha.2"
+version = "0.7.12-alpha.3"
 dependencies = [
  "dql-parser",
 ]
 
 [[package]]
 name = "dql-output"
-version = "0.7.12-alpha.2"
+version = "0.7.12-alpha.3"
 dependencies = [
  "crossterm",
  "dql-engine",
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "dql-parser"
-version = "0.7.12-alpha.2"
+version = "0.7.12-alpha.3"
 
 [[package]]
 name = "dunce"
