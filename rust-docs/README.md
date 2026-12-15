@@ -28,8 +28,26 @@ This repository ([jspreddy/dql](https://github.com/jspreddy/dql)) is a fork of
 
 ## Install
 
-There are no prebuilt binaries yet. Build from source with
-[Rust/Cargo](https://rustup.rs/).
+**Install script**, with no Rust needed. On macOS, Linux and WSL:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jspreddy/dql/v-rust/scripts/install-dqlrs.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/jspreddy/dql/v-rust/scripts/install-dqlrs.ps1 | iex
+```
+
+Both download the newest release for your platform from the
+[Releases page](https://github.com/jspreddy/dql/releases), check its SHA-256,
+and install `dqlrs`. Options and manual downloads:
+[Install in the main README](../README.md#install). The scripts are
+[`scripts/install-dqlrs.sh`](../scripts/install-dqlrs.sh) and
+[`scripts/install-dqlrs.ps1`](../scripts/install-dqlrs.ps1).
+
+To build from source instead, use [Rust/Cargo](https://rustup.rs/):
 
 **Latest release**, from the git URL (no checkout needed). Releases are tagged
 `dqlrs-<version>`:
@@ -46,8 +64,8 @@ cargo install --git https://github.com/jspreddy/dql.git --branch v-rust \
   --locked --root ~/.local dql-cli
 ```
 
-Run either command again to update. Plans for prebuilt binaries and a
-`dqlrs update` command are in [release-plans.md](release-plans.md).
+Run either command again to update. Plans for a `dqlrs update` command are in
+[release-plans.md](release-plans.md).
 
 **Local release build:**
 

@@ -148,10 +148,10 @@ rust-build: (_title "rust-build")
 rust-install: (_title "rust-install")
     cd "{{justfile_directory()}}/rust-impl" && cargo install --path crates/dql-cli --locked --force --root "{{home_directory()}}/.local"
 
-# Install the release dql binary from GitHub. Override with DQL_VERSION, DQL_INSTALL_DIR, or DQL_REPO.
+# Install the newest dqlrs release binary from GitHub into ~/.local/bin. Override with DQLRS_VERSION, DQLRS_INSTALL_DIR, or DQLRS_REPO.
 [group('rust')]
 rust-install-release: (_title "rust-install-release")
-    "{{justfile_directory()}}/scripts/rust-install.sh"
+    sh "{{justfile_directory()}}/scripts/install-dqlrs.sh"
 
 # Smoke-test the release dqlrs binary (fails if DynamoDB Local is down)
 [group('rust')]
@@ -479,6 +479,11 @@ changelog *args: (_title "changelog")
 changelog-check: (_title "changelog-check")
     cd "{{justfile_directory()}}" && { git fetch -q origin '+refs/pull/*/head:refs/remotes/origin/pull/*' 2>/dev/null || true; } && python3 scripts/changelog.py --check
 
+# Check the release asset names, packing, and notes (scripts/release_assets.py). Part of check, test and verify.
+[group('other')]
+release-assets-test: (_title "release-assets-test")
+    cd "{{justfile_directory()}}" && python3 scripts/release_assets.py self-test
+
 # Bump Python (bump2version) or Rust (cargo-release) and refresh that lockfile. Flags need `--`: just version -- rust --dry-run patch
 [group('other')]
 version *args: (_title "version")
@@ -499,19 +504,19 @@ version *args: (_title "version")
 # Root recipes.
 
 # Report Python and Rust lint without editing source. Syncs the Python env first.
-check: (_title "check") py-sync py-lint rust-fmt rust-clippy
+check: (_title "check") py-sync py-lint rust-fmt rust-clippy release-assets-test
 
 # Format Python and Rust and apply Clippy suggestions. Syncs the Python env first.
 fix: (_title "fix") py-sync py-fix rust-fix
 
 # Every test suite. Starts DynamoDB Local, syncs Python, and builds release dqlrs first.
-test: (_title "test") dynamo py-sync rust-build web-unit web-lint web-vendor-check web-build py-test rust-test rust-local rust-smoke black-box notebook-test web-test mcp-test
+test: (_title "test") dynamo py-sync rust-build web-unit web-lint web-vendor-check web-build release-assets-test py-test rust-test rust-local rust-smoke black-box notebook-test web-test mcp-test
 
 # Static analysis, package builds, and every test suite. Does not call `test`.
-verify: (_title "verify") dynamo web-unit web-lint web-vendor-check web-build py rust black-box notebook-test web-test mcp-test
+verify: (_title "verify") dynamo web-unit web-lint web-vendor-check web-build release-assets-test py rust black-box notebook-test web-test mcp-test
 
 # Same as verify, and the web tests write review screenshots under .playwright-artifacts.
-verify-with-screenshots: (_title "verify-with-screenshots") dynamo web-unit web-lint web-vendor-check web-build py rust black-box notebook-test (web-test "--with-screenshots") mcp-test
+verify-with-screenshots: (_title "verify-with-screenshots") dynamo web-unit web-lint web-vendor-check web-build release-assets-test py rust black-box notebook-test (web-test "--with-screenshots") mcp-test
 
 # Repeat a test recipe on fewer CPU cores to find flaky tests: just flake web-test 5 2 -- lint
 flake recipe="" runs="5" cores="2" *args: (_title "flake")

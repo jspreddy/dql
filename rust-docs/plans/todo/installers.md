@@ -2,7 +2,7 @@
 
 **Priority:** High  
 **Area:** Release packaging, CI, `scripts/rust-install.sh`  
-**Status:** Not started. The README offers only git-URL installs until this is done.
+**Status:** In progress. Releases now carry binaries built by `.github/workflows/publish-binaries.yml`, named `dqlrs-<version>-<linux|macos>-<x86_64|aarch64>.tar.gz` and `dqlrs-<version>-windows-x86_64.zip`, each with a `.sha256` (recommendation steps 2 and 4). The install scripts (`scripts/install-dqlrs.sh` and `scripts/install-dqlrs.ps1`) and the README are done (steps 3, 5 and 7), and the duplicate `bin/install-rust.sh` is deleted. Step 6, checking a real release end to end, waits for the first release with binaries.
 
 ## Problem
 

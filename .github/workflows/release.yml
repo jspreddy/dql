@@ -14,6 +14,10 @@ name: Release dqlrs
 # When `version` is the current version and has no tag yet, nothing is bumped: the job tags the
 # v-rust commit where that version landed.
 #
+# 4. The binaries job (publish-binaries.yml) builds dqlrs for Linux, macOS and Windows at the
+#    tag and publishes them on the tag's GitHub Release. A dry run builds v-rust for every
+#    target and publishes nothing.
+#
 # Needs Settings > Actions > General > "Allow GitHub Actions to create and approve pull
 # requests", as the Changelog workflow does. The job never approves a pull request.
 on:
@@ -46,6 +50,8 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -233,3 +239,14 @@ jobs:
       - name: Refresh the changelog
         if: steps.bump.outputs.mode == 'bump' && inputs.dry_run == false
         run: gh workflow run changelog.yml --ref v-rust
+
+  # In this run, not a separate one: the tag pushed with the job token starts no workflow.
+  binaries:
+    needs: release
+    uses: ./.github/workflows/publish-binaries.yml
+    permissions:
+      contents: write
+    with:
+      tag: dqlrs-${{ needs.release.outputs.version }}
+      ref: ${{ inputs.dry_run && 'v-rust' || format('dqlrs-{0}', needs.release.outputs.version) }}
+      publish: ${{ !inputs.dry_run }}
