@@ -6,7 +6,7 @@ A "Bump version" commit closes a section. Changes after that bump belong to the
 next bump, or to Unreleased when no later bump exists. Each line is a commit; the
 latest commit of each pull request, stacked ones included, names that pull request.
 
-## Unreleased (2026-12-15)
+## dqlrs 0.7.12-alpha.3 (2026-12-15)
 
 Agents: Claude Opus 5.5
 
