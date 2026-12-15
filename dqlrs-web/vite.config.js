@@ -18,19 +18,16 @@ const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const vendor = (file) => here(`./static/vendor/${file}`);
 
 // The same names as the import map in static/index.html, which the browser uses when dqlrs
-// serves the files directly.
+// serves the files directly. CodeMirror and Lezer are one tree-shaken bundle, written by
+// `just web-vendor` (scripts/vendor.mjs) from the npm packages.
 const importMap = {
-  "@codemirror/state": vendor("codemirror-state.js"),
-  "@codemirror/view": vendor("codemirror-view.js"),
-  "@codemirror/language": vendor("codemirror-language.js"),
-  "@codemirror/commands": vendor("codemirror-commands.js"),
-  "@codemirror/streamparser": vendor("streamparser.js"),
-  "@lezer/common": vendor("lezer-common.js"),
-  "@lezer/highlight": vendor("lezer-highlight.js"),
-  "@marijn/find-cluster-break": vendor("find-cluster-break.js"),
-  crelt: vendor("crelt.js"),
-  "style-mod": vendor("style-mod.js"),
-  "w3c-keyname": vendor("w3c-keyname.js"),
+  "@codemirror/commands": vendor("codemirror.js"),
+  "@codemirror/language": vendor("codemirror.js"),
+  "@codemirror/state": vendor("codemirror.js"),
+  "@codemirror/streamparser": vendor("codemirror.js"),
+  "@codemirror/view": vendor("codemirror.js"),
+  "@lezer/common": vendor("codemirror.js"),
+  "@lezer/highlight": vendor("codemirror.js"),
   mermaid: vendor("mermaid.js"),
 };
 

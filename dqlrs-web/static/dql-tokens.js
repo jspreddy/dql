@@ -5,7 +5,7 @@
  * CodeMirror tag names (`keyword`, `typeName`, `variableName.function`,
  * `bool`, `null`). The parser treats these words as case-insensitive.
  */
-import { StringStream } from "./vendor/streamparser.js";
+import { StringStream } from "./vendor/codemirror.js";
 
 const groups = {
   keyword: [

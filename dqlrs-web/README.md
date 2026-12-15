@@ -28,10 +28,22 @@ Design guidelines, the shared components (`static/components.css`), and the late
 | `just web-dev` | `npm run dev` | Vite dev server on `127.0.0.1:5173` with hot reload, in front of a running `just web`. `/api` and the launch link go to `dqlrs` (`DQLRS_WEB_URL`, default `http://127.0.0.1:8765`). |
 | `just web-unit` | `npm test` | Vitest unit tests in `tests/*.test.mjs`. `npm run test:watch` reruns them on save. |
 | `just web-lint` | `npm run lint` | Biome lint of `static/`, `tests/`, and `playwright/`. `npm run lint:fix` applies safe fixes. The formatter is off, so existing files keep their layout. |
+| `just web-vendor` | `npm run vendor` | Writes `static/vendor/` from the npm packages pinned in `package.json` (see below). `just web-vendor-check` (`npm run vendor -- --check`) fails when the committed files differ. |
 | `just web-build` | `npm run build` | Vite production build into `dist/` (ignored by git). It checks that the module graph resolves and bundles; `npm run preview` serves it. The binary does not ship `dist/`. |
 
-To work with the dev server, start `just web`, then `just web-dev`, and open the launch link `dqlrs` prints with port `5173` in place of `8765`. The session cookie is for `127.0.0.1`, which both ports share. The import names in the import map in `static/index.html` (`@codemirror/state`, `mermaid`, …) are repeated as aliases in `vite.config.js`; change both together. The vendored libraries in `static/vendor/` are not npm dependencies.
+To work with the dev server, start `just web`, then `just web-dev`, and open the launch link `dqlrs` prints with port `5173` in place of `8765`. The session cookie is for `127.0.0.1`, which both ports share. The import names in the import map in `static/index.html` (`@codemirror/state`, `mermaid`, …) are repeated as aliases in `vite.config.js`; change both together.
 
-`just verify` runs `web-unit`, `web-lint`, and `web-build`. The recipes run `npm ci` when `node_modules` is missing or older than `package-lock.json`.
+### Vendored libraries
+
+The libraries the page loads are npm dependencies pinned to exact versions in `package.json`. `just web-vendor` (`scripts/vendor.mjs`) writes them into `static/vendor/`, and those files are committed, so the binary bundles them with the rest of `static/` and building `dqlrs` needs no Node:
+
+- `codemirror.js`: CodeMirror and Lezer as one bundle, tree-shaken by esbuild to the names `static/*.js` imports. The script finds those imports itself. The import map points every CodeMirror and Lezer package name at this file.
+- `mermaid.js`: mermaid's ESM build as one module, loaded only when a diagram is shown.
+- `fonts/`: the Noto Sans files and licence from `@fontsource-variable/noto-sans`. `fonts/noto-sans.css` is written by hand.
+- `icons/` come from Google's material-design-icons repository, not npm, and the script leaves them alone.
+
+To update a library, change its version in `package.json`, run `npm install` and `just web-vendor`, and commit both. When you import a CodeMirror or Lezer name the app didn't use before, run `just web-vendor` too. `just web-unit` fails until the bundle exports it.
+
+`just verify` runs `web-unit`, `web-lint`, `web-vendor-check`, and `web-build`. The recipes run `npm ci` when `node_modules` is missing or older than `package-lock.json`.
 
 Playwright coverage lives in `playwright/`. `just web-test` runs the suite in system Chrome against a temporary copy of `playwright/fixtures` and DynamoDB Local. Pass Playwright arguments after `--`, for example `just web-test -- tests/editor.spec.js`. Review screenshots are off unless you pass `--with-screenshots` (`just web-test -- --with-screenshots`). From `playwright/`, `npm test` is the same suite, and `PLAYWRIGHT_SCREENSHOTS=1` turns the shots on.

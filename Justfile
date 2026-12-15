@@ -314,7 +314,7 @@ web *args: (_title "web")
     fi
     exec ./dqlrs-web/run.sh "${mcp[@]}" "${args[@]}"
 
-# Install the dqlrs-web npm packages (Vite, Vitest, Biome) when they are missing or stale
+# Install the dqlrs-web npm packages (Vite, Vitest, Biome, and the vendored libraries) when they are missing or stale
 [group('web')]
 web-install:
     #!/usr/bin/env bash
@@ -338,6 +338,16 @@ web-lint: (_title "web-lint") web-install
 [group('web')]
 web-build: (_title "web-build") web-install
     cd "{{justfile_directory()}}/dqlrs-web" && ./node_modules/.bin/vite build
+
+# Write dqlrs-web/static/vendor from the pinned npm packages: the tree-shaken CodeMirror bundle, mermaid, and the Noto Sans files
+[group('web')]
+web-vendor: (_title "web-vendor") web-install
+    cd "{{justfile_directory()}}/dqlrs-web" && node scripts/vendor.mjs
+
+# Fail when dqlrs-web/static/vendor differs from what `just web-vendor` writes
+[group('web')]
+web-vendor-check: (_title "web-vendor-check") web-install
+    cd "{{justfile_directory()}}/dqlrs-web" && node scripts/vendor.mjs --check
 
 # Vite dev server for DQLRS Web on 127.0.0.1:5173, in front of a running `just web` (DQLRS_WEB_URL, default http://127.0.0.1:8765)
 [group('web')]
@@ -495,13 +505,13 @@ check: (_title "check") py-sync py-lint rust-fmt rust-clippy
 fix: (_title "fix") py-sync py-fix rust-fix
 
 # Every test suite. Starts DynamoDB Local, syncs Python, and builds release dqlrs first.
-test: (_title "test") dynamo py-sync rust-build web-unit web-lint web-build py-test rust-test rust-local rust-smoke black-box notebook-test web-test mcp-test
+test: (_title "test") dynamo py-sync rust-build web-unit web-lint web-vendor-check web-build py-test rust-test rust-local rust-smoke black-box notebook-test web-test mcp-test
 
 # Static analysis, package builds, and every test suite. Does not call `test`.
-verify: (_title "verify") dynamo web-unit web-lint web-build py rust black-box notebook-test web-test mcp-test
+verify: (_title "verify") dynamo web-unit web-lint web-vendor-check web-build py rust black-box notebook-test web-test mcp-test
 
 # Same as verify, and the web tests write review screenshots under .playwright-artifacts.
-verify-with-screenshots: (_title "verify-with-screenshots") dynamo web-unit web-lint web-build py rust black-box notebook-test (web-test "--with-screenshots") mcp-test
+verify-with-screenshots: (_title "verify-with-screenshots") dynamo web-unit web-lint web-vendor-check web-build py rust black-box notebook-test (web-test "--with-screenshots") mcp-test
 
 # Repeat a test recipe on fewer CPU cores to find flaky tests: just flake web-test 5 2 -- lint
 flake recipe="" runs="5" cores="2" *args: (_title "flake")
