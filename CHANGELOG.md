@@ -6,11 +6,31 @@ A "Bump version" commit closes a section. Changes after that bump belong to the
 next bump, or to Unreleased when no later bump exists. Each line is a commit; the
 latest commit of each pull request, stacked ones included, names that pull request.
 
-## Unreleased (2026-12-14)
+## Unreleased (2026-12-15)
 
 Contributors: [Sai Jonnala](https://github.com/jspreddy)\
 Agents: Claude, Cursor Agent, <a href="https://github.com/dependabot%5Bbot%5D">dependabot[bot]</a>
 
+- [6c9b9bc](https://github.com/jspreddy/dql/commit/6c9b9bcfe49f442e0acdf80949745e23d089c67b) chore(web): drop the mermaid version guard; the exact pin is enough ([#378](https://github.com/jspreddy/dql/pull/378))
+- [2e1e213](https://github.com/jspreddy/dql/commit/2e1e213e7332475a4ed022d86fa0de796be1c01e) chore(web): mark the vendor bundles as generated, and lock mermaid to 12.3.0
+- [6bd03d5](https://github.com/jspreddy/dql/commit/6bd03d545fd5c5530ff3a536473b6c5589f11858) chore(web): fix the Biome warnings and fail the lint on new ones
+- [9331749](https://github.com/jspreddy/dql/commit/9331749ebc8322e0dcd9d2a26c10a162a983e49e) build(cli): rebuild dqlrs when the web assets change, and test the bundle is inside it
+- [0e13195](https://github.com/jspreddy/dql/commit/0e131951f000b19e082f23f227c588c2bdb93bf6) feat(web): vendor the page's libraries from pinned npm packages, with CodeMirror tree-shaken
+- [82f78da](https://github.com/jspreddy/dql/commit/82f78da8856cabf54812f27a2598b6e5e0f02695) test(web): dispatch the tree click in the server-away retry test
+- [59327c0](https://github.com/jspreddy/dql/commit/59327c0ab9f488b9a97f26208011ddf7588841fd) test(web): screenshot the unlock form once the server notice closes ([#370](https://github.com/jspreddy/dql/pull/370))
+- [013d655](https://github.com/jspreddy/dql/commit/013d65562490b7a575d0bdfb71d86087e5ef507b) test(web): screenshots for the usability notes the other specs don't show
+- [9e313df](https://github.com/jspreddy/dql/commit/9e313df7c790335c1c5bbf8ae0371c394064c575) fix(web): say what the agent prompts allow
+- [dda533a](https://github.com/jspreddy/dql/commit/dda533a2d9a3e6ac95deeb2c76964631527811a7) fix(web): keep a cancelled run and a new config in the task
+- [7dc1daa](https://github.com/jspreddy/dql/commit/7dc1daa6a9d553de6488aef10a17c3b8e923aec2) fix(web): help the cache password fields before submit
+- [248b3e7](https://github.com/jspreddy/dql/commit/248b3e7e3d1634af9333d83816f3c76fb2bdc297) test(web): run the cache status tests under Vitest
+- [7cebc8a](https://github.com/jspreddy/dql/commit/7cebc8a25a2ec94474561ff6ec14f4dcc3ab618d) fix(web): name the cache header by what it is asking for
+- [7cfaabc](https://github.com/jspreddy/dql/commit/7cfaabc3d06874b6397c05faa6ce5aab196d67f6) fix(cli,web): say what a failed or postponed cache unlock means
+- [d020701](https://github.com/jspreddy/dql/commit/d020701de270fbdb7c765ff30e18fbf2a516f183) test(web): run the cache key message tests under Vitest
+- [9bee263](https://github.com/jspreddy/dql/commit/9bee263f99adc043853889fadc77225aa75d11ae) fix(web): give each cache password failure its own message
+- [4616f96](https://github.com/jspreddy/dql/commit/4616f9684c9ecc4a80733fd55515896810e1a6fe) docs: drop the cache-dialog-on-load finding
+- [19c4809](https://github.com/jspreddy/dql/commit/19c480927514fa7f9f6e2835951902e5ce34cfeb) docs: record feat/security usability findings
+- [f5068c1](https://github.com/jspreddy/dql/commit/f5068c1190073e106f0a6c2016b2ade5fb6b236d) feat(web): make dqlrs-web an npm project with Vite, Vitest and Biome
+- [3f6bacd](https://github.com/jspreddy/dql/commit/3f6bacddb4329113b2113fa6c715e6c01ad40aec) docs(ui-plans): evaluate UI SDK web components for dqlrs web
 - [881c0bc](https://github.com/jspreddy/dql/commit/881c0bcca772e3b10c50213fca74d5d0d95c464a) build(deps): Bump nbconvert from 7.17.1 to 7.17.2 in /notebook ([#375](https://github.com/jspreddy/dql/pull/375))
 - [b1b7a21](https://github.com/jspreddy/dql/commit/b1b7a21a9c6693b4f17d013cd2def14e41f0ab4f) docs(security): update the HTML review for feat/security after the cache key merge ([#361](https://github.com/jspreddy/dql/pull/361))
 - [5308921](https://github.com/jspreddy/dql/commit/5308921ea12329b146f2f6e9ea97cf06be641e69) docs(security): add HTML code review of feat/security through fix-18
