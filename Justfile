@@ -479,7 +479,7 @@ changelog *args: (_title "changelog")
 changelog-check: (_title "changelog-check")
     cd "{{justfile_directory()}}" && { git fetch -q origin '+refs/pull/*/head:refs/remotes/origin/pull/*' 2>/dev/null || true; } && python3 scripts/changelog.py --check
 
-# Check the release asset names, packing, and notes (scripts/release_assets.py). Part of check.
+# Check the release asset names, packing, and notes (scripts/release_assets.py). Part of check, test and verify.
 [group('other')]
 release-assets-test: (_title "release-assets-test")
     cd "{{justfile_directory()}}" && python3 scripts/release_assets.py self-test
@@ -510,13 +510,13 @@ check: (_title "check") py-sync py-lint rust-fmt rust-clippy release-assets-test
 fix: (_title "fix") py-sync py-fix rust-fix
 
 # Every test suite. Starts DynamoDB Local, syncs Python, and builds release dqlrs first.
-test: (_title "test") dynamo py-sync rust-build web-unit web-lint web-vendor-check web-build py-test rust-test rust-local rust-smoke black-box notebook-test web-test mcp-test
+test: (_title "test") dynamo py-sync rust-build web-unit web-lint web-vendor-check web-build release-assets-test py-test rust-test rust-local rust-smoke black-box notebook-test web-test mcp-test
 
 # Static analysis, package builds, and every test suite. Does not call `test`.
-verify: (_title "verify") dynamo web-unit web-lint web-vendor-check web-build py rust black-box notebook-test web-test mcp-test
+verify: (_title "verify") dynamo web-unit web-lint web-vendor-check web-build release-assets-test py rust black-box notebook-test web-test mcp-test
 
 # Same as verify, and the web tests write review screenshots under .playwright-artifacts.
-verify-with-screenshots: (_title "verify-with-screenshots") dynamo web-unit web-lint web-vendor-check web-build py rust black-box notebook-test (web-test "--with-screenshots") mcp-test
+verify-with-screenshots: (_title "verify-with-screenshots") dynamo web-unit web-lint web-vendor-check web-build release-assets-test py rust black-box notebook-test (web-test "--with-screenshots") mcp-test
 
 # Repeat a test recipe on fewer CPU cores to find flaky tests: just flake web-test 5 2 -- lint
 flake recipe="" runs="5" cores="2" *args: (_title "flake")
