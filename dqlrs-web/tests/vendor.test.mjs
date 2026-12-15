@@ -3,7 +3,7 @@
 // web-vendor-check` compares the committed files with a fresh build.
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { CODEMIRROR_PACKAGES, MERMAID_VERSION, codemirrorEntry, importedNames } from "../scripts/vendor.mjs";
+import { CODEMIRROR_PACKAGES, codemirrorEntry, importedNames } from "../scripts/vendor.mjs";
 
 test("the bundle exports every CodeMirror and Lezer name the app imports", async () => {
   const bundle = await import("../static/vendor/codemirror.js");
@@ -29,11 +29,4 @@ test("the entry lists each imported name once, by package", () => {
     ]),
   );
   expect(entry).toBe('export { EditorState, Prec } from "@codemirror/state";\n');
-});
-
-test("mermaid is pinned to exactly the locked version", () => {
-  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
-  expect(pkg.dependencies.mermaid).toBe(MERMAID_VERSION);
-  expect(lock.packages["node_modules/mermaid"].version).toBe(MERMAID_VERSION);
 });

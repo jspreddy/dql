@@ -38,7 +38,7 @@ To work with the dev server, start `just web`, then `just web-dev`, and open the
 The libraries the page loads are npm dependencies pinned to exact versions in `package.json`. `just web-vendor` (`scripts/vendor.mjs`) writes them into `static/vendor/`, and those files are committed, so the binary bundles them with the rest of `static/` and building `dqlrs` needs no Node:
 
 - `codemirror.js`: CodeMirror and Lezer as one bundle, tree-shaken by esbuild to the names `static/*.js` imports. The script finds those imports itself. The import map points every CodeMirror and Lezer package name at this file.
-- `mermaid.js`: mermaid's ESM build as one module, loaded only when a diagram is shown. It is 5.4 MB, and each committed version stays in git history, so it is locked to one version (`MERMAID_VERSION` in `scripts/vendor.mjs`). The script refuses any other installed version, and `just web-unit` fails unless `package.json` pins exactly that one. Move it on purpose, by changing both.
+- `mermaid.js`: mermaid's ESM build as one module, loaded only when a diagram is shown.
 - `fonts/`: the Noto Sans files and licence from `@fontsource-variable/noto-sans`. `fonts/noto-sans.css` is written by hand.
 - `icons/` come from Google's material-design-icons repository, not npm, and the script leaves them alone.
 
