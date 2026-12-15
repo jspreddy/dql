@@ -1134,7 +1134,9 @@ test("says the server went away and retries the config call", async ({ page }) =
   await reveal(page, "queries/read.dql");
   await startupLint;
   await page.route("**/api/**", (route) => route.abort());
-  await node(page, "queries/read.dql").click();
+  // Any background request that fails from here on, such as the event stream reconnecting, opens
+  // the same dialog, and the dialog covers the tree. Dispatch the click so that cannot block it.
+  await node(page, "queries/read.dql").dispatchEvent("click");
   const pop = page.locator("#server-pop");
   await expect(pop).toBeVisible();
   await expect(page.locator("#server-pop-title")).toHaveText("The server went away");
