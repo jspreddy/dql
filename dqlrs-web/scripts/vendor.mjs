@@ -39,6 +39,12 @@ export const CODEMIRROR_PACKAGES = [
   "@lezer/highlight",
 ];
 
+// mermaid.js is 5.4 MB, and every version that is committed stays in git history for good. It is
+// locked to this version: the build refuses any other, and tests/vendor.test.mjs fails unless
+// package.json pins it exactly. To move it, change this line and package.json together, then
+// run `npm install` and `just web-vendor`.
+export const MERMAID_VERSION = "12.3.0";
+
 const FONT_FILES = [
   "noto-sans-latin-ext-wght-italic.woff2",
   "noto-sans-latin-ext-wght-normal.woff2",
@@ -88,7 +94,18 @@ async function bundle(options) {
   return Buffer.from(result.outputFiles[0].contents);
 }
 
+function installedVersion(pkg) {
+  return JSON.parse(readFileSync(join(modules, pkg, "package.json"), "utf8")).version;
+}
+
 async function generate(out) {
+  const mermaid = installedVersion("mermaid");
+  if (mermaid !== MERMAID_VERSION) {
+    throw new Error(
+      `mermaid is locked to ${MERMAID_VERSION}, but ${mermaid} is installed. ` +
+        "Run `npm ci`, or move the lock in scripts/vendor.mjs on purpose.",
+    );
+  }
   mkdirSync(join(out, "fonts"), { recursive: true });
   writeFileSync(
     join(out, "codemirror.js"),
