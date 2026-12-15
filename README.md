@@ -8,22 +8,19 @@
 ways to work: a terminal UI, a browser editor, and a JupyterLab notebook. Your
 AI agent can use the same workspace over MCP.
 
-Latest release:
+Install on macOS, Linux or WSL:
 
 ```bash
-cargo install --git https://github.com/jspreddy/dql.git --tag dqlrs-0.7.11 \
-  --locked --root ~/.local dql-cli
+curl -fsSL https://raw.githubusercontent.com/jspreddy/dql/v-rust/scripts/install-dqlrs.sh | sh
 ```
 
-Latest on `v-rust` (newest changes, released or not):
+On Windows, in PowerShell:
 
-```bash
-cargo install --git https://github.com/jspreddy/dql.git --branch v-rust \
-  --locked --root ~/.local dql-cli
+```powershell
+irm https://raw.githubusercontent.com/jspreddy/dql/v-rust/scripts/install-dqlrs.ps1 | iex
 ```
 
-Needs [Rust/Cargo](https://rustup.rs/). The binary lands in `~/.local/bin`.
-More options: [Install](#install).
+No Rust needed. More options, including building from source: [Install](#install).
 
 Pick a surface:
 
@@ -198,29 +195,69 @@ It works everywhere DQL runs: the REPL, the web editor, a notebook cell, and
 
 ## Install
 
-Both clients install from GitHub. There are no prebuilt binaries yet.
-
 ### Rust `dqlrs` (recommended)
 
-Requires [Rust/Cargo](https://rustup.rs/). Both commands build `dqlrs` from
-source. Pick one.
+**Install script.** On macOS, Linux and WSL:
 
-**Latest release.** Releases are tagged `dqlrs-<version>`:
+```bash
+curl -fsSL https://raw.githubusercontent.com/jspreddy/dql/v-rust/scripts/install-dqlrs.sh | sh
+```
+
+It downloads the newest release for your OS and CPU, checks it against the
+release's SHA-256 checksum, and puts `dqlrs` in `~/.local/bin`. It needs no
+root and doesn't edit your shell profile: if `~/.local/bin` isn't on your
+`PATH`, it prints the line to add. Run it again to update.
+
+Set these after the pipe, for example `| DQLRS_VERSION=0.7.11 sh`:
+
+| Variable | Default |
+| --- | --- |
+| `DQLRS_VERSION` | the newest release, pre-releases included |
+| `DQLRS_INSTALL_DIR` | `~/.local/bin` |
+
+**Windows.** In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/jspreddy/dql/v-rust/scripts/install-dqlrs.ps1 | iex
+```
+
+It installs `dqlrs.exe` in `%LOCALAPPDATA%\Programs\dqlrs` and adds that folder
+to your user `PATH`; open a new terminal afterwards. Set
+`$env:DQLRS_VERSION` or `$env:DQLRS_INSTALL_DIR` first to change the defaults,
+or `$env:DQLRS_NO_MODIFY_PATH = "1"` to leave `PATH` alone.
+
+**Manual download.** Every release on the
+[Releases page](https://github.com/jspreddy/dql/releases) has a `.tar.gz` for
+Linux and macOS (x86_64 and ARM64) and a `.zip` for Windows x86_64, each with a
+`.sha256`. On WSL, use the Linux file. Notes:
+
+- The Linux builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36
+  and later). On Alpine or other musl systems, build from source.
+- The macOS and Windows binaries are not signed. A file downloaded in a browser
+  on macOS needs `xattr -d com.apple.quarantine dqlrs` before it runs. The
+  install script doesn't, because `curl` doesn't mark files that way.
+
+If no release has a build for your platform, the script says so and prints the
+`cargo install` command below.
+
+**Build from source.** Requires [Rust/Cargo](https://rustup.rs/). Pick one.
+
+The latest release. Releases are tagged `dqlrs-<version>`:
 
 ```bash
 cargo install --git https://github.com/jspreddy/dql.git --tag dqlrs-0.7.11 \
   --locked --root ~/.local dql-cli
 ```
 
-**Latest on `v-rust`.** The newest changes, released or not:
+The latest on `v-rust`, with the newest changes, released or not:
 
 ```bash
 cargo install --git https://github.com/jspreddy/dql.git --branch v-rust \
   --locked --root ~/.local dql-cli
 ```
 
-Run either command again to update. Add `~/.local/bin` to your `PATH` if
-needed. The binary is `dqlrs`. Every release is listed in
+Run either `cargo` command again to update. Add `~/.local/bin` to your `PATH`
+if needed. The binary is `dqlrs`. Every release is listed in
 [CHANGELOG.md](CHANGELOG.md).
 
 More: [`rust-docs/README.md`](rust-docs/README.md).

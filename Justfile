@@ -148,10 +148,10 @@ rust-build: (_title "rust-build")
 rust-install: (_title "rust-install")
     cd "{{justfile_directory()}}/rust-impl" && cargo install --path crates/dql-cli --locked --force --root "{{home_directory()}}/.local"
 
-# Install the release dql binary from GitHub. Override with DQL_VERSION, DQL_INSTALL_DIR, or DQL_REPO.
+# Install the newest dqlrs release binary from GitHub into ~/.local/bin. Override with DQLRS_VERSION, DQLRS_INSTALL_DIR, or DQLRS_REPO.
 [group('rust')]
 rust-install-release: (_title "rust-install-release")
-    "{{justfile_directory()}}/scripts/rust-install.sh"
+    sh "{{justfile_directory()}}/scripts/install-dqlrs.sh"
 
 # Smoke-test the release dqlrs binary (fails if DynamoDB Local is down)
 [group('rust')]

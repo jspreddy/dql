@@ -9,7 +9,7 @@ or remain incomplete.
 
 | Topic | Python | Rust |
 | --- | --- | --- |
-| Recommended install | `uv tool install` from the git URL | `cargo install --git` from the git URL |
+| Recommended install | `uv tool install` from the git URL | the install script ([README](../README.md#install)), or `cargo install --git` from the git URL |
 | Development branch | `v-next` | `v-rust` |
 
 Rust install examples:

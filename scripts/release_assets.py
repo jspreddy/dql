@@ -123,7 +123,24 @@ def notes(version: str, changelog: str, tag: str, repo: str) -> str:
             ("Windows x86_64", "x86_64-pc-windows-msvc"),
         )
     )
+    raw = f"https://raw.githubusercontent.com/{repo}/{tag}/scripts"
     return f"""{section}
+
+## Install
+
+macOS, Linux and WSL:
+
+```bash
+curl -fsSL {raw}/install-dqlrs.sh | DQLRS_VERSION={version} sh
+```
+
+Windows (PowerShell):
+
+```powershell
+$env:DQLRS_VERSION = "{version}"; irm {raw}/install-dqlrs.ps1 | iex
+```
+
+The scripts pick the right file below, check its SHA-256, and install `dqlrs`.
 
 ## Downloads
 
@@ -163,8 +180,9 @@ def self_test() -> None:
     assert changelog_section(log, "0.7.11") == "- old"
     assert changelog_section(log, "0.7.1") == ""
     body = notes("0.7.12", log, "dqlrs-0.7.12", "o/r")
-    assert body.startswith("- one\n- two\n\n## Downloads")
+    assert body.startswith("- one\n- two\n\n## Install")
     assert "`dqlrs-0.7.12-windows-x86_64.zip`" in body and "--tag dqlrs-0.7.12" in body
+    assert "o/r/dqlrs-0.7.12/scripts/install-dqlrs.sh | DQLRS_VERSION=0.7.12 sh" in body
     assert "CHANGELOG.md" in notes("9.9.9", log, "dqlrs-9.9.9", "o/r")
 
     with tempfile.TemporaryDirectory() as tmp:

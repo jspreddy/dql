@@ -39,7 +39,7 @@ crates/
   dql-output/   # formatters, display backends, table-meta text
 ```
 
-Helpers live at the repo root: [`../scripts/`](../scripts/) (`rust-smoke-test.sh`, `install_dynamodb_local.sh`, `rust-install.sh`, `bump-version.sh`).
+Helpers live at the repo root: [`../scripts/`](../scripts/) (`rust-smoke-test.sh`, `install_dynamodb_local.sh`, `install-dqlrs.sh`, `bump-version.sh`).
 
 Default CLI backend is live AWS. `DQL_BACKEND=memory` is for offline demos and
 smoke tests. Engine unit tests use `MemoryBackend` directly. DynamoDB Local is

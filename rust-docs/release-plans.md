@@ -4,8 +4,10 @@ Status: section 1's builds and publishing are done: `release.yml` calls
 [`publish-binaries.yml`](../.github/workflows/publish-binaries.yml), which builds Linux
 (x86_64 and aarch64, which WSL also runs), macOS (x86_64 and aarch64), and Windows x86_64, and
 publishes them on the tag's GitHub Release. See "Binaries on the GitHub Release" in
-[`rust-impl/README.md`](../rust-impl/README.md). The install script and `dqlrs update` are
-not started.
+[`rust-impl/README.md`](../rust-impl/README.md). The install scripts are done too:
+[`scripts/install-dqlrs.sh`](../scripts/install-dqlrs.sh) (macOS, Linux, WSL) and
+[`scripts/install-dqlrs.ps1`](../scripts/install-dqlrs.ps1) (Windows), shown in the README.
+`dqlrs update` is not started.
 
 Today a release is a `dqlrs-<version>` tag made by the **Release dqlrs** workflow
 ([`release.yml`](../.github/workflows/release.yml)). Users build from source with
@@ -62,25 +64,30 @@ Question 1 decides whether this ships with binaries or as notes only.
 
 ### Install script
 
-[`bin/install-rust.sh`](../bin/install-rust.sh) already downloads release assets. Bring
-it up to date:
+Done. `scripts/install-dqlrs.sh` (POSIX `sh`, so `curl … | sh` works on dash) and
+`scripts/install-dqlrs.ps1` (`irm … | iex`) replace the old bash script and its copy in
+`bin/`:
 
-- Asset names as above, and verify the `.sha256`.
-- `DQL_VERSION=latest` (default) reads the latest release from the GitHub API.
-  `DQL_VERSION=0.7.11` pins one. `DQL_VERSION=v-rust` runs
-  `cargo install --branch v-rust`, since there is no binary for the branch.
-- Install to `~/.local/bin` by default, as the README does today.
+- They use the asset names above and verify the `.sha256` before installing.
+- `DQLRS_VERSION` pins a version. By default they take the newest `dqlrs-*` release from
+  the GitHub API, pre-releases included, since `releases/latest` skips pre-releases.
+- `sh` installs to `~/.local/bin` and only prints a `PATH` line. PowerShell installs to
+  `%LOCALAPPDATA%\Programs\dqlrs` and adds it to the user `PATH`, unless
+  `DQLRS_NO_MODIFY_PATH=1`.
+- With no build for the platform (musl, glibc older than 2.35, 32-bit Windows), they say
+  so and print the `cargo install` command.
+- Each release's notes show both commands pinned to that tag.
 
-README: add `curl -LsSf https://raw.githubusercontent.com/jspreddy/dql/v-rust/bin/install-rust.sh | sh`
-above the `cargo install` commands, and keep both cargo commands for people who build
-from source. `pre-release-replacements` in `rust-impl/crates/dql-cli/release.toml` keeps
-pinning the cargo `--tag`; add the script's `DQL_VERSION` example there if it shows one.
+The README shows both scripts above the `cargo install` commands, which it keeps for
+building from source. `pre-release-replacements` in `rust-impl/crates/dql-cli/release.toml`
+still pins the one cargo `--tag` in `README.md`.
 
 ### Checks
 
 - A dry run of `release.yml` builds all targets without publishing.
 - The install script gets a test that installs a published release into a temporary
-  directory and runs `dqlrs --version`.
+  directory and runs `dqlrs --version`. Not done yet: both scripts were tested by hand
+  against a local server, including a bad checksum and a missing version.
 
 ## 2. `dqlrs update`
 

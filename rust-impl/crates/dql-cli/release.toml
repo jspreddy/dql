@@ -5,6 +5,6 @@
 # them on the last stable release (cargo-release's `prerelease = false` default). `exactly`
 # fails the bump when a README stops pinning the tag. Paths are relative to this crate.
 pre-release-replacements = [
-  { file = "../../../README.md", search = "dqlrs-[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?", replace = "dqlrs-{{version}}", exactly = 2 },
+  { file = "../../../README.md", search = "dqlrs-[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?", replace = "dqlrs-{{version}}", exactly = 1 },
   { file = "../../../rust-docs/README.md", search = "dqlrs-[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?", replace = "dqlrs-{{version}}", exactly = 1 },
 ]
