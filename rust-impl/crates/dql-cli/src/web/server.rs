@@ -4310,7 +4310,7 @@ DROP TABLE other;
         let request = "\
 GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n\
 GET /app.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n\
-GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+GET /vendor/codemirror.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
         let started = Instant::now();
         stream.write_all(request.as_bytes()).unwrap();
         let mut buf = Vec::new();
@@ -6188,6 +6188,47 @@ GET /vendor/codemirror-language.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: cl
                 assert!(ASSETS.get_file(path).is_some(), "missing font file {path}");
             }
         }
+    }
+
+    // The import map in index.html names the scripts the page loads. Each one must be inside the
+    // binary: the tree-shaken CodeMirror bundle and mermaid, written by `just web-vendor`.
+    #[test]
+    fn the_binary_holds_every_script_the_import_map_names() {
+        let page = ASSETS
+            .get_file("index.html")
+            .unwrap()
+            .contents_utf8()
+            .unwrap();
+        let start = page
+            .find(r#"<script type="importmap">"#)
+            .expect("import map");
+        let end = start + page[start..].find("</script>").unwrap();
+        let body = &page[start..end];
+        let map: Value = serde_json::from_str(&body[body.find('{').unwrap()..]).unwrap();
+        let imports = map["imports"].as_object().unwrap();
+        assert_eq!(imports["@codemirror/view"], "/vendor/codemirror.js");
+        assert_eq!(imports["mermaid"], "/vendor/mermaid.js");
+        for (name, path) in imports {
+            let path = path.as_str().unwrap().trim_start_matches('/');
+            let file = ASSETS
+                .get_file(path)
+                .unwrap_or_else(|| panic!("{name} maps to {path}, which is not in the binary"));
+            assert!(!file.contents().is_empty(), "{path} is empty");
+            assert_eq!(content_type(path), "text/javascript; charset=utf-8");
+        }
+        let bundle = ASSETS
+            .get_file("vendor/codemirror.js")
+            .unwrap()
+            .contents_utf8()
+            .unwrap();
+        assert!(
+            bundle.contains("EditorView"),
+            "codemirror.js has no EditorView"
+        );
+        assert!(
+            ASSETS.get_file("vendor/codemirror-view.js").is_none(),
+            "the per-package CodeMirror files are replaced by codemirror.js"
+        );
     }
 
     fn http_anon(addr: SocketAddr, method: &str, path: &str, body: &str) -> String {
