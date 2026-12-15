@@ -6,6 +6,15 @@ A "Bump version" commit closes a section. Changes after that bump belong to the
 next bump, or to Unreleased when no later bump exists. Each line is a commit; the
 latest commit of each pull request, stacked ones included, names that pull request.
 
+## Unreleased (2026-12-15)
+
+Agents: Claude Opus 5.5
+
+- [08502bc](https://github.com/jspreddy/dql/commit/08502bc88bcb28da84fc6dee9750b04abbadd6b2) feat(install): one-line install scripts for macOS, Linux, WSL and Windows ([#379](https://github.com/jspreddy/dql/pull/379))
+- [b1a14bf](https://github.com/jspreddy/dql/commit/b1a14bf63d304dede075fabc43b40f536feb70fe) build: run release-assets-test in just test and just verify
+- [f57595a](https://github.com/jspreddy/dql/commit/f57595ac4d0e44b1cbf7472e07eceb99b852de9c) ci(release): keep the binaries as run artifacts on a build-only run
+- [366592b](https://github.com/jspreddy/dql/commit/366592b6f061b4ae8d1778da6a96ad764c05fc6b) ci(release): publish dqlrs binaries for Linux, macOS and Windows to GitHub Releases
+
 ## dqlrs 0.7.12-alpha.2 (2026-12-15)
 
 Contributors: [Sai Jonnala](https://github.com/jspreddy)\
