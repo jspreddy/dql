@@ -92,6 +92,21 @@ A leading label and one control in a single 24px bordered box, read as one phras
 
 Use it instead of a separate uppercase field label when the label is a word that leads into the value.
 
+### Combo (`.combo`, `combo.js`)
+
+A 24px box with a list that opens right under it. The list's left edge is the box's left edge. It is at least as wide as the box, and wider when its labels need the room. Typing in the box filters the list. Arrow keys move through it, Enter or Tab takes the match, and Escape closes it. Every dropdown in the table browser is a combo (Index, attribute, condition, size, type), so they all look and work the same.
+
+```js
+const op = createCombo({ label: "Condition" });          // a fixed choice, like a <select>
+const attr = createCombo({ editable: true, label: "Filter attribute", placeholder: "attribute" });
+op.setItems([{ value: "eq", label: "=" }, { value: "begins_with", label: "begins with" }], "eq");
+```
+
+- A fixed combo's `value` is always one of its items; what was typed and not taken goes back to the chosen label. An editable combo's `value` is the text typed, and its list only suggests.
+- It fires bubbling `input` and `change` events with the wrapper as the target, like a form control. An item's `hint` shows muted on the right, such as an attribute's key role.
+- In an input group, the combo drops its own border, as a `<select>` does.
+- Don't use a native `<select>` or `<datalist>` in the table browser: the browser draws their lists, away from the box and in its own style.
+
 ### Icon button (`.icon-btn`)
 
 A 28px square with one 12 to 14px icon, such as a dialog's close. It needs an `aria-label`. Add `data-tip` when the icon alone doesn't say what it does.

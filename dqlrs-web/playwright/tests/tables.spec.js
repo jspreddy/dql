@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "../support/app.js";
 import { playwrightArtifact } from "../support/artifacts.js";
-import { colorPattern, openResultPane, pressMod, replaceEditor, themeColor } from "../support/helpers.js";
+import { colorPattern, comboLabels, openResultPane, pick, pressMod, replaceEditor, themeColor } from "../support/helpers.js";
 
 test("opens the table browser from the #tables hash", async ({ page, app }) => {
   await page.goto(`${app.baseURL}/#tables`);
@@ -1161,21 +1161,21 @@ test("table query dropdowns keep one style and width", async ({ page, app }, tes
   expect(sourceBox).toMatchObject({ width: 380, border: "0px" });
   expect(await box(page.locator("#table-query-source-wrap"))).toMatchObject({ height: 24, radius: "6px", border: "1px" });
 
-  await op.selectOption("begins_with");
+  await pick(op, "begins_with");
   expect(await box(op)).toEqual(equals);
-  await op.selectOption("size");
+  await pick(op, "size");
   const sizeOp = filter.locator('[data-testid="table-query-size-op"]');
   await expect(sizeOp).toBeVisible();
   const sizeEquals = await box(sizeOp);
   expect(sizeEquals).toMatchObject({ width: 64, height: 24, radius: "6px", border: "1px" });
-  await sizeOp.selectOption("le");
+  await pick(sizeOp, "le");
   expect(await box(sizeOp)).toEqual(sizeEquals);
-  await op.selectOption("attribute_type");
+  await pick(op, "attribute_type");
   const type = filter.locator('[data-testid="table-query-type"]');
   await expect(type).toBeVisible();
   const typeBox = await box(type);
   expect(typeBox).toMatchObject({ width: 88, height: 24, radius: "6px", border: "1px" });
-  await type.selectOption("BOOL");
+  await pick(type, "BOOL");
   expect(await box(type)).toEqual(typeBox);
   await page.locator("#table-query-controls").screenshot({
     path: playwrightArtifact(`table-query-dropdowns-${testInfo.project.name}.png`),
@@ -1212,7 +1212,7 @@ test("table browser scan and query pickers filter without typing DQL", async ({ 
   await expect(page.locator("#table-query-scan")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#table-query-query")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("#table-query-forward")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#table-query-source")).toHaveValue("");
+  await expect(page.locator("#table-query-source")).toHaveAttribute("data-value", "");
   // The source reads as one input group, "Index [ -- ▾ ]", with no separate label above it.
   const sourceGroup = page.locator("#table-query-source-wrap");
   await expect(sourceGroup).toHaveClass(/input-group/);
@@ -1225,17 +1225,21 @@ test("table browser scan and query pickers filter without typing DQL", async ({ 
   expect(Math.abs(groupBox.height - selectBox.height)).toBeLessThanOrEqual(2);
   expect(Math.round(groupBox.height)).toBe(24);
   // "--" (the default) adds nothing; Table adds `USING -`; an index adds `USING name`.
-  await expect(page.locator("#table-query-source option").first()).toHaveText("--");
-  await expect(page.locator("#table-query-source option").nth(1)).toHaveText("Table");
+  await expect(page.locator("#table-query-source .combo-input")).toHaveValue("--");
+  await page.locator("#table-query-source .combo-input").click();
+  const sourceOptions = page.getByRole("listbox", { name: "Table or index" }).getByRole("option");
+  await expect(sourceOptions.first()).toHaveText("--");
+  await expect(sourceOptions.nth(1)).toHaveText("Table");
+  await page.keyboard.press("Escape");
   await page.screenshot({ path: playwrightArtifact(`table-source-group-${testInfo.project.name}.png`) });
   await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name}`);
-  await page.locator("#table-query-source").selectOption("-");
+  await pick(page.locator("#table-query-source"), "-");
   await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} USING -`);
   await page.locator("#table-query-run").click();
   await expect(page.locator("#rows-table tbody tr")).toHaveCount(3);
-  await page.locator("#table-query-source").selectOption("");
+  await pick(page.locator("#table-query-source"), "");
   await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name}`);
-  await expect(page.locator("#table-query-source")).toContainText("by-status");
+  await expect.poll(() => comboLabels(page.locator("#table-query-source"))).toContain("by-status");
   const scanLead = await modeGroupBox(page);
   expect(scanLead.sourceLeft).toBeGreaterThanOrEqual(scanLead.buttonsRight - 1);
   expect(scanLead.sourceWidth).toBe(380);
@@ -1245,9 +1249,11 @@ test("table browser scan and query pickers filter without typing DQL", async ({ 
   await expect(filter).toBeVisible();
   const attr = filter.locator('[data-testid="table-query-attr"]');
   await expect(attr).toHaveValue("");
-  await expect(filter.locator("datalist option[value=id]")).toHaveCount(1);
-  await expect(filter.locator("datalist option[value=sk]")).toHaveCount(1);
-  await expect(filter.locator("datalist option[value=status]")).toHaveCount(1);
+  await attr.click();
+  const attrOptions = page.getByRole("listbox", { name: "Filter attribute" });
+  await expect(attrOptions.locator("[role=option][data-value=id]")).toHaveCount(1);
+  await expect(attrOptions.locator("[role=option][data-value=sk]")).toHaveCount(1);
+  await expect(attrOptions.locator("[role=option][data-value=status]")).toHaveCount(1);
   await attr.fill("status");
   await filter.locator('[data-testid="table-query-value"]').fill("open");
   await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} WHERE status = 'open'`);
@@ -1285,7 +1291,7 @@ test("table browser scan and query pickers filter without typing DQL", async ({ 
 
   await page.locator("#table-query-add-key").click();
   const range = page.locator('[data-testid="table-query-key-row"]').nth(1);
-  await range.locator('[data-testid="table-query-op"]').selectOption("eq");
+  await pick(range.locator('[data-testid="table-query-op"]'), "eq");
   await range.locator('[data-testid="table-query-value"]').fill("1");
   await page.locator("#table-query-reverse").click();
   await expect(page.locator("#table-query-dql")).toHaveText(
@@ -1295,7 +1301,7 @@ test("table browser scan and query pickers filter without typing DQL", async ({ 
   await expect(page.locator("#rows-table tbody tr")).toHaveCount(1);
   await expect(page.locator("#rows-table tbody td:not(.row-peek)").nth(1)).toHaveText("1");
 
-  await page.locator("#table-query-source").selectOption("by-status");
+  await pick(page.locator("#table-query-source"), "by-status");
   const indexLead = await modeGroupBox(page);
   expect(Math.abs(indexLead.sourceLeft - scanLead.sourceLeft)).toBeLessThanOrEqual(1);
   expect(indexLead.sourceWidth).toBe(scanLead.sourceWidth);
@@ -1347,7 +1353,7 @@ test("a scan shows no key conditions; its conditions are all filters", async ({ 
   const keys = page.locator('[data-testid="table-query-key-row"]');
   await keys.first().locator('[data-testid="table-query-value"]').fill("ada");
   await page.locator("#table-query-add-key").click();
-  await keys.nth(1).locator('[data-testid="table-query-op"]').selectOption("ge");
+  await pick(keys.nth(1).locator('[data-testid="table-query-op"]'), "ge");
   await keys.nth(1).locator('[data-testid="table-query-value"]').fill("2");
   await expect(page.locator("#table-query-dql")).toHaveText(`SELECT * FROM ${name} WHERE id = 'ada' AND sk >= 2`);
 
@@ -1407,7 +1413,8 @@ test("table browser suggests structure attributes and accepts a typed name", asy
   const filter = page.locator('[data-testid="table-query-filter-row"]');
   const attr = filter.locator('[data-testid="table-query-attr"]');
   await expect(attr).toHaveValue("");
-  await expect(filter.locator("datalist option[value=id]")).toHaveCount(1);
+  await attr.click();
+  await expect(page.getByRole("listbox", { name: "Filter attribute" }).locator("[role=option][data-value=id]")).toHaveCount(1);
   await attr.fill("ghost");
   await filter.locator('[data-testid="table-query-value"]').fill("nope");
   await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} WHERE ghost = 'nope'`);
@@ -1458,10 +1465,12 @@ test("table browser runs every DynamoDB condition function", async ({ page, app 
   const filter = page.locator('[data-testid="table-query-filter-row"]');
 
   const runFilter = async ({ attr, op, value, sizeOp, type, dql, count, has, missing }) => {
-    await filter.locator('[data-testid="table-query-op"]').selectOption(op);
+    await pick(filter.locator('[data-testid="table-query-op"]'), op);
     await filter.locator('[data-testid="table-query-attr"]').fill(attr);
-    if (type) await filter.locator('[data-testid="table-query-type"]').selectOption(type);
-    if (sizeOp) await filter.locator('[data-testid="table-query-size-op"]').selectOption(sizeOp);
+    // Typing leaves the suggestions open under the box; Escape closes them, as a person would.
+    await filter.locator('[data-testid="table-query-attr"]').press("Escape");
+    if (type) await pick(filter.locator('[data-testid="table-query-type"]'), type);
+    if (sizeOp) await pick(filter.locator('[data-testid="table-query-size-op"]'), sizeOp);
     const valueBox = filter.locator('[data-testid="table-query-value"]');
     if (value !== undefined && (await valueBox.isVisible())) await valueBox.fill(String(value));
     await expect(page.locator("#table-query-dql")).toHaveText(dql);
@@ -1536,7 +1545,7 @@ test("table browser runs every DynamoDB condition function", async ({ page, app 
   await page.locator('[data-testid="table-query-key-row"] [data-testid="table-query-value"]').fill("store-1");
   await page.locator("#table-query-add-key").click();
   const range = page.locator('[data-testid="table-query-key-row"]').nth(1);
-  await range.locator('[data-testid="table-query-op"]').selectOption("begins_with");
+  await pick(range.locator('[data-testid="table-query-op"]'), "begins_with");
   await range.locator('[data-testid="table-query-value"]').fill("ITEM#");
   await expect(page.locator("#table-query-dql")).toHaveText(
     `SELECT * FROM ${name} WHERE id = 'store-1' AND begins_with(sk, 'ITEM#')`,
@@ -1586,8 +1595,8 @@ test("table browser keys mode batch-gets typed hash and hash-range keys", async 
   await expect(page.locator("#table-query-key-section")).toBeHidden();
   await expect(page.locator("#table-query-filter-section")).toBeHidden();
   await expect(page.locator("#table-query-batch")).toBeVisible();
-  await expect(page.locator("#table-query-source")).toHaveValue("");
-  await expect(page.locator("#table-query-source")).toContainText("Table");
+  await expect(page.locator("#table-query-source")).toHaveAttribute("data-value", "");
+  await expect.poll(() => comboLabels(page.locator("#table-query-source"))).toContain("Table");
   await expect(page.locator("#table-query-run")).toBeDisabled();
   await expect(page.locator("#table-query-error")).toHaveText("Keys needs at least one key.");
 
@@ -1633,9 +1642,9 @@ test("table browser keys mode queries a chosen index", async ({ page, app }, tes
   await expect(page.locator("#rows-table tbody tr")).toHaveCount(3);
 
   await page.locator("#table-query-keys-mode").click();
-  await expect(page.locator("#table-query-source")).toHaveValue("");
+  await expect(page.locator("#table-query-source")).toHaveAttribute("data-value", "");
   const tableLead = await modeGroupBox(page);
-  await page.locator("#table-query-source").selectOption("by-status");
+  await pick(page.locator("#table-query-source"), "by-status");
   const indexLead = await modeGroupBox(page);
   expect(Math.abs(indexLead.sourceLeft - tableLead.sourceLeft)).toBeLessThanOrEqual(1);
   expect(indexLead.sourceWidth).toBe(tableLead.sourceWidth);
@@ -2109,4 +2118,137 @@ test("a slow preview answer never replaces a newer one", async ({ page, app }) =
   await page.waitForTimeout(300);
   await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} WHERE id = 'new'`);
   await page.unroute("**/api/table-read");
+});
+
+test("every table browser dropdown opens under its box, left-aligned, and filters as you type", async ({ page, app }, testInfo) => {
+  await page.goto(`${app.baseURL}/`);
+  await expect(page.locator("#file-name")).toHaveText("edit.dql");
+
+  const name = uniqueTable();
+  app.trackTable(name);
+  await replaceEditor(
+    page,
+    [
+      `DROP TABLE IF EXISTS ${name};`,
+      `CREATE TABLE ${name} (id STRING HASH KEY, sk NUMBER RANGE KEY) GLOBAL INDEX ('by-status', status STRING, sk NUMBER);`,
+      `INSERT INTO ${name} (id, sk, status, customer_lifetime_value_band) VALUES ('ada', 1, 'open', 'gold'), ('tom', 2, 'shut', 'tin');`,
+    ].join("\n"),
+  );
+  await pressMod(page, "A");
+  await page.locator("#run").click();
+  await expect(page.locator('[data-testid="result-note"]').filter({ hasText: "2 rows inserted" })).toBeVisible();
+  await page.locator("#table-search").evaluate((input, value) => {
+    input.value = value;
+  }, name);
+  await page.locator("#mode-tables").click();
+  await expect(page.locator("#rows-table tbody tr")).toHaveCount(2);
+
+  // The open list's left edge is the box's left edge, its top just under the box, and it is at
+  // least as wide as the box.
+  async function expectUnder(combo) {
+    const input = combo.locator(".combo-input");
+    const listId = await input.getAttribute("aria-controls");
+    const list = page.locator(`#${listId}`);
+    await expect(list).toBeVisible();
+    await expect(input).toHaveAttribute("aria-expanded", "true");
+    const box = await input.boundingBox();
+    const listBox = await list.boundingBox();
+    expect(Math.abs(listBox.x - box.x)).toBeLessThanOrEqual(1);
+    expect(listBox.y).toBeGreaterThanOrEqual(box.y + box.height);
+    expect(listBox.y).toBeLessThanOrEqual(box.y + box.height + 4);
+    expect(listBox.width).toBeGreaterThanOrEqual(box.width - 1);
+    return { list, box, listBox };
+  }
+
+  // Index: every choice, then typing narrows it; Enter takes the first match.
+  const source = page.locator("#table-query-source");
+  await source.locator(".combo-input").click();
+  const index = await expectUnder(source);
+  await expect(index.list.getByRole("option")).toHaveCount(3);
+  await page.keyboard.type("stat");
+  await expect(index.list.getByRole("option")).toHaveCount(1);
+  await expect(index.list.getByRole("option")).toContainText("by-status");
+  await page.keyboard.press("Enter");
+  await expect(index.list).toBeHidden();
+  await expect(source).toHaveAttribute("data-value", "by-status");
+  await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} USING by-status`);
+  // Typing something that matches nothing, then Escape, keeps the choice.
+  await source.locator(".combo-input").click();
+  await page.keyboard.type("zzz");
+  await expect(page.locator(`#${await source.locator(".combo-input").getAttribute("aria-controls")}`)).toContainText("No match");
+  await page.keyboard.press("Escape");
+  await expect(source).toHaveAttribute("data-value", "by-status");
+  await expect(source.locator(".combo-input")).toHaveValue(/^by-status/);
+  await pick(source, "");
+
+  // Attribute: suggestions with their key role, filtered by what is typed. A long name makes the
+  // list wider than the box, still from the box's left edge.
+  await page.locator("#table-query-add-filter").click();
+  const filter = page.locator('[data-testid="table-query-filter-row"]');
+  const attrCombo = filter.locator('.combo[data-field="attribute"]');
+  const attr = filter.locator('[data-testid="table-query-attr"]');
+  await attr.click();
+  const attrList = await expectUnder(attrCombo);
+  await expect(attrList.list.locator('[role=option][data-value="id"]')).toContainText("hash");
+  await expect(attrList.list.locator('[role=option][data-value="customer_lifetime_value_band"]')).toHaveCount(1);
+  expect(attrList.listBox.width).toBeGreaterThan(attrList.box.width);
+  await page.screenshot({ path: playwrightArtifact(`table-combo-attribute-${testInfo.project.name}.png`) });
+  await attr.pressSequentially("cust");
+  await expect(attrList.list.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(attr).toHaveValue("customer_lifetime_value_band");
+  await expect(attrList.list).toBeHidden();
+  // A name that is not suggested is still taken as typed.
+  await attr.fill("brand_new");
+  await page.keyboard.press("Escape");
+  await expect(attr).toHaveValue("brand_new");
+  await attr.fill("status");
+  await page.keyboard.press("Escape");
+
+  // Condition: the same box and list; typing "begins" picks begins with.
+  const op = filter.locator('[data-testid="table-query-op"]');
+  await op.locator(".combo-input").click();
+  const opList = await expectUnder(op);
+  await expect(opList.list.getByRole("option", { name: "=" })).toHaveAttribute("aria-selected", "true");
+  await page.screenshot({ path: playwrightArtifact(`table-combo-condition-${testInfo.project.name}.png`) });
+  await page.keyboard.type("begins");
+  await page.keyboard.press("Enter");
+  await expect(op).toHaveAttribute("data-value", "begins_with");
+  await expect(op.locator(".combo-input")).toHaveValue("begins with");
+  await filter.locator('[data-testid="table-query-value"]').fill("op");
+  await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} WHERE begins_with(status, 'op')`);
+
+  // Arrow keys move through the list; the size and type menus are the same combo.
+  await op.locator(".combo-input").click();
+  await page.keyboard.type("size");
+  await page.keyboard.press("Enter");
+  const sizeOp = filter.locator('[data-testid="table-query-size-op"]');
+  await sizeOp.locator(".combo-input").click();
+  await expectUnder(sizeOp);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(sizeOp).not.toHaveAttribute("data-value", "gt");
+  await pick(op, "attribute_type");
+  const type = filter.locator('[data-testid="table-query-type"]');
+  await type.locator(".combo-input").click();
+  await expectUnder(type);
+  await page.keyboard.type("bool");
+  await page.keyboard.press("Tab");
+  await expect(type).toHaveAttribute("data-value", "BOOL");
+
+  // All five look alike: 24px tall, 6px corners, the same arrow.
+  const looks = await page.locator("#table-query .combo").evaluateAll((nodes) =>
+    nodes
+      .filter((node) => !node.hidden)
+      .map((node) => {
+        const arrow = getComputedStyle(node, "::after");
+        return {
+          height: Math.round(node.getBoundingClientRect().height),
+          arrow: `${arrow.width} ${arrow.borderRightWidth} ${arrow.borderRightColor}`,
+        };
+      }),
+  );
+  expect(looks.length).toBeGreaterThanOrEqual(4);
+  for (const look of looks) expect(look.arrow).toBe(looks[0].arrow);
+  expect(looks.filter((look) => look.height !== 24 && look.height !== 22)).toEqual([]);
 });
