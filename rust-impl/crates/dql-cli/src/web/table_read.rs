@@ -970,10 +970,13 @@ impl<'a> Prepared<'a> {
         } else {
             "SCAN"
         };
+        // A Scan has no key conditions in DynamoDB, so key rows sent with one (an older page,
+        // a saved read) are filters there, like the rest.
+        let keys_are_filters = self.read.mode != "query";
         let conditions: Vec<String> = self
             .keys
             .iter()
-            .filter_map(|row| self.condition(row, false))
+            .filter_map(|row| self.condition(row, keys_are_filters))
             .chain(
                 self.read
                     .filters

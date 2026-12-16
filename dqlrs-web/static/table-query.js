@@ -301,8 +301,44 @@ export function defaultReadState() {
   };
 }
 
+/**
+ * A Scan has no key conditions in DynamoDB: every condition is a filter. Key rows a Query left
+ * behind become filters, ahead of the others, so the statement stays the same.
+ */
+function scanConditions(next) {
+  const moved = next.keys
+    .filter((row) => (row.attribute || "").trim())
+    .map((row) => ({ ...row, role: "", locked: false }));
+  next.filters = [...moved, ...next.filters];
+  next.keys = [];
+  return next;
+}
+
+/**
+ * Back in Query mode, a filter on one of the source's keys becomes that key's condition again,
+ * when its op is one a key condition allows. A Query's filter cannot name a key attribute.
+ */
+function promoteKeyFilters(table, next) {
+  for (const key of sourceKeys(table, next.source, next.mode)) {
+    if (next.keys.some((row) => row.attribute === key.name)) continue;
+    const allowed = new Set(opsFor("key", key.role, "query").map((op) => op.id));
+    const index = next.filters.findIndex((row) => row.attribute === key.name && allowed.has(row.op));
+    if (index < 0) continue;
+    const [row] = next.filters.splice(index, 1);
+    const promoted = { ...row, role: key.role, sizeOp: "" };
+    if (key.role === "hash") next.keys.unshift(promoted);
+    else next.keys.push(promoted);
+  }
+}
+
 export function ensureQueryKeys(table, state) {
-  const next = { ...state, keys: (state.keys || []).map((row) => ({ ...row })) };
+  const next = {
+    ...state,
+    keys: (state.keys || []).map((row) => ({ ...row })),
+    filters: (state.filters || []).map((row) => ({ ...row })),
+  };
+  if (next.mode === "scan") return scanConditions(next);
+  if (next.mode === "query") promoteKeyFilters(table, next);
   if (next.mode !== "query") {
     for (const row of next.keys) row.locked = false;
     return next;
@@ -499,7 +535,8 @@ export function attachTableQuery(host, handlers = {}) {
     forwardBtn.setAttribute("aria-pressed", state.order === "forward" ? "true" : "false");
     reverseBtn.setAttribute("aria-pressed", state.order === "reverse" ? "true" : "false");
     orderGroup.classList.toggle("hidden", isKeys);
-    keySection.classList.toggle("hidden", isKeys);
+    // Key conditions belong to a Query. A Scan reads every item and only filters.
+    keySection.classList.toggle("hidden", state.mode !== "query");
     filterSection.classList.toggle("hidden", isKeys);
     batchSection.classList.toggle("hidden", !isKeys);
     const source = sourceOf(table, state.source, "query");
