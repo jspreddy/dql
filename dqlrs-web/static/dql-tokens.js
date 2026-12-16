@@ -128,6 +128,29 @@ const WRITE_ACTIONS = new Set([
 ]);
 const ACTION_PREFIX = new Set(["EXPLAIN", "ANALYZE"]);
 
+/** Categories shown on the editor title, in that order. A scan is a select. */
+export const QUERY_KINDS = [
+  "create", "alter", "drop", "select", "insert", "update", "delete", "save", "load",
+];
+
+const KIND_OF = {
+  CREATE: "create",
+  ALTER: "alter",
+  DROP: "drop",
+  SELECT: "select",
+  SCAN: "select",
+  INSERT: "insert",
+  UPDATE: "update",
+  DELETE: "delete",
+  SAVE: "save",
+  LOAD: "load",
+};
+
+/** The title-bar category for a statement's action word, or "" when it has none. */
+export function queryKind(action) {
+  return KIND_OF[action] || "";
+}
+
 /**
  * One entry per query. `band` is `write` (light red), `write-even` (a darker
  * red on even queries), `alt` (very light stripe on even reads), or `plain`.
@@ -150,6 +173,7 @@ export function queryBands(text) {
       from: codeStart,
       to: end,
       write,
+      kind: queryKind(action),
       index: bands.length,
       band: write
         ? bands.length % 2 === 0 ? "write-even" : "write"
@@ -213,6 +237,15 @@ export function bandAppearance(band, options = {}) {
   }
   if (evenOdd && band.index % 2 === 0) return "alt";
   return "plain";
+}
+
+/** How many queries of each title-bar category are in `text`. */
+export function queryKindCounts(text) {
+  const counts = Object.fromEntries(QUERY_KINDS.map((kind) => [kind, 0]));
+  for (const band of queryBands(text)) {
+    if (band.kind) counts[band.kind] += 1;
+  }
+  return counts;
 }
 
 /**

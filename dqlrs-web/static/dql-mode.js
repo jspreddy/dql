@@ -164,6 +164,64 @@ export const bandLayer = layer({
   },
 });
 
+/** Categories the title bar is highlighting, comma-separated in title order, or "". */
+export const setQueryKindHighlight = StateEffect.define();
+
+export const queryKindField = StateField.define({
+  create() {
+    return "";
+  },
+  update(kind, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setQueryKindHighlight)) return effect.value || "";
+    }
+    return kind;
+  },
+});
+
+function kindMarkers(view) {
+  const kinds = view.state.field(queryKindField);
+  if (!kinds) return [];
+  const on = new Set(kinds.split(","));
+  const origin = layerOrigin(view);
+  const content = view.contentDOM.getBoundingClientRect();
+  const left = content.left - origin.left;
+  const width = Math.max(0, content.right - content.left);
+  const docTop = view.documentTop;
+  const doc = view.state.doc;
+  const markers = [];
+  for (const band of queryBands(doc.toString())) {
+    if (!on.has(band.kind)) continue;
+    for (let number = band.lineFrom; number <= band.lineTo; number += 1) {
+      const line = doc.line(number);
+      if (line.to < view.viewport.from || line.from > view.viewport.to) continue;
+      const block = view.lineBlockAt(line.from);
+      markers.push(new RectangleMarker(
+        "cm-kind-fill",
+        left,
+        docTop + block.top - origin.top,
+        width,
+        Math.max(0, block.bottom - block.top),
+      ));
+    }
+  }
+  return markers;
+}
+
+/** Teal wash over every query whose category is toggled on, or hovered. */
+export const queryKindLayer = layer({
+  above: false,
+  class: "cm-kind-layer",
+  markers: kindMarkers,
+  update(update) {
+    return (
+      update.docChanged ||
+      update.viewportChanged ||
+      update.startState.field(queryKindField) !== update.state.field(queryKindField)
+    );
+  },
+});
+
 const runGap = 5;
 
 function tightBounds(rects) {

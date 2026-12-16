@@ -11,8 +11,8 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
-import { bandLayer, dqlLanguage, lintExtension, markersForRunStatus, queryHighlight, runButtonLayer, runFrame, runStatusField, runStatusGutter, setLintIssues, setRunRequest, setRunStatuses } from "./dql-mode.js";
-import { highlightParts, runTarget, statementSpans } from "./dql-tokens.js";
+import { bandLayer, dqlLanguage, lintExtension, markersForRunStatus, queryHighlight, queryKindField, queryKindLayer, runButtonLayer, runFrame, runStatusField, runStatusGutter, setLintIssues, setQueryKindHighlight, setRunRequest, setRunStatuses } from "./dql-mode.js";
+import { QUERY_KINDS, highlightParts, queryKindCounts, runTarget, statementSpans } from "./dql-tokens.js";
 import { queryFolding } from "./query-fold.js";
 import { parseLsMessage } from "./describe-card.js";
 import { noteCard } from "./note-card.js";
@@ -281,6 +281,8 @@ const editor = new EditorView({
       // Below-layers paint earlier entries above later ones. Selection must
       // sit above the even/odd bands, and the query window above that.
       drawSelection(),
+      queryKindField,
+      queryKindLayer,
       bandLayer,
       syntaxHighlighting(dqlHighlight),
       placeholder("Open a .dql file, or create one."),
@@ -298,6 +300,10 @@ const editor = new EditorView({
           border: "1px solid var(--blue)",
           borderRadius: "2px",
           boxSizing: "content-box",
+        },
+        ".cm-kind-fill": {
+          backgroundColor: "color-mix(in srgb, var(--teal-ink) 18%, var(--teal-wash))",
+          boxShadow: "inset 4px 0 0 var(--teal-ink)",
         },
         "&.cm-focused .cm-content ::selection, &.cm-focused .cm-content::selection, .cm-line ::selection, .cm-line::selection": {
           backgroundColor: "transparent !important",
@@ -338,6 +344,7 @@ const editor = new EditorView({
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !state.suppressSave) scheduleSave();
         if (update.docChanged) scheduleLint();
+        if (update.docChanged) queueMicrotask(refreshQueryKinds);
         if (update.docChanged && runMarks.length) {
           runMarks = runMarks.map((mark) => ({ ...mark, from: update.changes.mapPos(mark.from, 1) }));
         }
@@ -822,6 +829,107 @@ const runFileButton = document.querySelector("#run-file");
 runFileButton.addEventListener("click", () => {
   armRunPane();
   runFile();
+});
+
+const queryKinds = document.querySelector("#query-kinds");
+const KIND_LABEL = {
+  create: "Create",
+  alter: "Alter",
+  drop: "Drop",
+  select: "Select",
+  insert: "Insert",
+  update: "Update",
+  delete: "Delete",
+  save: "Save",
+  load: "Load",
+};
+const pinnedKinds = new Set();
+let hoverKind = "";
+let kindSignature = "";
+let paintingKinds = false;
+
+function highlightedKinds() {
+  const on = new Set(pinnedKinds);
+  if (hoverKind) on.add(hoverKind);
+  return QUERY_KINDS.filter((kind) => on.has(kind)).join(",");
+}
+
+function publishQueryKind() {
+  const kinds = highlightedKinds();
+  if (editor.state.field(queryKindField) === kinds) return;
+  editor.dispatch({ effects: setQueryKindHighlight.of(kinds) });
+}
+
+function refreshQueryKinds() {
+  paintingKinds = true;
+  try {
+    if (viewOnlyFile(state.path)) {
+      kindSignature = "";
+      queryKinds.replaceChildren();
+      if (hoverKind || pinnedKinds.size) {
+        hoverKind = "";
+        pinnedKinds.clear();
+        publishQueryKind();
+      }
+      return;
+    }
+    const counts = queryKindCounts(editorText());
+    for (const kind of pinnedKinds) {
+      if (!counts[kind]) pinnedKinds.delete(kind);
+    }
+    if (hoverKind && !counts[hoverKind]) hoverKind = "";
+    const present = QUERY_KINDS.filter((kind) => counts[kind] > 0);
+    const signature = present.join(",");
+    if (signature !== kindSignature) {
+      kindSignature = signature;
+      queryKinds.replaceChildren(...present.map((kind) => kindButton(kind)));
+    }
+    for (const button of queryKinds.querySelectorAll(".query-kind")) {
+      const kind = button.dataset.kind;
+      button.querySelector(".query-kind-count").textContent = String(counts[kind]);
+      button.setAttribute("aria-pressed", pinnedKinds.has(kind) ? "true" : "false");
+      button.setAttribute("aria-label", `${KIND_LABEL[kind]}, ${counts[kind]}`);
+    }
+    publishQueryKind();
+  } finally {
+    paintingKinds = false;
+  }
+}
+
+function kindButton(kind) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "query-kind";
+  button.dataset.kind = kind;
+  button.dataset.testid = `query-kind-${kind}`;
+  button.dataset.tip = `Highlight the ${KIND_LABEL[kind].toLowerCase()} queries`;
+  button.dataset.tipDelay = "medium";
+  const label = document.createElement("span");
+  label.textContent = KIND_LABEL[kind];
+  const count = document.createElement("span");
+  count.className = "query-kind-count";
+  button.append(label, count);
+  return button;
+}
+
+queryKinds.addEventListener("mouseover", (event) => {
+  const button = event.target.closest(".query-kind");
+  if (!button || hoverKind === button.dataset.kind) return;
+  hoverKind = button.dataset.kind;
+  publishQueryKind();
+});
+queryKinds.addEventListener("mouseleave", () => {
+  if (paintingKinds || !hoverKind) return;
+  hoverKind = "";
+  publishQueryKind();
+});
+queryKinds.addEventListener("click", (event) => {
+  const button = event.target.closest(".query-kind");
+  if (!button) return;
+  const kind = button.dataset.kind;
+  if (pinnedKinds.has(kind)) pinnedKinds.delete(kind);
+  else pinnedKinds.add(kind);
+  refreshQueryKinds();
 });
 const clearResultsButton = document.querySelector("#clear-results");
 clearResultsButton.addEventListener("click", () => clearFileResults(state.path));
@@ -3568,6 +3676,7 @@ function showOpenFile(path) {
     showResults([]);
   }
   syncClearResults();
+  refreshQueryKinds();
 }
 
 function syncClearResults() {
