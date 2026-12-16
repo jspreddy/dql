@@ -1571,6 +1571,9 @@ fn dispatch_post(app: &Arc<App>, path: &str, body: &[u8]) -> Reply {
     if path == "/api/explain" {
         return explain_reply(app, body);
     }
+    if path == "/api/count" {
+        return count_reply(app, body);
+    }
     if path == "/api/mcp-access/run" {
         return run_access(app, &parse_json(body));
     }
@@ -1970,6 +1973,45 @@ fn rows_reply(app: &App, body: &[u8]) -> Reply {
         Ok(payload) => Reply::Json(200, payload),
         Err(message) => Reply::Json(502, json!({"ok": false, "error": message})),
     }
+}
+
+/// Count for the table browser: the read's Scan or Query as `count(*)`, with no LIMIT, so it reads
+/// every matching item and costs the same capacity as reading them.
+fn count_reply(app: &App, body: &[u8]) -> Reply {
+    let read = match read_from(body, Some("read")) {
+        Ok((read, _)) => read,
+        Err(message) => return Reply::Json(400, json!({"ok": false, "error": message})),
+    };
+    app.cancel.clear();
+    let mut state = lock_state(app);
+    let statement = match read_table(&mut state, &read.table)
+        .and_then(|table| table_read::plan_count(&table, &read))
+    {
+        Ok(statement) => statement,
+        Err(message) => return Reply::Json(400, json!({"ok": false, "error": message})),
+    };
+    match run_table_count(&mut state, &read.table, &statement) {
+        Ok(payload) => Reply::Json(200, payload),
+        Err(message) => Reply::Json(502, json!({"ok": false, "error": message})),
+    }
+}
+
+fn run_table_count(state: &mut WebState, name: &str, statement: &str) -> Result<Value, String> {
+    let started = std::time::Instant::now();
+    let envelope = state.session.execute_for_serve(statement);
+    if !envelope.ok {
+        return Err(ExecText::from_envelope(&envelope).failure());
+    }
+    let (read_units, write_units) = state.session.engine.statement_capacity();
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    Ok(json!({
+        "name": name,
+        "count": envelope.affected.unwrap_or(0),
+        "dql": statement,
+        "elapsed_ms": elapsed_ms,
+        "read_units": read_units,
+        "write_units": write_units,
+    }))
 }
 
 fn explain_reply(app: &App, body: &[u8]) -> Reply {
@@ -3752,6 +3794,36 @@ mod tests {
             "{refused}"
         );
 
+        // Count: the same read as count(*), with no LIMIT and no order.
+        let (_, counted) = post(
+            "/api/count",
+            json!({"read": {"table": "posts", "mode": "scan", "order": "reverse", "filters": [{"attribute": "status", "op": "eq", "value": "open"}]}}),
+        );
+        assert_eq!(counted["count"], 2, "{counted}");
+        assert_eq!(
+            counted["dql"], "SCAN count(*) FROM posts WHERE status = 'open'",
+            "{counted}"
+        );
+        let (_, counted) = post(
+            "/api/count",
+            json!({"read": {"table": "posts", "mode": "query", "source": "by-status", "order": "reverse", "keys": [{"attribute": "status", "op": "eq", "value": "shut", "role": "hash"}]}}),
+        );
+        assert_eq!(counted["count"], 1, "{counted}");
+        assert_eq!(
+            counted["dql"], "SELECT count(*) FROM posts WHERE status = 'shut' USING by-status",
+            "{counted}"
+        );
+        // Keys mode names its items, so there is nothing to count.
+        let (raw, refused) = post(
+            "/api/count",
+            json!({"read": {"table": "posts", "mode": "keys", "batchKeys": "a"}}),
+        );
+        assert!(raw.starts_with("HTTP/1.1 400"), "{raw}");
+        assert_eq!(
+            refused["error"], "Count works on a Scan or a Query.",
+            "{refused}"
+        );
+
         // Explain: the plan of what Run reads.
         let (_, explain) = post(
             "/api/explain",
@@ -5186,6 +5258,7 @@ GET /vendor/codemirror.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r
         ("POST", "/api/table-read"),
         ("POST", "/api/rows"),
         ("POST", "/api/explain"),
+        ("POST", "/api/count"),
         ("POST", "/api/mcp-access/run"),
         ("POST", "/api/mcp-access/grant"),
         ("POST", "/api/mcp-access/deny"),

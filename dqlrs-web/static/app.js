@@ -1707,6 +1707,9 @@ const tableQuery = attachTableQuery(document.querySelector("#table-query"), {
     // Explain runs only while its tab is showing.
     if (tableQueryPane === "explain" && !tableQuerySideHidden()) scheduleTableExplain();
   },
+  onCount({ read }) {
+    countRows(read);
+  },
   onRun({ read, dql }) {
     state.tableRead = read || null;
     state.tableDql = dql || "";
@@ -7005,6 +7008,41 @@ function paintRowStats(payload) {
     if (elapsed) chips.push(statChip(elapsed, "table-query-time"));
   }
   tableQueryStats.replaceChildren(...chips);
+}
+
+// The Count pill, with the read's capacity and time: the Scan or Query as count(*).
+function paintCountStats(payload) {
+  const count = Number(payload.count) || 0;
+  const chips = [statChip("Count " + count.toLocaleString(), "table-query-total", "Items the read matches")];
+  const capacity = formatCapacity(payload.read_units, payload.write_units);
+  if (capacity) chips.push(statChip(capacity, "table-query-capacity", "Consumed capacity"));
+  const elapsed = formatElapsed(payload.elapsed_ms);
+  if (elapsed) chips.push(statChip(elapsed, "table-query-time"));
+  tableQueryStats.replaceChildren(...chips);
+}
+
+// Count reads every matching item, so it shares Cancel with a page load. A page still loading
+// is dropped here only: an /api/stop now could land after the count starts and stop it instead.
+async function countRows(read) {
+  if (!read || !state.table) return;
+  if (rowsAbort) {
+    const loading = rowsAbort;
+    setRowsLoading(null);
+    loading.byUser = true;
+    loading.abort();
+  }
+  const table = state.table;
+  const controller = new AbortController();
+  setRowsLoading(controller);
+  try {
+    const payload = await api("/api/count", { method: "POST", body: { read }, signal: controller.signal });
+    if (rowsAbort === controller) setRowsLoading(null);
+    if (state.table === table) paintCountStats(payload);
+  } catch (error) {
+    if (rowsAbort === controller) setRowsLoading(null);
+    if (controller.signal.aborted || state.table !== table) return;
+    tableQueryStats.replaceChildren(statChip(error.message, "table-query-count-error"));
+  }
 }
 
 function setRowsLoading(controller) {

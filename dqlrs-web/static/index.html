@@ -365,7 +365,9 @@
               <svg class="icon run-play" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons/play_arrow.svg#icon"></use></svg>
               <span class="run-shortcut"><span class="key-mod">Ctrl</span> + Enter</span>
             </button>
-            <!-- While a page loads: Cancel. After it loads: rows, capacity, and time pills. -->
+            <!-- Runs the Scan or Query as count(*). Keys mode names its items, so it has none. -->
+            <button type="button" id="table-query-count-run" class="table-query-cancel" disabled>Count</button>
+            <!-- While a page or count loads: Cancel. After it loads: rows (or the count), capacity, and time pills. -->
             <button type="button" id="table-query-cancel" class="table-query-cancel" aria-keyshortcuts="Escape" hidden>Cancel</button>
             <span id="table-query-stats" class="table-query-stats" aria-label="Last read"></span>
             <div class="table-query-pager" id="table-query-pager">

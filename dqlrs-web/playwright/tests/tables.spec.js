@@ -2268,3 +2268,72 @@ test("every table browser dropdown opens under its box, left-aligned, and filter
   await expect(page.locator(`#${typeListId}`)).toHaveCount(0);
   await expect(page.locator("body > .combo-list")).toHaveCount(0);
 });
+
+test("Count next to Run counts what the Scan matches, without reading rows", async ({ page, app }, testInfo) => {
+  await page.goto(`${app.baseURL}/`);
+  await expect(page.locator("#file-name")).toHaveText("edit.dql");
+
+  const name = uniqueTable();
+  app.trackTable(name);
+  await replaceEditor(
+    page,
+    [
+      `DROP TABLE IF EXISTS ${name};`,
+      `CREATE TABLE ${name} (id STRING HASH KEY, sk NUMBER RANGE KEY);`,
+      `INSERT INTO ${name} (id, sk, status) VALUES ('ada', 1, 'open'), ('ada', 2, 'shut'), ('tom', 3, 'open');`,
+    ].join("\n"),
+  );
+  await pressMod(page, "A");
+  await page.locator("#run").click();
+  await expect(page.locator('[data-testid="result-note"]').filter({ hasText: "3 rows inserted" })).toBeVisible();
+
+  await page.locator("#table-search").evaluate((input, value) => {
+    input.value = value;
+  }, name);
+  await page.locator("#mode-tables").click();
+  await expect(page.locator(`#table-${name}`)).toBeVisible();
+  await expect(page.locator("#rows-table tbody tr")).toHaveCount(3);
+
+  const count = page.locator("#table-query-count-run");
+  await expect(count).toBeVisible();
+  await expect(count).toHaveText("Count");
+  await expect(count).toBeEnabled();
+  // It sits right after Run.
+  const runBox = await page.locator("#table-query-run").boundingBox();
+  const countBox = await count.boundingBox();
+  expect(countBox.x).toBeGreaterThan(runBox.x + runBox.width - 1);
+  expect(Math.abs(countBox.y + countBox.height / 2 - (runBox.y + runBox.height / 2))).toBeLessThanOrEqual(2);
+
+  const requests = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/")) requests.push(new URL(request.url()).pathname);
+  });
+  await count.click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 3");
+  await expect(page.locator('[data-testid="table-query-time"]')).toBeVisible();
+
+  // A filter that has not been run yet: Count counts it, and the rows shown stay as they were.
+  await page.locator("#table-query-add-filter").click();
+  const filter = page.locator('[data-testid="table-query-filter-row"]');
+  await filter.locator('[data-testid="table-query-attr"]').fill("status");
+  await filter.locator('[data-testid="table-query-value"]').fill("open");
+  await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} WHERE status = 'open'`);
+  await count.click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  await expect(page.locator("#rows-table tbody tr")).toHaveCount(3);
+  expect(requests).toContain("/api/count");
+  expect(requests).not.toContain("/api/rows");
+  await page.screenshot({ path: playwrightArtifact(`table-count-${testInfo.project.name}.png`) });
+
+  // Run puts the row pills back.
+  await page.locator("#table-query-run").click();
+  await expect(page.locator("#rows-table tbody tr")).toHaveCount(2);
+  await expect(page.locator('[data-testid="table-query-count"]')).toHaveText("2 rows");
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveCount(0);
+
+  // Keys mode names its items, so there is nothing to count.
+  await page.locator("#table-query-keys-mode").click();
+  await expect(count).toBeHidden();
+  await page.locator("#table-query-scan").click();
+  await expect(count).toBeVisible();
+});

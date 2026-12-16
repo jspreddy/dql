@@ -508,6 +508,7 @@ const PREVIEW_DELAY_MS = 120;
 export function attachTableQuery(host, handlers = {}) {
   const onRun = handlers.onRun || (() => {});
   const onChange = handlers.onChange || (() => {});
+  const onCount = handlers.onCount || null;
   // `preview(read)` resolves to `{ dql, error, keysLeftOut }` from the server, which builds every
   // statement. Without it there is no preview and Run stays off.
   const previewRead = handlers.preview || null;
@@ -525,6 +526,7 @@ export function attachTableQuery(host, handlers = {}) {
   const forwardBtn = host.querySelector("#table-query-forward");
   const reverseBtn = host.querySelector("#table-query-reverse");
   const runBtn = host.querySelector("#table-query-run");
+  const countBtn = host.querySelector("#table-query-count-run");
   const addKey = host.querySelector("#table-query-add-key");
   const addFilter = host.querySelector("#table-query-add-filter");
   const keySection = host.querySelector("#table-query-key-section");
@@ -563,6 +565,7 @@ export function attachTableQuery(host, handlers = {}) {
     scanBtn.setAttribute("aria-pressed", state.mode === "scan" ? "true" : "false");
     queryBtn.setAttribute("aria-pressed", state.mode === "query" ? "true" : "false");
     keysModeBtn.setAttribute("aria-pressed", isKeys ? "true" : "false");
+    if (countBtn) countBtn.hidden = isKeys || !onCount;
     forwardBtn.setAttribute("aria-pressed", state.order === "forward" ? "true" : "false");
     reverseBtn.setAttribute("aria-pressed", state.order === "reverse" ? "true" : "false");
     orderGroup.classList.toggle("hidden", isKeys);
@@ -754,6 +757,7 @@ export function attachTableQuery(host, handlers = {}) {
     }
     runBtn.classList.toggle("is-pending", Boolean(shown.dql) && shown.dql !== ran);
     runBtn.disabled = Boolean(shown.error) || !shown.dql;
+    if (countBtn) countBtn.disabled = runBtn.disabled;
     host.dataset.preview = "ready";
     onChange({ table, state, read: readRequest(table, state, extra), dql: shown.dql, error: shown.error });
   }
@@ -768,6 +772,7 @@ export function attachTableQuery(host, handlers = {}) {
     }
     const seq = ++previewSeq;
     runBtn.disabled = true;
+    if (countBtn) countBtn.disabled = true;
     host.dataset.preview = "pending";
     clearTimeout(previewTimer);
     let settle;
@@ -923,9 +928,9 @@ export function attachTableQuery(host, handlers = {}) {
     focusAttr = row.id;
     paint();
   });
-  host.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    // A keystroke may still be waiting for its preview. Run what the read is now.
+  // A keystroke may still be waiting for its preview. Settle on the read as it is now; false
+  // when it cannot run.
+  async function settled() {
     if (previewTimer || pending) {
       clearTimeout(previewTimer);
       previewTimer = null;
@@ -935,9 +940,19 @@ export function attachTableQuery(host, handlers = {}) {
     if (shown.error) {
       errorNode.textContent = shown.error;
       errorNode.hidden = false;
-      return;
+      return false;
     }
-    if (!shown.dql) return;
+    return Boolean(shown.dql);
+  }
+
+  countBtn?.addEventListener("click", async () => {
+    if (!onCount || state.mode === "keys" || !(await settled())) return;
+    onCount({ table, state, read: readRequest(table, state, extra), dql: shown.dql });
+  });
+
+  host.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!(await settled())) return;
     ran = shown.dql;
     runBtn.classList.remove("is-pending");
     onRun({ table, state, read: readRequest(table, state, extra), dql: ran });
