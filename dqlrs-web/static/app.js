@@ -3628,8 +3628,6 @@ function paintLint(issues) {
       lintStatus.classList.toggle("is-warning", errors.length === 0);
       lintStatus.classList.remove("hidden");
       lintStatus.setAttribute("aria-label", summary);
-      const icon = lintStatus.querySelector("use");
-      if (icon) icon.setAttribute("href", `/vendor/icons/${errors.length ? "error" : "warning"}.svg#icon`);
       setTip(lintStatus, lead.message || summary);
       const tags = [];
       if (errors.length) tags.push(lintTag(errorLabel, false));

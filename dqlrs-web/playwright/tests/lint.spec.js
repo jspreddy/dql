@@ -26,6 +26,10 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
   await expect(mark).not.toHaveAttribute("title");
   await expect(page.locator("[data-testid='lint-gutter-error']")).toHaveCount(1);
   await expect(status).toHaveCSS("color", await themeColor(page, "--danger"));
+  await expect(status.locator("use")).toHaveAttribute("href", "/vendor/icons/gesture.svg#icon");
+  await page.locator(".file-name-row").screenshot({
+    path: playwrightArtifact(`lint-icon-${testInfo.project.name}.png`),
+  });
   await status.click();
   const errorTag = page.locator("[data-testid='lint-tag-error']");
   await expect(errorTag).toBeVisible();
@@ -98,6 +102,10 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
   await expect(warning).toHaveCount(1);
   await expect(page.locator("[data-testid='lint-gutter-warning']")).toHaveCount(1);
   await expect(status).toHaveCSS("color", await themeColor(page, "--amber-ink"));
+  await expect(status.locator("use")).toHaveAttribute("href", "/vendor/icons/gesture.svg#icon");
+  await page.locator(".file-name-row").screenshot({
+    path: playwrightArtifact(`lint-icon-warning-${testInfo.project.name}.png`),
+  });
   await status.click();
   const warningTag = page.locator("[data-testid='lint-tag-warning']");
   await expect(warningTag).toHaveText("1 warning");
