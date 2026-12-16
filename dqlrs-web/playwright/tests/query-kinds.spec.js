@@ -66,9 +66,13 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   await expect(insert).toHaveAttribute("data-severity", "mid");
   await expect(select).toHaveAttribute("data-severity", "low");
   const muted = await themeColor(page, "--muted");
+  const grey = await themeColor(page, "--hover");
   await expect(drop).toHaveCSS("color", muted);
   await expect(insert).toHaveCSS("color", muted);
   await expect(select).toHaveCSS("color", muted);
+  await expect(drop).toHaveCSS("background-color", grey);
+  await expect(insert).toHaveCSS("background-color", grey);
+  await expect(select).toHaveCSS("background-color", grey);
   await expect(page.locator("#lint-status")).toBeVisible();
   const lintBox = await page.locator("#lint-status").boundingBox();
   const kindsBox = await page.locator("#query-kinds").boundingBox();
@@ -85,6 +89,9 @@ test("category pills count queries, preview on hover, and toggle the highlight",
 
   await select.hover();
   await expect(select).toHaveCSS("color", muted);
+  await expect(select).toHaveCSS("background-color", grey);
+  await expect(drop).toHaveCSS("background-color", grey);
+  await expect(insert).toHaveCSS("background-color", grey);
   let hits = hitText(await kindLines(page));
   expect(hits.some((text) => text.includes("SELECT * FROM posts"))).toBe(true);
   expect(hits.some((text) => text.includes("SCAN * FROM posts"))).toBe(true);
@@ -106,6 +113,7 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   await expect(drop).toHaveCSS("color", await themeColor(page, "--danger"));
   await expect(insert).toHaveCSS("color", await themeColor(page, "--amber-ink"));
   await expect(select).toHaveCSS("color", muted);
+  await expect(select).toHaveCSS("background-color", grey);
   await page.locator("#file-name").hover();
   hits = hitText(await kindLines(page));
   expect(hits.some((text) => text.includes("INSERT"))).toBe(true);

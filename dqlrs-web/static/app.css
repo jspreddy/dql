@@ -1228,7 +1228,7 @@ body.side-resizing * {
   padding: 0 7px 0 8px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--paper);
+  background: var(--hover);
   color: var(--muted);
   font-size: 11px;
   font-weight: 650;
@@ -1240,8 +1240,6 @@ body.side-resizing * {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-
-.query-kind:hover { background: var(--hover); }
 
 .query-kind[data-severity="high"][aria-pressed="true"],
 .query-kind[data-severity="high"][aria-pressed="true"]:hover {
