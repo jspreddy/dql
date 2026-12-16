@@ -1299,9 +1299,11 @@ test("table browser scan and query pickers filter without typing DQL", async ({ 
   const indexLead = await modeGroupBox(page);
   expect(Math.abs(indexLead.sourceLeft - scanLead.sourceLeft)).toBeLessThanOrEqual(1);
   expect(indexLead.sourceWidth).toBe(scanLead.sourceWidth);
+  // status is this index's hash key, so the status filter becomes its key condition: a Query's
+  // filter cannot name a key attribute.
   await expect(page.locator('[data-testid="table-query-key-row"] [data-testid="table-query-attr"]')).toHaveValue("status");
-  await page.locator('[data-testid="table-query-key-row"] [data-testid="table-query-value"]').fill("open");
-  await page.locator('[data-testid="table-query-filter-row"] [data-testid="table-query-remove"]').click();
+  await expect(page.locator('[data-testid="table-query-key-row"] [data-testid="table-query-value"]')).toHaveValue("open");
+  await expect(page.locator('[data-testid="table-query-filter-row"]')).toHaveCount(0);
   await expect(page.locator("#table-query-dql")).toHaveText(
     `SELECT * FROM ${name} WHERE status = 'open' USING by-status DESC`,
   );
