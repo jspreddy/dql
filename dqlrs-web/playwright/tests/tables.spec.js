@@ -580,7 +580,7 @@ test("ST lists tables the same way as SHOW TABLES", async ({ page, app }) => {
   // ST is a keyword to the editor: colored like SHOW, and lint accepts it (a lint error
   // first, so the status clearing shows lint ran on "st;").
   await replaceEditor(page, "SELEKT;");
-  await expect(page.locator("#lint-status")).toHaveText("1 error");
+  await expect(page.locator("#lint-status")).toHaveAttribute("aria-label", "1 error");
   await replaceEditor(page, "st;");
   await expect(page.locator("#lint-status")).toBeHidden();
   const color = await page.evaluate(() => {
@@ -886,7 +886,7 @@ test("a local table's definition is cached for the linter and the structure view
   // The linter uses the local table's definition: an unkeyed SELECT is an error, not a
   // "no cached definition" warning, and a SCAN then clears the status.
   await replaceEditor(page, `SELECT * FROM ${name};`);
-  await expect(page.locator("#lint-status")).toHaveText("1 error");
+  await expect(page.locator("#lint-status")).toHaveAttribute("aria-label", "1 error");
   await expect(page.locator("#lint-status")).toHaveAttribute("data-tip", /indexed WHERE/);
   await replaceEditor(page, `SCAN * FROM ${name};`);
   await expect(page.locator("#lint-status")).toBeHidden();

@@ -65,9 +65,16 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   await expect(drop).toHaveAttribute("data-severity", "high");
   await expect(insert).toHaveAttribute("data-severity", "mid");
   await expect(select).toHaveAttribute("data-severity", "low");
-  await expect(drop).toHaveCSS("color", await themeColor(page, "--danger"));
-  await expect(insert).toHaveCSS("color", await themeColor(page, "--amber-ink"));
-  await expect(select).toHaveCSS("color", await themeColor(page, "--blue-ink"));
+  const muted = await themeColor(page, "--muted");
+  await expect(drop).toHaveCSS("color", muted);
+  await expect(insert).toHaveCSS("color", muted);
+  await expect(select).toHaveCSS("color", muted);
+  await expect(page.locator("#lint-status")).toBeVisible();
+  const lintBox = await page.locator("#lint-status").boundingBox();
+  const kindsBox = await page.locator("#query-kinds").boundingBox();
+  const lintGap = kindsBox.x - (lintBox.x + lintBox.width);
+  expect(lintGap).toBeGreaterThan(12);
+  expect(lintGap).toBeLessThan(28);
   expect(await page.locator("#run-file").evaluate((node) => node.parentElement.classList.contains("run-box"))).toBe(true);
   expect(await page.locator("#run-file").evaluate((node) => node.nextElementSibling.id)).toBe("run");
   const runFile = await page.locator("#run-file").boundingBox();
@@ -77,6 +84,7 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   expect(Math.abs(runFile.y + runFile.height / 2 - (run.y + run.height / 2))).toBeLessThan(4);
 
   await select.hover();
+  await expect(select).toHaveCSS("color", muted);
   let hits = hitText(await kindLines(page));
   expect(hits.some((text) => text.includes("SELECT * FROM posts"))).toBe(true);
   expect(hits.some((text) => text.includes("SCAN * FROM posts"))).toBe(true);
@@ -95,6 +103,9 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   await expect(insert).toHaveAttribute("aria-pressed", "true");
   await expect(drop).toHaveAttribute("aria-pressed", "true");
   await expect(select).toHaveAttribute("aria-pressed", "false");
+  await expect(drop).toHaveCSS("color", await themeColor(page, "--danger"));
+  await expect(insert).toHaveCSS("color", await themeColor(page, "--amber-ink"));
+  await expect(select).toHaveCSS("color", muted);
   await page.locator("#file-name").hover();
   hits = hitText(await kindLines(page));
   expect(hits.some((text) => text.includes("INSERT"))).toBe(true);

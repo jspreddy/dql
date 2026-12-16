@@ -3527,6 +3527,7 @@ function editorText() {
 }
 
 const lintStatus = document.querySelector("#lint-status");
+const lintMenu = document.querySelector("#lint-menu");
 let lintGeneration = 0;
 let lintIssues = [];
 let resultPane = "result";
@@ -3573,34 +3574,80 @@ async function lintEditor(generation) {
   applyLint(Array.isArray(report.issues) ? report.issues : []);
 }
 
+function placeLintMenu() {
+  if (!lintMenu || !lintStatus) return;
+  const rect = lintStatus.getBoundingClientRect();
+  const menu = lintMenu.getBoundingClientRect();
+  let top = rect.bottom + 6;
+  let left = Math.max(8, rect.left);
+  if (top + menu.height > window.innerHeight - 8) top = Math.max(8, rect.top - menu.height - 6);
+  if (left + menu.width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - menu.width - 8);
+  lintMenu.style.top = `${top}px`;
+  lintMenu.style.left = `${left}px`;
+}
+
+function hideLintMenu() {
+  if (!lintMenu) return;
+  if (lintMenu.matches(":popover-open")) lintMenu.hidePopover();
+  lintMenu.hidden = true;
+  lintStatus?.setAttribute("aria-expanded", "false");
+}
+
+function lintTag(label, warning) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = warning ? "lint-tag is-warning" : "lint-tag";
+  button.dataset.testid = warning ? "lint-tag-warning" : "lint-tag-error";
+  button.setAttribute("role", "menuitem");
+  button.textContent = label;
+  button.addEventListener("click", () => {
+    hideLintMenu();
+    selectResultPane("lint");
+    document.querySelector("#result-tab-lint")?.focus();
+  });
+  return button;
+}
+
 function paintLint(issues) {
   lintIssues = issues;
-  if (lintStatus) {
+  if (lintStatus && lintMenu) {
     const errors = issues.filter((issue) => issue.severity !== "warning");
     const warnings = issues.length - errors.length;
     if (!issues.length) {
       lintStatus.classList.add("hidden");
       lintStatus.classList.remove("is-warning");
-      lintStatus.textContent = "";
+      lintStatus.setAttribute("aria-label", "Lint");
       setTip(lintStatus, "");
+      lintMenu.replaceChildren();
+      hideLintMenu();
     } else {
       const lead = errors[0] || issues[0];
-      lintStatus.classList.toggle("is-warning", errors.length === 0);
-      lintStatus.classList.remove("hidden");
       const errorLabel = errors.length === 1 ? "1 error" : `${errors.length} errors`;
       const warningLabel = warnings === 1 ? "1 warning" : `${warnings} warnings`;
-      if (errors.length && warnings) lintStatus.textContent = `${errorLabel}, ${warningLabel}`;
-      else if (errors.length) lintStatus.textContent = errorLabel;
-      else lintStatus.textContent = warningLabel;
-      setTip(lintStatus, lead.message || lintStatus.textContent);
+      const summary = errors.length && warnings ? `${errorLabel}, ${warningLabel}` : errors.length ? errorLabel : warningLabel;
+      lintStatus.classList.toggle("is-warning", errors.length === 0);
+      lintStatus.classList.remove("hidden");
+      lintStatus.setAttribute("aria-label", summary);
+      const icon = lintStatus.querySelector("use");
+      if (icon) icon.setAttribute("href", `/vendor/icons/${errors.length ? "error" : "warning"}.svg#icon`);
+      setTip(lintStatus, lead.message || summary);
+      const tags = [];
+      if (errors.length) tags.push(lintTag(errorLabel, false));
+      if (warnings) tags.push(lintTag(warningLabel, true));
+      lintMenu.replaceChildren(...tags);
+      if (lintMenu.matches(":popover-open")) placeLintMenu();
     }
   }
   if (resultPane === "lint") renderActivePane();
 }
 
-lintStatus?.addEventListener("click", () => {
-  selectResultPane("lint");
-  document.querySelector("#result-tab-lint")?.focus();
+lintMenu?.addEventListener("toggle", (event) => {
+  const open = event.newState === "open";
+  lintStatus?.setAttribute("aria-expanded", open ? "true" : "false");
+  if (!open) return;
+  lintMenu.hidden = false;
+  hideLintTip();
+  placeLintMenu();
 });
 
 function syncResultTabs() {

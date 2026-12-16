@@ -205,7 +205,9 @@
           <span class="file-name-row">
             <span id="file-name">No file open</span>
             <button type="button" id="patch-recall" class="patch-recall hidden">Unsaved patch</button>
-            <button type="button" id="lint-status" class="lint-status hidden" aria-live="polite"></button>
+            <button type="button" id="lint-status" class="lint-status hidden" popovertarget="lint-menu" aria-live="polite" aria-haspopup="menu" aria-expanded="false" aria-controls="lint-menu" aria-label="Lint">
+              <svg class="icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons/error.svg#icon"></use></svg>
+            </button>
             <span id="query-kinds" class="query-kinds" role="group" aria-label="Queries in this file"></span>
           </span>
           <div class="run-box">
@@ -510,6 +512,7 @@
     </div>
   </dialog>
   <div id="lint-tip" class="lint-tip" role="tooltip" popover="manual" hidden></div>
+  <div id="lint-menu" class="lint-menu" popover="auto" role="menu" aria-label="Lint issues" hidden></div>
   <div id="presence-tip" class="presence-tip" role="tooltip" hidden></div>
   <div id="run-tip" class="run-tip" role="tooltip" hidden>Run selection</div>
   <script type="module" src="/app.js"></script>
