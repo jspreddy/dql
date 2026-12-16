@@ -62,7 +62,13 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   await expect(select).toHaveText(/Select\s*3/);
   await expect(insert).toHaveText(/Insert\s*1/);
   await expect(drop).toHaveText(/Drop\s*1/);
-  expect(await page.locator("#query-kinds").evaluate((node) => node.nextElementSibling.id)).toBe("run-file");
+  expect(await page.locator("#run-file").evaluate((node) => node.parentElement.classList.contains("run-box"))).toBe(true);
+  expect(await page.locator("#run-file").evaluate((node) => node.nextElementSibling.id)).toBe("run");
+  const runFile = await page.locator("#run-file").boundingBox();
+  const run = await page.locator("#run").boundingBox();
+  expect(run.x - (runFile.x + runFile.width)).toBeGreaterThan(0);
+  expect(run.x - (runFile.x + runFile.width)).toBeLessThan(16);
+  expect(Math.abs(runFile.y + runFile.height / 2 - (run.y + run.height / 2))).toBeLessThan(4);
 
   await select.hover();
   let hits = hitText(await kindLines(page));

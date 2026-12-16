@@ -473,7 +473,7 @@ test("lists keyboard shortcuts in settings", async ({ page }, testInfo) => {
   await menu.screenshot({ path: playwrightArtifact(`settings-shortcuts-${testInfo.project.name}.png`) });
 });
 
-test("runs the whole file from the button beside the filename", async ({ page, app }, testInfo) => {
+test("runs the whole file from the button beside Run", async ({ page, app }, testInfo) => {
   const name = uniqueTable();
   app.trackTable(name);
   await expect(page.locator("#run-file")).toBeVisible();
@@ -481,8 +481,11 @@ test("runs the whole file from the button beside the filename", async ({ page, a
   await expect(page.locator("#run-file")).toHaveCSS("color", await themeColor(page, "--danger"));
   const nameBox = await page.locator("#file-name").boundingBox();
   const buttonBox = await page.locator("#run-file").boundingBox();
+  const runBox = await page.locator("#run").boundingBox();
   expect(buttonBox.x).toBeGreaterThan(nameBox.x + nameBox.width - 1);
-  expect(Math.abs(buttonBox.y + buttonBox.height / 2 - (nameBox.y + nameBox.height / 2))).toBeLessThan(8);
+  expect(runBox.x - (buttonBox.x + buttonBox.width)).toBeGreaterThan(0);
+  expect(runBox.x - (buttonBox.x + buttonBox.width)).toBeLessThan(16);
+  expect(Math.abs(buttonBox.y + buttonBox.height / 2 - (runBox.y + runBox.height / 2))).toBeLessThan(4);
 
   await replaceEditor(
     page,
