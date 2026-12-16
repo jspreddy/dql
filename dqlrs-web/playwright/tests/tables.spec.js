@@ -82,7 +82,8 @@ test("settings menu clears the table cache", async ({ page, app }) => {
 
   await page.locator("#settings-toggle").click();
   await expect(page.locator("#settings-pop")).toBeVisible();
-  await expect(page.locator("#opt-minimal-write")).toBeVisible();
+  await expect(page.locator("#opt-write-highlight")).toBeVisible();
+  await expect(page.locator('#opt-write-highlight [data-value="row"]')).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("#opt-even-odd")).toBeVisible();
   const sidebarAge = await page.locator(".table-cache-age").innerText();
   await expect(page.locator("#settings-cache-age")).toHaveText(sidebarAge);

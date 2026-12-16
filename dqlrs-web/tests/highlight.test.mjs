@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-import { bandAppearance, highlightParts, highlightSource, knownWords, queryBands, runTarget, statementSpans, styleForWord } from "../static/dql-tokens.js";
+import { bandAppearance, highlightParts, highlightSource, knownWords, queryBands, runTarget, statementSpans, styleForWord, writeHighlightOf } from "../static/dql-tokens.js";
 
 const required = {
   keyword: [
@@ -127,25 +127,33 @@ test("blank lines bound a highlight and comments stick to the touching query", (
   assert.equal(leadingBands[0].lineTo, 4);
 });
 
-test("highlight toggles choose a fill or a gutter bar", () => {
+test("write highlight is off, a gutter bar, or a row", () => {
   const writeEven = { write: true, index: 0 };
   const writeOdd = { write: true, index: 1 };
   const readEven = { write: false, index: 2 };
   const readOdd = { write: false, index: 3 };
-  const full = { minimalWrite: false, evenOdd: true };
-  assert.equal(bandAppearance(writeEven, full), "write-even");
-  assert.equal(bandAppearance(writeOdd, full), "write");
-  assert.equal(bandAppearance(readEven, full), "alt");
-  assert.equal(bandAppearance(readOdd, full), "plain");
-  const minimal = { minimalWrite: true, evenOdd: true };
+  assert.equal(writeHighlightOf({}), "row");
+  assert.equal(writeHighlightOf({ minimalWrite: true }), "minimal");
+  assert.equal(writeHighlightOf({ minimalWrite: false }), "row");
+  assert.equal(writeHighlightOf({ writeHighlight: "off", minimalWrite: true }), "off");
+  const row = { writeHighlight: "row", evenOdd: true };
+  assert.equal(bandAppearance(writeEven, row), "write-even");
+  assert.equal(bandAppearance(writeOdd, row), "write");
+  assert.equal(bandAppearance(readEven, row), "alt");
+  assert.equal(bandAppearance(readOdd, row), "plain");
+  const minimal = { writeHighlight: "minimal", evenOdd: true };
   assert.equal(bandAppearance(writeEven, minimal), "bar-even");
   assert.equal(bandAppearance(writeOdd, minimal), "bar");
   assert.equal(bandAppearance(readEven, minimal), "alt");
-  const flat = { minimalWrite: true, evenOdd: false };
+  const off = { writeHighlight: "off", evenOdd: true };
+  assert.equal(bandAppearance(writeEven, off), "plain");
+  assert.equal(bandAppearance(writeOdd, off), "plain");
+  assert.equal(bandAppearance(readEven, off), "alt");
+  const flat = { writeHighlight: "minimal", evenOdd: false };
   assert.equal(bandAppearance(writeEven, flat), "bar");
   assert.equal(bandAppearance(writeOdd, flat), "bar");
   assert.equal(bandAppearance(readEven, flat), "plain");
-  assert.equal(bandAppearance(readOdd, { minimalWrite: false, evenOdd: false }), "plain");
+  assert.equal(bandAppearance(readOdd, { writeHighlight: "row", evenOdd: false }), "plain");
 });
 
 test("statement spans mark each query that will run", () => {

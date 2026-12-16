@@ -536,6 +536,48 @@ input, textarea, select { background: var(--paper); }
   cursor: pointer;
 }
 
+.settings-choice {
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+}
+
+.settings-choice-label { font-weight: 400; }
+
+.settings-segment {
+  display: flex;
+  height: 22px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.settings-segment button {
+  flex: 1;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--label);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.settings-segment button:last-child { border-right: 0; }
+
+.settings-segment button:hover { background: var(--hover); }
+
+.settings-segment button[aria-checked="true"],
+.settings-segment button[aria-checked="true"]:hover {
+  background: var(--teal-wash);
+  color: var(--teal-ink);
+}
+
+.settings-segment button:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: -2px;
+}
+
 .settings-rule {
   border: 0;
   border-top: 1px solid var(--line);

@@ -226,13 +226,24 @@ export function queryBands(text) {
  * How one query should be painted.
  * `write` / `write-even` fill the line. `bar` / `bar-even` are gutter marks.
  * `alt` is the light even-read stripe. `plain` draws nothing.
+ *
+ * Write highlight is `off` (no mark), `minimal` (a gutter bar), or `row`
+ * (a full-line fill). A saved `minimalWrite: true` is the old checkbox for minimal.
  */
+export function writeHighlightOf(options = {}) {
+  const value = options && options.writeHighlight;
+  if (value === "off" || value === "minimal" || value === "row") return value;
+  if (options && options.minimalWrite === true) return "minimal";
+  return "row";
+}
+
 export function bandAppearance(band, options = {}) {
   const evenOdd = options.evenOdd !== false;
-  const minimalWrite = Boolean(options.minimalWrite);
+  const writeHighlight = writeHighlightOf(options);
   if (band.write) {
+    if (writeHighlight === "off") return "plain";
     const even = evenOdd && band.index % 2 === 0;
-    if (minimalWrite) return even ? "bar-even" : "bar";
+    if (writeHighlight === "minimal") return even ? "bar-even" : "bar";
     return even ? "write-even" : "write";
   }
   if (evenOdd && band.index % 2 === 0) return "alt";

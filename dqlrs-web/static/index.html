@@ -60,7 +60,14 @@
     </div>
     <div id="settings-pop" class="settings-pop" popover="auto" aria-label="Settings">
       <span class="settings-label">Highlight</span>
-      <label><input type="checkbox" id="opt-minimal-write" /> Minimal write highlight</label>
+      <div class="settings-choice">
+        <span class="settings-choice-label" id="write-highlight-label">Write highlight</span>
+        <span id="opt-write-highlight" class="settings-segment" role="radiogroup" aria-labelledby="write-highlight-label">
+          <button type="button" role="radio" data-value="off" aria-checked="false" tabindex="-1">Off</button>
+          <button type="button" role="radio" data-value="minimal" aria-checked="false" tabindex="-1">Minimal</button>
+          <button type="button" role="radio" data-value="row" aria-checked="true" tabindex="0">Row</button>
+        </span>
+      </div>
       <label><input type="checkbox" id="opt-even-odd" checked /> Even/odd highlight</label>
       <hr class="settings-rule" />
       <div class="settings-cache-head">

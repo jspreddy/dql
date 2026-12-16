@@ -5,7 +5,7 @@
 import { StreamLanguage } from "@codemirror/language";
 import { Facet, RangeSet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, RectangleMarker, ViewPlugin, gutter, layer } from "@codemirror/view";
-import { bandAppearance, queryBands, runTarget, startState, tokenDql } from "./dql-tokens.js";
+import { bandAppearance, queryBands, runTarget, startState, tokenDql, writeHighlightOf } from "./dql-tokens.js";
 
 export const dqlLanguage = StreamLanguage.define({
   name: "dql",
@@ -47,7 +47,7 @@ const writeBarEven = new WriteBar(true);
 
 export const highlightOptions = Facet.define({
   combine(values) {
-    return values.length ? values[values.length - 1] : { minimalWrite: false, evenOdd: true };
+    return values.length ? values[values.length - 1] : { writeHighlight: "row", evenOdd: true };
   },
 });
 
@@ -67,7 +67,7 @@ function paint(doc, options) {
   return { decorations: Decoration.set(ranges, true), markers: markers.finish() };
 }
 
-/** Line bands, or red gutter bars when minimal write highlight is on. */
+/** Line bands, or red gutter bars when write highlight is minimal. */
 export const dqlQueryBands = ViewPlugin.fromClass(
   class {
     constructor(view) {
@@ -79,7 +79,7 @@ export const dqlQueryBands = ViewPlugin.fromClass(
     update(update) {
       const previous = update.startState.facet(highlightOptions);
       const next = update.state.facet(highlightOptions);
-      if (update.docChanged || previous.minimalWrite !== next.minimalWrite || previous.evenOdd !== next.evenOdd) {
+      if (update.docChanged || previous.writeHighlight !== next.writeHighlight || previous.evenOdd !== next.evenOdd) {
         const painted = paint(update.state.doc, next);
         this.decorations = painted.decorations;
         this.markers = painted.markers;
@@ -99,7 +99,7 @@ const writeGutter = gutter({
 
 export function queryHighlight(options) {
   const extensions = [highlightOptions.of(options), dqlQueryBands];
-  if (options.minimalWrite) extensions.push(writeGutter);
+  if (writeHighlightOf(options) === "minimal") extensions.push(writeGutter);
   return extensions;
 }
 
@@ -158,7 +158,7 @@ export const bandLayer = layer({
     return (
       update.docChanged ||
       update.viewportChanged ||
-      previous.minimalWrite !== next.minimalWrite ||
+      previous.writeHighlight !== next.writeHighlight ||
       previous.evenOdd !== next.evenOdd
     );
   },

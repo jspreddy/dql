@@ -12,7 +12,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { bandLayer, dqlLanguage, lintExtension, markersForRunStatus, queryHighlight, queryKindField, queryKindLayer, runButtonLayer, runFrame, runStatusField, runStatusGutter, setLintIssues, setQueryKindHighlight, setRunRequest, setRunStatuses } from "./dql-mode.js";
-import { QUERY_KINDS, highlightParts, queryKindCounts, runTarget, statementSpans } from "./dql-tokens.js";
+import { QUERY_KINDS, highlightParts, queryKindCounts, runTarget, statementSpans, writeHighlightOf } from "./dql-tokens.js";
 import { queryFolding } from "./query-fold.js";
 import { parseLsMessage } from "./describe-card.js";
 import { noteCard } from "./note-card.js";
@@ -232,11 +232,11 @@ function loadHighlightOptions() {
   try {
     const parsed = JSON.parse(localStorage.getItem(HIGHLIGHT_KEY) || "{}");
     return {
-      minimalWrite: Boolean(parsed.minimalWrite),
+      writeHighlight: writeHighlightOf(parsed),
       evenOdd: parsed.evenOdd !== false,
     };
   } catch {
-    return { minimalWrite: false, evenOdd: true };
+    return { writeHighlight: "row", evenOdd: true };
   }
 }
 
@@ -1018,16 +1018,43 @@ async function runFile() {
 }
 
 setRunRequest(runFromEditor);
-const minimalWriteInput = document.querySelector("#opt-minimal-write");
+const writeHighlightGroup = document.querySelector("#opt-write-highlight");
 const evenOddInput = document.querySelector("#opt-even-odd");
-minimalWriteInput.checked = highlightOptions.minimalWrite;
+paintWriteHighlight(highlightOptions.writeHighlight);
 evenOddInput.checked = highlightOptions.evenOdd;
-minimalWriteInput.addEventListener("change", applyHighlightToggles);
+writeHighlightGroup.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-value]");
+  if (!button) return;
+  paintWriteHighlight(button.dataset.value);
+  applyHighlightToggles();
+});
+writeHighlightGroup.addEventListener("keydown", (event) => {
+  const buttons = [...writeHighlightGroup.querySelectorAll("[data-value]")];
+  const index = buttons.findIndex((button) => button.getAttribute("aria-checked") === "true");
+  const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
+    : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1
+    : 0;
+  if (!step) return;
+  event.preventDefault();
+  const button = buttons[(index + step + buttons.length) % buttons.length];
+  paintWriteHighlight(button.dataset.value);
+  button.focus();
+  applyHighlightToggles();
+});
 evenOddInput.addEventListener("change", applyHighlightToggles);
 
+function paintWriteHighlight(value) {
+  for (const button of writeHighlightGroup.querySelectorAll("[data-value]")) {
+    const on = button.dataset.value === value;
+    button.setAttribute("aria-checked", on ? "true" : "false");
+    button.tabIndex = on ? 0 : -1;
+  }
+}
+
 function applyHighlightToggles() {
+  const selected = writeHighlightGroup.querySelector("[aria-checked='true']");
   const options = {
-    minimalWrite: minimalWriteInput.checked,
+    writeHighlight: writeHighlightOf({ writeHighlight: selected?.dataset.value }),
     evenOdd: evenOddInput.checked,
   };
   saveHighlightOptions(options);
