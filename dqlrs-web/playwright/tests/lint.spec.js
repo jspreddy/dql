@@ -8,6 +8,19 @@ const BROKEN = "SELEKT * FROM shelf;";
 const UNKNOWN = "SELECT * FROM lint_missing_shelf WHERE id = 'a';";
 const CLEAN = "CREATE TABLE shelf (id STRING HASH KEY);\nSELECT * FROM shelf WHERE id = 'a';";
 
+async function shotLintMenu(page, name) {
+  const clip = await page.evaluate(() => {
+    const row = document.querySelector(".pane-head").getBoundingClientRect();
+    const menu = document.querySelector("#lint-menu").getBoundingClientRect();
+    const x = Math.max(0, Math.min(row.x, menu.x) - 12);
+    const y = Math.max(0, Math.min(row.y, menu.y) - 8);
+    const right = Math.max(row.right, menu.right) + 12;
+    const bottom = Math.max(row.bottom, menu.bottom) + 12;
+    return { x, y, width: right - x, height: bottom - y };
+  });
+  await page.screenshot({ path: playwrightArtifact(name), clip });
+}
+
 test.beforeEach(async ({ page, app }) => {
   await openApp(page, app);
 });
@@ -36,9 +49,16 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
   await expect(errorTag).toHaveText("1 error");
   await expect(errorTag).toHaveCSS("color", await themeColor(page, "--danger"));
   await expect(errorTag).toHaveCSS("background-color", await themeColor(page, "--danger-wash"));
-  await page.locator("#lint-menu").screenshot({
-    path: playwrightArtifact(`lint-menu-${testInfo.project.name}.png`),
-  });
+  await shotLintMenu(page, `lint-dropdown-${testInfo.project.name}.png`);
+  await page.keyboard.press("Escape");
+  await replaceEditor(page, `${BROKEN}\n${UNKNOWN}`);
+  await expect(status).toHaveAttribute("aria-label", "1 error, 1 warning");
+  await status.click();
+  await expect(page.locator("[data-testid='lint-tag-warning']")).toBeVisible();
+  await shotLintMenu(page, `lint-dropdown-both-${testInfo.project.name}.png`);
+  await page.keyboard.press("Escape");
+  await replaceEditor(page, BROKEN);
+  await status.click();
   await errorTag.click();
   await expect(page.locator("#result-tab-lint")).toHaveAttribute("aria-selected", "true");
   await expect(mark).toHaveCSS("text-decoration-color", await themeColor(page, "--danger-bright"));
@@ -111,6 +131,7 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
   await expect(warningTag).toHaveText("1 warning");
   await expect(warningTag).toHaveCSS("color", await themeColor(page, "--amber-ink"));
   await expect(warningTag).toHaveCSS("background-color", await themeColor(page, "--amber-bg"));
+  await shotLintMenu(page, `lint-dropdown-warning-${testInfo.project.name}.png`);
   await warningTag.click();
   await expect(warning).toHaveCSS("text-decoration-color", await themeColor(page, "--amber"));
   await page.locator(".cm-line", { hasText: "lint_missing_shelf" }).hover();
