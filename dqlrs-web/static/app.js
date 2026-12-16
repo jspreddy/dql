@@ -302,16 +302,16 @@ const editor = new EditorView({
           boxSizing: "content-box",
         },
         ".cm-kind-high": {
-          backgroundColor: "color-mix(in srgb, var(--danger) 28%, var(--danger-wash))",
-          boxShadow: "inset 4px 0 0 var(--danger)",
+          backgroundColor: "color-mix(in srgb, var(--danger) 12%, var(--paper))",
+          boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--danger) 45%, transparent)",
         },
         ".cm-kind-mid": {
-          backgroundColor: "color-mix(in srgb, var(--amber) 24%, var(--amber-bg))",
-          boxShadow: "inset 4px 0 0 var(--amber)",
+          backgroundColor: "color-mix(in srgb, var(--amber) 12%, var(--paper))",
+          boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--amber) 45%, transparent)",
         },
         ".cm-kind-low": {
-          backgroundColor: "color-mix(in srgb, var(--blue) 22%, var(--blue-wash))",
-          boxShadow: "inset 4px 0 0 var(--blue)",
+          backgroundColor: "color-mix(in srgb, var(--blue) 12%, var(--paper))",
+          boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--blue) 45%, transparent)",
         },
         "&.cm-focused .cm-content ::selection, &.cm-focused .cm-content::selection, .cm-line ::selection, .cm-line::selection": {
           backgroundColor: "transparent !important",
