@@ -128,17 +128,19 @@ const WRITE_ACTIONS = new Set([
 ]);
 const ACTION_PREFIX = new Set(["EXPLAIN", "ANALYZE"]);
 
-/** Categories shown on the editor title, in that order. A scan is a select. */
+/** Categories shown on the editor title, in that order. A scan or count is a select. */
 export const QUERY_KINDS = [
-  "create", "alter", "drop", "select", "insert", "update", "delete", "save", "load",
+  "create", "alter", "drop", "grant", "select", "insert", "update", "delete", "save", "load",
 ];
 
 const KIND_OF = {
   CREATE: "create",
   ALTER: "alter",
   DROP: "drop",
+  GRANT: "grant",
   SELECT: "select",
   SCAN: "select",
+  COUNT: "select",
   INSERT: "insert",
   UPDATE: "update",
   DELETE: "delete",
@@ -146,9 +148,31 @@ const KIND_OF = {
   LOAD: "load",
 };
 
+/**
+ * How severe it is to run the category.
+ * `high` is red (DDL and grant), `mid` is yellow (writes), `low` is blue (reads).
+ */
+const KIND_SEVERITY = {
+  create: "high",
+  alter: "high",
+  drop: "high",
+  grant: "high",
+  insert: "mid",
+  update: "mid",
+  delete: "mid",
+  save: "mid",
+  load: "mid",
+  select: "low",
+};
+
 /** The title-bar category for a statement's action word, or "" when it has none. */
 export function queryKind(action) {
   return KIND_OF[action] || "";
+}
+
+/** `high`, `mid`, or `low` for a title-bar category, or "" when it has none. */
+export function queryKindSeverity(kind) {
+  return KIND_SEVERITY[kind] || "";
 }
 
 /**

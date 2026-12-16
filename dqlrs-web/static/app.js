@@ -12,7 +12,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { bandLayer, dqlLanguage, lintExtension, markersForRunStatus, queryHighlight, queryKindField, queryKindLayer, runButtonLayer, runFrame, runStatusField, runStatusGutter, setLintIssues, setQueryKindHighlight, setRunRequest, setRunStatuses } from "./dql-mode.js";
-import { QUERY_KINDS, highlightParts, queryKindCounts, runTarget, statementSpans, writeHighlightOf } from "./dql-tokens.js";
+import { QUERY_KINDS, highlightParts, queryKindCounts, queryKindSeverity, runTarget, statementSpans, writeHighlightOf } from "./dql-tokens.js";
 import { queryFolding } from "./query-fold.js";
 import { parseLsMessage } from "./describe-card.js";
 import { noteCard } from "./note-card.js";
@@ -301,9 +301,17 @@ const editor = new EditorView({
           borderRadius: "2px",
           boxSizing: "content-box",
         },
-        ".cm-kind-fill": {
-          backgroundColor: "color-mix(in srgb, var(--teal-ink) 18%, var(--teal-wash))",
-          boxShadow: "inset 4px 0 0 var(--teal-ink)",
+        ".cm-kind-high": {
+          backgroundColor: "color-mix(in srgb, var(--danger) 28%, var(--danger-wash))",
+          boxShadow: "inset 4px 0 0 var(--danger)",
+        },
+        ".cm-kind-mid": {
+          backgroundColor: "color-mix(in srgb, var(--amber) 24%, var(--amber-bg))",
+          boxShadow: "inset 4px 0 0 var(--amber)",
+        },
+        ".cm-kind-low": {
+          backgroundColor: "color-mix(in srgb, var(--blue) 22%, var(--blue-wash))",
+          boxShadow: "inset 4px 0 0 var(--blue)",
         },
         "&.cm-focused .cm-content ::selection, &.cm-focused .cm-content::selection, .cm-line ::selection, .cm-line::selection": {
           backgroundColor: "transparent !important",
@@ -836,6 +844,7 @@ const KIND_LABEL = {
   create: "Create",
   alter: "Alter",
   drop: "Drop",
+  grant: "Grant",
   select: "Select",
   insert: "Insert",
   update: "Update",
@@ -901,6 +910,7 @@ function kindButton(kind) {
   button.type = "button";
   button.className = "query-kind";
   button.dataset.kind = kind;
+  button.dataset.severity = queryKindSeverity(kind);
   button.dataset.testid = `query-kind-${kind}`;
   button.dataset.tip = `Highlight the ${KIND_LABEL[kind].toLowerCase()} queries`;
   button.dataset.tipDelay = "medium";

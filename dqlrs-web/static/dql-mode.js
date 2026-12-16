@@ -5,7 +5,7 @@
 import { StreamLanguage } from "@codemirror/language";
 import { Facet, RangeSet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, RectangleMarker, ViewPlugin, gutter, layer } from "@codemirror/view";
-import { bandAppearance, queryBands, runTarget, startState, tokenDql, writeHighlightOf } from "./dql-tokens.js";
+import { bandAppearance, queryBands, queryKindSeverity, runTarget, startState, tokenDql, writeHighlightOf } from "./dql-tokens.js";
 
 export const dqlLanguage = StreamLanguage.define({
   name: "dql",
@@ -192,12 +192,14 @@ function kindMarkers(view) {
   const markers = [];
   for (const band of queryBands(doc.toString())) {
     if (!on.has(band.kind)) continue;
+    const severity = queryKindSeverity(band.kind);
+    if (!severity) continue;
     for (let number = band.lineFrom; number <= band.lineTo; number += 1) {
       const line = doc.line(number);
       if (line.to < view.viewport.from || line.from > view.viewport.to) continue;
       const block = view.lineBlockAt(line.from);
       markers.push(new RectangleMarker(
-        "cm-kind-fill",
+        `cm-kind-fill cm-kind-${severity}`,
         left,
         docTop + block.top - origin.top,
         width,
@@ -208,7 +210,7 @@ function kindMarkers(view) {
   return markers;
 }
 
-/** Teal wash over every query whose category is toggled on, or hovered. */
+/** Severity wash over every query whose category is toggled on, or hovered. */
 export const queryKindLayer = layer({
   above: false,
   class: "cm-kind-layer",

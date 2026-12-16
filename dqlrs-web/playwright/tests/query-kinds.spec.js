@@ -1,6 +1,6 @@
 import { test, expect } from "../support/app.js";
 import { playwrightArtifact } from "../support/artifacts.js";
-import { openApp, replaceEditor } from "../support/helpers.js";
+import { openApp, replaceEditor, themeColor } from "../support/helpers.js";
 
 const query = [
   "DROP TABLE old;",
@@ -62,6 +62,12 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   await expect(select).toHaveText(/Select\s*3/);
   await expect(insert).toHaveText(/Insert\s*1/);
   await expect(drop).toHaveText(/Drop\s*1/);
+  await expect(drop).toHaveAttribute("data-severity", "high");
+  await expect(insert).toHaveAttribute("data-severity", "mid");
+  await expect(select).toHaveAttribute("data-severity", "low");
+  await expect(drop).toHaveCSS("color", await themeColor(page, "--danger"));
+  await expect(insert).toHaveCSS("color", await themeColor(page, "--amber-ink"));
+  await expect(select).toHaveCSS("color", await themeColor(page, "--blue-ink"));
   expect(await page.locator("#run-file").evaluate((node) => node.parentElement.classList.contains("run-box"))).toBe(true);
   expect(await page.locator("#run-file").evaluate((node) => node.nextElementSibling.id)).toBe("run");
   const runFile = await page.locator("#run-file").boundingBox();
@@ -77,6 +83,8 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   expect(hits.some((text) => text.includes("SELECT id FROM posts"))).toBe(true);
   expect(hits.some((text) => text.includes("INSERT"))).toBe(false);
   expect(hits.some((text) => text.includes("DROP"))).toBe(false);
+  await expect(page.locator("#editor .cm-kind-low").first()).toBeVisible();
+  await expect(page.locator("#editor .cm-kind-high, #editor .cm-kind-mid")).toHaveCount(0);
   await shotTitleAndEditor(page, `query-kinds-hover-${project}.png`);
 
   await page.locator("#file-name").hover();
@@ -92,6 +100,9 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   expect(hits.some((text) => text.includes("INSERT"))).toBe(true);
   expect(hits.some((text) => text.includes("DROP"))).toBe(true);
   expect(hits.some((text) => text.includes("SELECT"))).toBe(false);
+  await expect(page.locator("#editor .cm-kind-high").first()).toBeVisible();
+  await expect(page.locator("#editor .cm-kind-mid").first()).toBeVisible();
+  await expect(page.locator("#editor .cm-kind-low")).toHaveCount(0);
   await shotTitleAndEditor(page, `query-kinds-pinned-${project}.png`);
 
   await select.hover();
