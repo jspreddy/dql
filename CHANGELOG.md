@@ -11,6 +11,16 @@ latest commit of each pull request, stacked ones included, names that pull reque
 Contributors: [Sai Jonnala](https://github.com/jspreddy)\
 Agents: Claude Opus 5.5, Cursor Agent
 
+- [b78e0c1](https://github.com/jspreddy/dql/commit/b78e0c190409efe9f82ceac1596300e7ca21c97d) fix(web): count reads with SAVE as Save, keep stripes when writes are off, and let the pills scroll ([#389](https://github.com/jspreddy/dql/pull/389))
+- [bba4a55](https://github.com/jspreddy/dql/commit/bba4a55e4c07180f9357eccad8eef4da2ee5cf05) test(web): capture the lint menu under the squiggle
+- [2efb0c8](https://github.com/jspreddy/dql/commit/2efb0c821fe53cd8c7f7c0b152885de389bd475c) fix(web): keep unselected category pills one grey
+- [e6b1c2f](https://github.com/jspreddy/dql/commit/e6b1c2f345b460edc61108955afd0815718727d8) fix(web): use the gesture squiggle for the lint button
+- [4a7bf6c](https://github.com/jspreddy/dql/commit/4a7bf6c7e4b35eaf64441854463c347c4c3074cc) fix(web): grey idle category pills and tuck lint counts in a menu
+- [3080a39](https://github.com/jspreddy/dql/commit/3080a3977528e7ef659141c3878220918cfb4651) fix(web): lighten query category highlights
+- [c7b66b4](https://github.com/jspreddy/dql/commit/c7b66b48d74a43c9b0cd52ebfc1f2908034aaa97) feat(web): color query categories by severity
+- [1b07585](https://github.com/jspreddy/dql/commit/1b0758545b3b2efd5f2e00334bc1612ebafb60a7) fix(web): move Run file beside the Run button
+- [4dd57b0](https://github.com/jspreddy/dql/commit/4dd57b0896a383688f42940e55d4add246364e08) feat(web): make write highlight off, minimal, or row
+- [5673e56](https://github.com/jspreddy/dql/commit/5673e564c887b423c611fb0de94d4c5f88bf8deb) feat(web): show query-type counts beside Run file
 - [116403e](https://github.com/jspreddy/dql/commit/116403e3c60de584f8405adbc18871a1feded909) fix(web): fast query folds, a full-width frame when folded, keyboard folding ([#388](https://github.com/jspreddy/dql/pull/388))
 - [3e61f2d](https://github.com/jspreddy/dql/commit/3e61f2dfcc1532a55f28dacceb7431590f4a3acc) feat(web): fold multiline queries from the gutter
 
