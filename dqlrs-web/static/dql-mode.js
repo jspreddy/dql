@@ -232,7 +232,18 @@ export function runBox(view) {
     empty: false,
   });
   if (!rects.length) return null;
-  return withGap(tightBounds(rects));
+  const box = tightBounds(rects);
+  // A range over several lines fills the content width. CodeMirror draws the middle lines that
+  // wide; a folded query has none showing, so without this its box shrank to the first line.
+  const doc = view.state.doc;
+  if (doc.lineAt(range.from).number !== doc.lineAt(to).number) {
+    const origin = layerOrigin(view);
+    const content = view.contentDOM.getBoundingClientRect();
+    const padding = parseFloat(getComputedStyle(view.contentDOM).paddingRight) || 0;
+    const right = content.right - origin.left - padding;
+    if (right > box.left + box.width) box.width = right - box.left;
+  }
+  return withGap(box);
 }
 
 function runFillMarkers(view) {

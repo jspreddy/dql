@@ -52,3 +52,15 @@ test("a semicolon inside a string does not split the query", () => {
   assert.equal(folds[0].lineFrom, 1);
   assert.equal(folds[0].lineTo, 2);
 });
+
+test("line numbers stay right deep into a long file, with or without a trailing newline", () => {
+  const queries = Array.from({ length: 400 }, (_, i) => `SELECT *\nFROM t${i};`);
+  for (const text of [queries.join("\n\n"), queries.join("\n\n") + "\n"]) {
+    const folds = queryFolds(text);
+    assert.equal(folds.length, 400);
+    const last = folds[399];
+    assert.equal(last.lineFrom, 399 * 3 + 1);
+    assert.equal(last.lineTo, 399 * 3 + 2);
+    assert.equal(text.slice(last.from, last.to), "\nFROM t399;");
+  }
+});

@@ -24,27 +24,37 @@ import { statementSpans } from "./dql-tokens.js";
  */
 export function queryFolds(text) {
   const src = String(text);
+  const starts = lineStarts(src);
   const folds = [];
   for (const span of statementSpans(src)) {
-    const start = lineAt(src, span.from);
-    const end = lineAt(src, Math.max(span.from, span.to - 1));
+    const start = lineAt(src, starts, span.from);
+    const end = lineAt(src, starts, Math.max(span.from, span.to - 1));
     if (end.number <= start.number) continue;
     folds.push({ lineFrom: start.number, lineTo: end.number, from: start.to, to: end.to });
   }
   return folds;
 }
 
-function lineAt(src, offset) {
+// One pass over the text, so each lookup is a binary search: this runs on every keystroke, and
+// counting from the top for each query made large files slow.
+function lineStarts(src) {
+  const starts = [0];
+  for (let i = src.indexOf("\n"); i >= 0; i = src.indexOf("\n", i + 1)) starts.push(i + 1);
+  return starts;
+}
+
+function lineAt(src, starts, offset) {
   const at = Math.max(0, Math.min(offset, src.length));
-  let number = 1;
-  let from = 0;
-  for (let i = 0; i < at; i += 1) {
-    if (src[i] !== "\n") continue;
-    number += 1;
-    from = i + 1;
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (starts[mid] <= at) low = mid;
+    else high = mid - 1;
   }
-  const newline = src.indexOf("\n", from);
-  return { number, from, to: newline < 0 ? src.length : newline };
+  const from = starts[low];
+  const to = low + 1 < starts.length ? starts[low + 1] - 1 : src.length;
+  return { number: low + 1, from, to };
 }
 
 const queryFoldField = StateField.define({
@@ -99,12 +109,20 @@ class QueryFoldMarker extends GutterMarker {
   }
 }
 
+const onMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "");
+// foldKeymap's keys: fold and unfold the query at the cursor.
+const foldKeys = onMac ? "⌘⌥[" : "Ctrl+Shift+[";
+const unfoldKeys = onMac ? "⌘⌥]" : "Ctrl+Shift+]";
+
 function foldButton(folded) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "cm-fold-icon" + (folded ? " cm-fold-icon-closed" : "");
   button.dataset.testid = "query-fold";
-  button.dataset.tip = folded ? "Unfold query" : "Fold query";
+  // Out of the Tab order: an open query's chevron is invisible until the gutter is hovered, and
+  // the keyboard folds and unfolds with the keys the tip names.
+  button.tabIndex = -1;
+  button.dataset.tip = folded ? `Unfold query (${unfoldKeys})` : `Fold query (${foldKeys})`;
   button.dataset.tipDelay = "medium";
   button.setAttribute("aria-label", folded ? "Unfold query" : "Fold query");
   button.setAttribute("aria-expanded", folded ? "false" : "true");
@@ -204,6 +222,23 @@ function toggleQueryFold(view, block) {
   view.dispatch({ effects: effect });
   return true;
 }
+
+// The keys fold or open the query holding the cursor, from any of its lines. CodeMirror's own
+// foldCode only looks at the cursor's line, which works only on a query's first line here.
+function foldQueryAtCursor(view, fold) {
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const region = regionAt(view.state, line.number);
+  if (!region) return false;
+  const folded = foldCovering(view.state, region.from, region.to);
+  if (fold && !folded) view.dispatch({ effects: foldEffect.of({ from: region.from, to: region.to }) });
+  if (!fold && folded) view.dispatch({ effects: unfoldEffect.of(folded) });
+  return true;
+}
+
+const queryFoldKeymap = [
+  { key: "Ctrl-Shift-[", mac: "Cmd-Alt-[", run: (view) => foldQueryAtCursor(view, true) },
+  { key: "Ctrl-Shift-]", mac: "Cmd-Alt-]", run: (view) => foldQueryAtCursor(view, false) },
+];
 
 const queryFoldGutter = gutter({
   class: "cm-query-fold-gutter",
@@ -319,6 +354,6 @@ export function queryFolding() {
     queryFoldTheme,
     foldMarkers,
     queryFoldGutter,
-    keymap.of(foldKeymap),
+    keymap.of([...queryFoldKeymap, ...foldKeymap]),
   ];
 }

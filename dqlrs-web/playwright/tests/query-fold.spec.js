@@ -55,3 +55,39 @@ test("the gutter shows fold icons and guides for a multiline query", async ({ pa
   await expect(page.locator(".cm-foldPlaceholder")).toHaveCount(0);
   await expect(guides).toHaveCount(3);
 });
+
+test("a folded query keeps the run frame's full width", async ({ page }, testInfo) => {
+  await page.locator(".cm-line").first().click();
+  const fill = page.locator(".cm-run-fill");
+  await expect(fill).toBeVisible();
+  const open = await fill.boundingBox();
+  await page.locator(".cm-gutters").hover();
+  await page.locator('[data-testid="query-fold"]').click();
+  await expect(page.locator(".cm-foldPlaceholder")).toBeVisible();
+  await page.locator(".cm-line").first().click();
+  await expect(fill).toBeVisible();
+  const folded = await fill.boundingBox();
+  expect(Math.abs(folded.x - open.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(folded.width - open.width)).toBeLessThanOrEqual(1);
+  // The placeholder sits inside the frame.
+  const placeholder = await page.locator(".cm-foldPlaceholder").boundingBox();
+  expect(placeholder.x + placeholder.width).toBeLessThanOrEqual(folded.x + folded.width);
+  await page.locator("#file-name").hover();
+  await page.locator("#editor").screenshot({
+    path: playwrightArtifact(`query-fold-run-frame-${testInfo.project.name}.png`),
+  });
+});
+
+test("the chevron stays out of the Tab order; the keyboard folds the query at the cursor", async ({ page }) => {
+  const icon = page.locator('[data-testid="query-fold"]');
+  await expect(icon).toHaveAttribute("tabindex", "-1");
+  await expect(icon).toHaveAttribute("data-tip", /^Fold query \((Ctrl\+Shift\+\[|⌘⌥\[)\)$/);
+  await page.locator(".cm-line").nth(1).click();
+  // BracketLeft, as a keyboard sends it: with Shift held the key is "{".
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Alt+BracketLeft" : "Control+Shift+BracketLeft");
+  await expect(page.locator(".cm-foldPlaceholder")).toBeVisible();
+  await expect(icon).toHaveAttribute("data-tip", /^Unfold query/);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Alt+BracketRight" : "Control+Shift+BracketRight");
+  await expect(page.locator(".cm-foldPlaceholder")).toHaveCount(0);
+  await expect(page.locator("#editor-content")).toContainText("FROM posts");
+});
