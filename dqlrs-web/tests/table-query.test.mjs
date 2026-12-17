@@ -13,6 +13,7 @@ import {
   filterAttributes,
   keyHighlightSpans,
   opsFor,
+  promotedNote,
   readRequest,
   sourceKeys,
   sourceOf,
@@ -181,4 +182,24 @@ test("keyHighlightSpans marks keys, tuple parts, punctuation, and errors", () =>
   assert.deepEqual(marks("'open"), ["'open:error#0"]);
   assert.deepEqual(marks("a)"), ["a:hash#0", "):error"]);
   assert.deepEqual(marks(""), []);
+});
+
+test("filters that move to Key conditions are named once, and never sent", () => {
+  const state = ensureQueryKeys(table, {
+    ...defaultReadState(),
+    mode: "query",
+    keys: [],
+    filters: [
+      { id: "f1", attribute: "sk", op: "gt", value: "3" },
+      { id: "f2", attribute: "title", op: "eq", value: "x" },
+    ],
+  });
+  assert.deepEqual(state.promoted, ["sk"]);
+  assert.equal(promotedNote(state.promoted), "sk moved to Key conditions: a Query can't filter on its keys.");
+  assert.equal(promotedNote(["id", "sk"]), "id and sk moved to Key conditions: a Query can't filter on its keys.");
+  assert.equal(promotedNote([]), "");
+  assert.ok(!("promoted" in readRequest(table, state)));
+  // Nothing left to move, so the next pass names nothing.
+  assert.equal(ensureQueryKeys(table, state).promoted, undefined);
+  assert.equal(ensureQueryKeys(table, { ...defaultReadState(), mode: "scan" }).promoted, undefined);
 });

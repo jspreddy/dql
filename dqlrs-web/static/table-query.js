@@ -317,8 +317,10 @@ function scanConditions(next) {
 /**
  * Back in Query mode, a filter on one of the source's keys becomes that key's condition again,
  * when its op is one a key condition allows. A Query's filter cannot name a key attribute.
+ * Returns the attribute names it moved.
  */
 function promoteKeyFilters(table, next) {
+  const moved = [];
   for (const key of sourceKeys(table, next.source, next.mode)) {
     if (next.keys.some((row) => row.attribute === key.name)) continue;
     const allowed = new Set(opsFor("key", key.role, "query").map((op) => op.id));
@@ -328,7 +330,16 @@ function promoteKeyFilters(table, next) {
     const promoted = { ...row, role: key.role, sizeOp: "" };
     if (key.role === "hash") next.keys.unshift(promoted);
     else next.keys.push(promoted);
+    moved.push(key.name);
   }
+  return moved;
+}
+
+/** The note shown when filters moved to Key conditions, or "" when none did. */
+export function promotedNote(names) {
+  if (!names || !names.length) return "";
+  const list = names.join(" and ");
+  return `${list} moved to Key conditions: a Query can't filter on its keys.`;
 }
 
 export function ensureQueryKeys(table, state) {
@@ -337,8 +348,13 @@ export function ensureQueryKeys(table, state) {
     keys: (state.keys || []).map((row) => ({ ...row })),
     filters: (state.filters || []).map((row) => ({ ...row })),
   };
+  delete next.promoted;
   if (next.mode === "scan") return scanConditions(next);
-  if (next.mode === "query") promoteKeyFilters(table, next);
+  if (next.mode === "query") {
+    const moved = promoteKeyFilters(table, next);
+    // Read once by the panel, which says the rows moved; never sent to the server.
+    if (moved.length) next.promoted = moved;
+  }
   if (next.mode !== "query") {
     for (const row of next.keys) row.locked = false;
     return next;
@@ -517,6 +533,13 @@ export function attachTableQuery(host, handlers = {}) {
   const batchHint = host.querySelector("#table-query-batch-hint");
   const preview = host.querySelector("#table-query-dql");
   const errorNode = host.querySelector("#table-query-error");
+  // Says when filters on the source's keys moved to Key conditions. It clears on the next redraw.
+  const movedNote = document.createElement("p");
+  movedNote.className = "table-query-moved";
+  movedNote.dataset.testid = "table-query-moved";
+  movedNote.setAttribute("role", "status");
+  movedNote.hidden = true;
+  host.querySelector("#table-query-keys").after(movedNote);
 
   function currentSource() {
     return sourceOf(table, state.source, state.mode);
@@ -698,6 +721,9 @@ export function attachTableQuery(host, handlers = {}) {
       return;
     }
     state = ensureQueryKeys(table, state);
+    movedNote.textContent = promotedNote(state.promoted);
+    movedNote.hidden = !movedNote.textContent;
+    delete state.promoted;
     const source = currentSource();
     if (state.mode === "scan" && source.kind === "local") state.source = "";
     paintSources();

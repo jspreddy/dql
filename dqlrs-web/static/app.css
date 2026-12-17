@@ -3833,6 +3833,14 @@ body.table-query-resizing * {
 
 .table-query-error[hidden] { display: none; }
 
+.table-query-moved {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.table-query-moved[hidden] { display: none; }
+
 #query-view.is-data > .pane-head,
 #query-view.is-data > .editor,
 #query-view.is-data > .results,

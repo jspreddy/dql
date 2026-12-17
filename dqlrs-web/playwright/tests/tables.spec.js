@@ -1368,6 +1368,14 @@ test("a scan shows no key conditions; its conditions are all filters", async ({ 
   await expect(keys).toHaveCount(2);
   await expect(filters).toHaveCount(0);
   await expect(page.locator("#table-query-dql")).toHaveText(`SELECT * FROM ${name} WHERE id = 'ada' AND sk >= 2`);
+  // The panel says the rows moved, so they don't seem to jump sections on their own.
+  const moved = page.locator('[data-testid="table-query-moved"]');
+  await expect(moved).toHaveText("id and sk moved to Key conditions: a Query can't filter on its keys.");
+  await expect(moved).toHaveAttribute("role", "status");
+  await page.locator("#table-query").screenshot({ path: playwrightArtifact(`table-query-moved-note-${testInfo.project.name}.png`) });
+  // The next redraw with nothing moved clears it.
+  await page.locator("#table-query-add-filter").click();
+  await expect(moved).toBeHidden();
 });
 
 test("table browser suggests structure attributes and accepts a typed name", async ({ page, app }, testInfo) => {
