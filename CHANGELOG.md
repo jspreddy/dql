@@ -11,6 +11,7 @@ latest commit of each pull request, stacked ones included, names that pull reque
 Contributors: [Sai Jonnala](https://github.com/jspreddy)\
 Agents: Claude Opus 5.5, Cursor Agent
 
+- [d0a7664](https://github.com/jspreddy/dql/commit/d0a7664594263373891d845242229bd415c65d80) chore(skills): add gg to refresh v-rust, prune merged branches and draw the git graph ([#393](https://github.com/jspreddy/dql/pull/393))
 - [b78e0c1](https://github.com/jspreddy/dql/commit/b78e0c190409efe9f82ceac1596300e7ca21c97d) fix(web): count reads with SAVE as Save, keep stripes when writes are off, and let the pills scroll ([#389](https://github.com/jspreddy/dql/pull/389))
 - [bba4a55](https://github.com/jspreddy/dql/commit/bba4a55e4c07180f9357eccad8eef4da2ee5cf05) test(web): capture the lint menu under the squiggle
 - [2efb0c8](https://github.com/jspreddy/dql/commit/2efb0c821fe53cd8c7f7c0b152885de389bd475c) fix(web): keep unselected category pills one grey
