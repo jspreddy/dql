@@ -129,6 +129,56 @@ const WRITE_ACTIONS = new Set([
 const ACTION_PREFIX = new Set(["EXPLAIN", "ANALYZE"]);
 
 /**
+ * Categories shown on the editor title, in that order. A scan or count is a select.
+ * A read with a `SAVE 'file'` clause is a save: it writes a file.
+ */
+export const QUERY_KINDS = [
+  "create", "alter", "drop", "grant", "select", "insert", "update", "delete", "save", "load",
+];
+
+const KIND_OF = {
+  CREATE: "create",
+  ALTER: "alter",
+  DROP: "drop",
+  GRANT: "grant",
+  SELECT: "select",
+  SCAN: "select",
+  COUNT: "select",
+  INSERT: "insert",
+  UPDATE: "update",
+  DELETE: "delete",
+  SAVE: "save",
+  LOAD: "load",
+};
+
+/**
+ * How severe it is to run the category.
+ * `high` is red (DDL and grant), `mid` is yellow (writes), `low` is blue (reads).
+ */
+const KIND_SEVERITY = {
+  create: "high",
+  alter: "high",
+  drop: "high",
+  grant: "high",
+  insert: "mid",
+  update: "mid",
+  delete: "mid",
+  save: "mid",
+  load: "mid",
+  select: "low",
+};
+
+/** The title-bar category for a statement's action word, or "" when it has none. */
+export function queryKind(action) {
+  return KIND_OF[action] || "";
+}
+
+/** `high`, `mid`, or `low` for a title-bar category, or "" when it has none. */
+export function queryKindSeverity(kind) {
+  return KIND_SEVERITY[kind] || "";
+}
+
+/**
  * One entry per query. `band` is `write` (light red), `write-even` (a darker
  * red on even queries), `alt` (very light stripe on even reads), or `plain`.
  *
@@ -136,20 +186,35 @@ const ACTION_PREFIX = new Set(["EXPLAIN", "ANALYZE"]);
  * through the query, a comment after it, and the blank lines that follow.
  * A blank line is the boundary and keeps the previous query's color.
  */
+let lastBandsText = null;
+let lastBands = [];
+
+/** The bands are cached for the last text, so callers must not change them. */
 export function queryBands(text) {
   const src = String(text);
+  if (src === lastBandsText) return lastBands;
+  const bands = computeQueryBands(src);
+  lastBandsText = src;
+  lastBands = bands;
+  return bands;
+}
+
+function computeQueryBands(src) {
   const bands = [];
   let quote = null;
   let codeStart = -1;
   let action = "";
+  let saves = false;
 
   function finish(end) {
     if (codeStart < 0) return;
     const write = WRITE_ACTIONS.has(action);
+    const kind = queryKind(action);
     bands.push({
       from: codeStart,
       to: end,
       write,
+      kind: saves && kind === "select" ? "save" : kind,
       index: bands.length,
       band: write
         ? bands.length % 2 === 0 ? "write-even" : "write"
@@ -157,6 +222,7 @@ export function queryBands(text) {
     });
     codeStart = -1;
     action = "";
+    saves = false;
   }
 
   for (let i = 0; i < src.length; i += 1) {
@@ -185,6 +251,11 @@ export function queryBands(text) {
       while (j < src.length && /[A-Za-z0-9_.-]/.test(src[j])) j += 1;
       const word = src.slice(i, j).toUpperCase();
       if (!action || ACTION_PREFIX.has(action)) action = word;
+      else if (word === "SAVE" && queryKind(action) === "select") {
+        let k = j;
+        while (k < src.length && /\s/.test(src[k])) k += 1;
+        if (src[k] === "'" || src[k] === '"') saves = true;
+      }
       i = j - 1;
       continue;
     }
@@ -195,24 +266,44 @@ export function queryBands(text) {
     if (codeStart < 0 && !/\s/.test(ch)) codeStart = i;
   }
   finish(src.length);
-  return expandQueryBands(src, bands);
+  return Object.freeze(expandQueryBands(src, bands).map((band) => Object.freeze(band)));
 }
 
 /**
  * How one query should be painted.
  * `write` / `write-even` fill the line. `bar` / `bar-even` are gutter marks.
  * `alt` is the light even-read stripe. `plain` draws nothing.
+ *
+ * Write highlight is `off` (no mark), `minimal` (a gutter bar), or `row`
+ * (a full-line fill). A saved `minimalWrite: true` is the old checkbox for minimal.
  */
+export function writeHighlightOf(options = {}) {
+  const value = options && options.writeHighlight;
+  if (value === "off" || value === "minimal" || value === "row") return value;
+  if (options && options.minimalWrite === true) return "minimal";
+  return "row";
+}
+
 export function bandAppearance(band, options = {}) {
   const evenOdd = options.evenOdd !== false;
-  const minimalWrite = Boolean(options.minimalWrite);
+  const writeHighlight = writeHighlightOf(options);
   if (band.write) {
+    if (writeHighlight === "off") return evenOdd && band.index % 2 === 0 ? "alt" : "plain";
     const even = evenOdd && band.index % 2 === 0;
-    if (minimalWrite) return even ? "bar-even" : "bar";
+    if (writeHighlight === "minimal") return even ? "bar-even" : "bar";
     return even ? "write-even" : "write";
   }
   if (evenOdd && band.index % 2 === 0) return "alt";
   return "plain";
+}
+
+/** How many queries of each title-bar category are in `text`. */
+export function queryKindCounts(text) {
+  const counts = Object.fromEntries(QUERY_KINDS.map((kind) => [kind, 0]));
+  for (const band of queryBands(text)) {
+    if (band.kind) counts[band.kind] += 1;
+  }
+  return counts;
 }
 
 /**

@@ -11,8 +11,8 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
-import { bandLayer, dqlLanguage, lintExtension, markersForRunStatus, queryHighlight, runButtonLayer, runFrame, runStatusField, runStatusGutter, setLintIssues, setRunRequest, setRunStatuses } from "./dql-mode.js";
-import { highlightParts, runTarget, statementSpans } from "./dql-tokens.js";
+import { bandLayer, dqlLanguage, lintExtension, markersForRunStatus, queryHighlight, queryKindField, queryKindLayer, runButtonLayer, runFrame, runStatusField, runStatusGutter, setLintIssues, setQueryKindHighlight, setRunRequest, setRunStatuses } from "./dql-mode.js";
+import { QUERY_KINDS, highlightParts, queryKindCounts, queryKindSeverity, runTarget, statementSpans, writeHighlightOf } from "./dql-tokens.js";
 import { queryFolding } from "./query-fold.js";
 import { parseLsMessage } from "./describe-card.js";
 import { noteCard } from "./note-card.js";
@@ -232,11 +232,11 @@ function loadHighlightOptions() {
   try {
     const parsed = JSON.parse(localStorage.getItem(HIGHLIGHT_KEY) || "{}");
     return {
-      minimalWrite: Boolean(parsed.minimalWrite),
+      writeHighlight: writeHighlightOf(parsed),
       evenOdd: parsed.evenOdd !== false,
     };
   } catch {
-    return { minimalWrite: false, evenOdd: true };
+    return { writeHighlight: "row", evenOdd: true };
   }
 }
 
@@ -281,6 +281,8 @@ const editor = new EditorView({
       // Below-layers paint earlier entries above later ones. Selection must
       // sit above the even/odd bands, and the query window above that.
       drawSelection(),
+      queryKindField,
+      queryKindLayer,
       bandLayer,
       syntaxHighlighting(dqlHighlight),
       placeholder("Open a .dql file, or create one."),
@@ -298,6 +300,18 @@ const editor = new EditorView({
           border: "1px solid var(--blue)",
           borderRadius: "2px",
           boxSizing: "content-box",
+        },
+        ".cm-kind-high": {
+          backgroundColor: "color-mix(in srgb, var(--danger) 12%, var(--paper))",
+          boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--danger) 45%, transparent)",
+        },
+        ".cm-kind-mid": {
+          backgroundColor: "color-mix(in srgb, var(--amber) 12%, var(--paper))",
+          boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--amber) 45%, transparent)",
+        },
+        ".cm-kind-low": {
+          backgroundColor: "color-mix(in srgb, var(--blue) 12%, var(--paper))",
+          boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--blue) 45%, transparent)",
         },
         "&.cm-focused .cm-content ::selection, &.cm-focused .cm-content::selection, .cm-line ::selection, .cm-line::selection": {
           backgroundColor: "transparent !important",
@@ -338,6 +352,7 @@ const editor = new EditorView({
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !state.suppressSave) scheduleSave();
         if (update.docChanged) scheduleLint();
+        if (update.docChanged) queueMicrotask(refreshQueryKinds);
         if (update.docChanged && runMarks.length) {
           runMarks = runMarks.map((mark) => ({ ...mark, from: update.changes.mapPos(mark.from, 1) }));
         }
@@ -823,6 +838,109 @@ runFileButton.addEventListener("click", () => {
   armRunPane();
   runFile();
 });
+
+const queryKinds = document.querySelector("#query-kinds");
+const KIND_LABEL = {
+  create: "Create",
+  alter: "Alter",
+  drop: "Drop",
+  grant: "Grant",
+  select: "Select",
+  insert: "Insert",
+  update: "Update",
+  delete: "Delete",
+  save: "Save",
+  load: "Load",
+};
+const pinnedKinds = new Set();
+let hoverKind = "";
+let kindSignature = "";
+let paintingKinds = false;
+
+function highlightedKinds() {
+  const on = new Set(pinnedKinds);
+  if (hoverKind) on.add(hoverKind);
+  return QUERY_KINDS.filter((kind) => on.has(kind)).join(",");
+}
+
+function publishQueryKind() {
+  const kinds = highlightedKinds();
+  if (editor.state.field(queryKindField) === kinds) return;
+  editor.dispatch({ effects: setQueryKindHighlight.of(kinds) });
+}
+
+function refreshQueryKinds() {
+  paintingKinds = true;
+  try {
+    if (viewOnlyFile(state.path)) {
+      kindSignature = "";
+      queryKinds.replaceChildren();
+      if (hoverKind || pinnedKinds.size) {
+        hoverKind = "";
+        pinnedKinds.clear();
+        publishQueryKind();
+      }
+      return;
+    }
+    const counts = queryKindCounts(editorText());
+    for (const kind of pinnedKinds) {
+      if (!counts[kind]) pinnedKinds.delete(kind);
+    }
+    if (hoverKind && !counts[hoverKind]) hoverKind = "";
+    const present = QUERY_KINDS.filter((kind) => counts[kind] > 0);
+    const signature = present.join(",");
+    if (signature !== kindSignature) {
+      kindSignature = signature;
+      queryKinds.replaceChildren(...present.map((kind) => kindButton(kind)));
+    }
+    for (const button of queryKinds.querySelectorAll(".query-kind")) {
+      const kind = button.dataset.kind;
+      button.querySelector(".query-kind-count").textContent = String(counts[kind]);
+      button.setAttribute("aria-pressed", pinnedKinds.has(kind) ? "true" : "false");
+      button.setAttribute("aria-label", `${KIND_LABEL[kind]}, ${counts[kind]}`);
+    }
+    publishQueryKind();
+  } finally {
+    paintingKinds = false;
+  }
+}
+
+function kindButton(kind) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "query-kind";
+  button.dataset.kind = kind;
+  button.dataset.severity = queryKindSeverity(kind);
+  button.dataset.testid = `query-kind-${kind}`;
+  button.dataset.tip = `Highlight the ${KIND_LABEL[kind].toLowerCase()} queries`;
+  button.dataset.tipDelay = "medium";
+  const label = document.createElement("span");
+  label.textContent = KIND_LABEL[kind];
+  const count = document.createElement("span");
+  count.className = "query-kind-count";
+  button.append(label, count);
+  return button;
+}
+
+queryKinds.addEventListener("mouseover", (event) => {
+  const button = event.target.closest(".query-kind");
+  if (!button || hoverKind === button.dataset.kind) return;
+  hoverKind = button.dataset.kind;
+  publishQueryKind();
+});
+queryKinds.addEventListener("mouseleave", () => {
+  if (paintingKinds || !hoverKind) return;
+  hoverKind = "";
+  publishQueryKind();
+});
+queryKinds.addEventListener("click", (event) => {
+  const button = event.target.closest(".query-kind");
+  if (!button) return;
+  const kind = button.dataset.kind;
+  if (pinnedKinds.has(kind)) pinnedKinds.delete(kind);
+  else pinnedKinds.add(kind);
+  refreshQueryKinds();
+});
 const clearResultsButton = document.querySelector("#clear-results");
 clearResultsButton.addEventListener("click", () => clearFileResults(state.path));
 stopButton.addEventListener("click", stopRun);
@@ -910,16 +1028,43 @@ async function runFile() {
 }
 
 setRunRequest(runFromEditor);
-const minimalWriteInput = document.querySelector("#opt-minimal-write");
+const writeHighlightGroup = document.querySelector("#opt-write-highlight");
 const evenOddInput = document.querySelector("#opt-even-odd");
-minimalWriteInput.checked = highlightOptions.minimalWrite;
+paintWriteHighlight(highlightOptions.writeHighlight);
 evenOddInput.checked = highlightOptions.evenOdd;
-minimalWriteInput.addEventListener("change", applyHighlightToggles);
+writeHighlightGroup.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-value]");
+  if (!button) return;
+  paintWriteHighlight(button.dataset.value);
+  applyHighlightToggles();
+});
+writeHighlightGroup.addEventListener("keydown", (event) => {
+  const buttons = [...writeHighlightGroup.querySelectorAll("[data-value]")];
+  const index = buttons.findIndex((button) => button.getAttribute("aria-checked") === "true");
+  const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
+    : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1
+    : 0;
+  if (!step) return;
+  event.preventDefault();
+  const button = buttons[(index + step + buttons.length) % buttons.length];
+  paintWriteHighlight(button.dataset.value);
+  button.focus();
+  applyHighlightToggles();
+});
 evenOddInput.addEventListener("change", applyHighlightToggles);
 
+function paintWriteHighlight(value) {
+  for (const button of writeHighlightGroup.querySelectorAll("[data-value]")) {
+    const on = button.dataset.value === value;
+    button.setAttribute("aria-checked", on ? "true" : "false");
+    button.tabIndex = on ? 0 : -1;
+  }
+}
+
 function applyHighlightToggles() {
+  const selected = writeHighlightGroup.querySelector("[aria-checked='true']");
   const options = {
-    minimalWrite: minimalWriteInput.checked,
+    writeHighlight: writeHighlightOf({ writeHighlight: selected?.dataset.value }),
     evenOdd: evenOddInput.checked,
   };
   saveHighlightOptions(options);
@@ -3382,6 +3527,7 @@ function editorText() {
 }
 
 const lintStatus = document.querySelector("#lint-status");
+const lintMenu = document.querySelector("#lint-menu");
 let lintGeneration = 0;
 let lintIssues = [];
 let resultPane = "result";
@@ -3428,34 +3574,86 @@ async function lintEditor(generation) {
   applyLint(Array.isArray(report.issues) ? report.issues : []);
 }
 
+function placeLintMenu() {
+  if (!lintMenu || !lintStatus) return;
+  const rect = lintStatus.getBoundingClientRect();
+  const menu = lintMenu.getBoundingClientRect();
+  let top = rect.bottom + 6;
+  let left = Math.max(8, rect.left);
+  if (top + menu.height > window.innerHeight - 8) top = Math.max(8, rect.top - menu.height - 6);
+  if (left + menu.width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - menu.width - 8);
+  lintMenu.style.top = `${top}px`;
+  lintMenu.style.left = `${left}px`;
+}
+
+function hideLintMenu() {
+  if (!lintMenu) return;
+  if (lintMenu.matches(":popover-open")) lintMenu.hidePopover();
+  lintMenu.hidden = true;
+  lintStatus?.setAttribute("aria-expanded", "false");
+}
+
+function lintTag(label, warning) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = warning ? "lint-tag is-warning" : "lint-tag";
+  button.dataset.testid = warning ? "lint-tag-warning" : "lint-tag-error";
+  button.setAttribute("role", "menuitem");
+  button.textContent = label;
+  button.addEventListener("click", () => {
+    hideLintMenu();
+    selectResultPane("lint");
+    document.querySelector("#result-tab-lint")?.focus();
+  });
+  return button;
+}
+
+/** Screen readers hear lint changes from a status region, since an icon's label isn't announced. */
+function setLintLive(text) {
+  const live = document.getElementById("lint-live");
+  if (live && live.textContent !== text) live.textContent = text;
+}
+
 function paintLint(issues) {
   lintIssues = issues;
-  if (lintStatus) {
+  if (lintStatus && lintMenu) {
     const errors = issues.filter((issue) => issue.severity !== "warning");
     const warnings = issues.length - errors.length;
     if (!issues.length) {
       lintStatus.classList.add("hidden");
       lintStatus.classList.remove("is-warning");
-      lintStatus.textContent = "";
+      lintStatus.setAttribute("aria-label", "Lint");
+      setLintLive("");
       setTip(lintStatus, "");
+      lintMenu.replaceChildren();
+      hideLintMenu();
     } else {
       const lead = errors[0] || issues[0];
-      lintStatus.classList.toggle("is-warning", errors.length === 0);
-      lintStatus.classList.remove("hidden");
       const errorLabel = errors.length === 1 ? "1 error" : `${errors.length} errors`;
       const warningLabel = warnings === 1 ? "1 warning" : `${warnings} warnings`;
-      if (errors.length && warnings) lintStatus.textContent = `${errorLabel}, ${warningLabel}`;
-      else if (errors.length) lintStatus.textContent = errorLabel;
-      else lintStatus.textContent = warningLabel;
-      setTip(lintStatus, lead.message || lintStatus.textContent);
+      const summary = errors.length && warnings ? `${errorLabel}, ${warningLabel}` : errors.length ? errorLabel : warningLabel;
+      lintStatus.classList.toggle("is-warning", errors.length === 0);
+      lintStatus.classList.remove("hidden");
+      lintStatus.setAttribute("aria-label", summary);
+      setLintLive(summary);
+      setTip(lintStatus, lead.message || summary);
+      const tags = [];
+      if (errors.length) tags.push(lintTag(errorLabel, false));
+      if (warnings) tags.push(lintTag(warningLabel, true));
+      lintMenu.replaceChildren(...tags);
+      if (lintMenu.matches(":popover-open")) placeLintMenu();
     }
   }
   if (resultPane === "lint") renderActivePane();
 }
 
-lintStatus?.addEventListener("click", () => {
-  selectResultPane("lint");
-  document.querySelector("#result-tab-lint")?.focus();
+lintMenu?.addEventListener("toggle", (event) => {
+  const open = event.newState === "open";
+  lintStatus?.setAttribute("aria-expanded", open ? "true" : "false");
+  if (!open) return;
+  lintMenu.hidden = false;
+  hideLintTip();
+  placeLintMenu();
 });
 
 function syncResultTabs() {
@@ -3568,6 +3766,7 @@ function showOpenFile(path) {
     showResults([]);
   }
   syncClearResults();
+  refreshQueryKinds();
 }
 
 function syncClearResults() {

@@ -8,6 +8,19 @@ const BROKEN = "SELEKT * FROM shelf;";
 const UNKNOWN = "SELECT * FROM lint_missing_shelf WHERE id = 'a';";
 const CLEAN = "CREATE TABLE shelf (id STRING HASH KEY);\nSELECT * FROM shelf WHERE id = 'a';";
 
+async function shotLintMenu(page, name) {
+  const clip = await page.evaluate(() => {
+    const row = document.querySelector(".pane-head").getBoundingClientRect();
+    const menu = document.querySelector("#lint-menu").getBoundingClientRect();
+    const x = Math.max(0, Math.min(row.x, menu.x) - 12);
+    const y = Math.max(0, Math.min(row.y, menu.y) - 8);
+    const right = Math.max(row.right, menu.right) + 12;
+    const bottom = Math.max(row.bottom, menu.bottom) + 12;
+    return { x, y, width: right - x, height: bottom - y };
+  });
+  await page.screenshot({ path: playwrightArtifact(name), clip });
+}
+
 test.beforeEach(async ({ page, app }) => {
   await openApp(page, app);
 });
@@ -16,7 +29,10 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
   await replaceEditor(page, BROKEN);
   const status = page.locator("#lint-status");
   await expect(status).toBeVisible();
-  await expect(status).toHaveText("1 error");
+  await expect(status).toHaveAttribute("aria-label", "1 error");
+  const live = page.locator("#lint-live");
+  await expect(live).toHaveAttribute("role", "status");
+  await expect(live).toHaveText("1 error");
   await expect(status).not.toHaveClass(/is-warning/);
   await expect(status).toHaveAttribute("data-tip", /expected a DQL statement/);
   await expect(status).not.toHaveAttribute("title");
@@ -26,7 +42,29 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
   await expect(mark).not.toHaveAttribute("title");
   await expect(page.locator("[data-testid='lint-gutter-error']")).toHaveCount(1);
   await expect(status).toHaveCSS("color", await themeColor(page, "--danger"));
-  await expect(status).toHaveCSS("background-color", await themeColor(page, "--danger-wash"));
+  await expect(status.locator("use")).toHaveAttribute("href", "/vendor/icons/gesture.svg#icon");
+  await page.locator(".file-name-row").screenshot({
+    path: playwrightArtifact(`lint-icon-${testInfo.project.name}.png`),
+  });
+  await status.click();
+  const errorTag = page.locator("[data-testid='lint-tag-error']");
+  await expect(errorTag).toBeVisible();
+  await expect(errorTag).toHaveText("1 error");
+  await expect(errorTag).toHaveCSS("color", await themeColor(page, "--danger"));
+  await expect(errorTag).toHaveCSS("background-color", await themeColor(page, "--danger-wash"));
+  await shotLintMenu(page, `lint-dropdown-${testInfo.project.name}.png`);
+  await page.keyboard.press("Escape");
+  await replaceEditor(page, `${BROKEN}\n${UNKNOWN}`);
+  await expect(status).toHaveAttribute("aria-label", "1 error, 1 warning");
+  await expect(live).toHaveText("1 error, 1 warning");
+  await status.click();
+  await expect(page.locator("[data-testid='lint-tag-warning']")).toBeVisible();
+  await shotLintMenu(page, `lint-dropdown-both-${testInfo.project.name}.png`);
+  await page.keyboard.press("Escape");
+  await replaceEditor(page, BROKEN);
+  await status.click();
+  await errorTag.click();
+  await expect(page.locator("#result-tab-lint")).toHaveAttribute("aria-selected", "true");
   await expect(mark).toHaveCSS("text-decoration-color", await themeColor(page, "--danger-bright"));
   await expect(page.locator("[data-testid='lint-gutter-error']")).toHaveCSS(
     "color",
@@ -51,8 +89,6 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
     .map((el) => `${el.tagName}.${el.id || el.className}`));
   expect(nativeTitles).toEqual([]);
 
-  await status.click();
-  await expect(page.locator("#result-tab-lint")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#result-tab-result")).toHaveAttribute("aria-selected", "false");
   const row = page.locator("[data-testid='lint-row']");
   await expect(row).toHaveCount(1);
@@ -81,7 +117,7 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
 
   await replaceEditor(page, UNKNOWN);
   await expect(status).toBeVisible();
-  await expect(status).toHaveText("1 warning");
+  await expect(status).toHaveAttribute("aria-label", "1 warning");
   await expect(status).toHaveClass(/is-warning/);
   await expect(status).toHaveAttribute("data-tip", /no cached definition/);
   await expect(status).not.toHaveAttribute("title");
@@ -90,14 +126,23 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
   await expect(warning).toHaveCount(1);
   await expect(page.locator("[data-testid='lint-gutter-warning']")).toHaveCount(1);
   await expect(status).toHaveCSS("color", await themeColor(page, "--amber-ink"));
-  await expect(status).toHaveCSS("background-color", await themeColor(page, "--amber-bg"));
+  await expect(status.locator("use")).toHaveAttribute("href", "/vendor/icons/gesture.svg#icon");
+  await page.locator(".file-name-row").screenshot({
+    path: playwrightArtifact(`lint-icon-warning-${testInfo.project.name}.png`),
+  });
+  await status.click();
+  const warningTag = page.locator("[data-testid='lint-tag-warning']");
+  await expect(warningTag).toHaveText("1 warning");
+  await expect(warningTag).toHaveCSS("color", await themeColor(page, "--amber-ink"));
+  await expect(warningTag).toHaveCSS("background-color", await themeColor(page, "--amber-bg"));
+  await shotLintMenu(page, `lint-dropdown-warning-${testInfo.project.name}.png`);
+  await warningTag.click();
   await expect(warning).toHaveCSS("text-decoration-color", await themeColor(page, "--amber"));
   await page.locator(".cm-line", { hasText: "lint_missing_shelf" }).hover();
   await expect(tip).toBeVisible();
   await expect(tip).toHaveText(/no cached definition/);
   await page.mouse.move(0, 0);
   await expect(tip).toBeHidden();
-  await status.click();
   await expect(page.locator("#result-tab-lint")).toHaveAttribute("aria-selected", "true");
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("Warning");
@@ -115,7 +160,7 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
 test("does not underline the comments above a statement", async ({ page }, testInfo) => {
   await replaceEditor(page, ["-- notes about the shelf", "-- second note line", UNKNOWN].join("\n"));
   const status = page.locator("#lint-status");
-  await expect(status).toHaveText("1 warning");
+  await expect(status).toHaveAttribute("aria-label", "1 warning");
   const marks = page.locator(".cm-lint-warning");
   await expect(marks.first()).toBeVisible();
   // The warning points at the missing table, so nothing in the comments is marked.
@@ -149,7 +194,7 @@ test("lints on open, after save, and when a fetch replaces the file", async ({ p
 
   await replaceEditor(page, broken);
   const status = page.locator("#lint-status");
-  await expect(status).toHaveText("1 error");
+  await expect(status).toHaveAttribute("aria-label", "1 error");
   await expect.poll(() => lintAfterSave.length).toBeGreaterThan(0);
   await page.screenshot({ path: playwrightArtifact(`lint-on-save-${testInfo.project.name}.png`) });
 
@@ -160,7 +205,7 @@ test("lints on open, after save, and when a fetch replaces the file", async ({ p
   await node(page, "queries/lint-open.dql").click();
   await expect(page.locator("#file-name")).toHaveText("lint-open.dql");
   await expect.poll(() => lints.length).toBeGreaterThan(beforeOpen);
-  await expect(status).toHaveText("1 error");
+  await expect(status).toHaveAttribute("aria-label", "1 error");
   await page.screenshot({ path: playwrightArtifact(`lint-on-open-${testInfo.project.name}.png`) });
 
   fs.writeFileSync(opened, CLEAN);
@@ -238,6 +283,7 @@ test("points a join error at the misspelled WITH name and suggests the right one
   expect(warned).toContain("recent");
   expect(warned).toContain("lint_missing_src");
   await page.locator("#lint-status").click();
+  await page.locator("#lint-menu .lint-tag").first().click();
   await expect(page.locator("#result-tab-lint")).toHaveAttribute("aria-selected", "true");
   const rows = page.locator("[data-testid='lint-row']");
   await expect(rows.filter({ hasText: "Did you mean 'recent'?" })).toHaveCount(1);

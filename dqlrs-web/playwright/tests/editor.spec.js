@@ -370,34 +370,63 @@ test("frames a partial line selection as a whole line and highlights the text", 
   expect(lineByText(framed, "-- header stays with the select").overlap).toBeLessThan(12);
 });
 
-test("saves highlight toggles and switches write bands to a gutter bar", async ({ page }) => {
+test("saves write highlight and switches off, a gutter bar, and a row", async ({ page }, testInfo) => {
+  const project = testInfo.project.name;
   await node(page, "queries/read.dql").click();
   await expect(page.locator(".cm-band-alt").first()).toBeVisible();
   await expect(page.locator(".cm-band-write-even").first()).toBeVisible();
+  const evenWrites = await page.locator(".cm-band-write-even").allTextContents();
+  await page.locator("#editor").screenshot({
+    path: playwrightArtifact(`write-highlight-row-${project}.png`),
+  });
 
   await page.locator("#settings-toggle").click();
   await expect(page.locator("#settings-pop")).toBeVisible();
+  await expect(page.locator('#opt-write-highlight [data-value="row"]')).toHaveAttribute("aria-checked", "true");
+  await page.locator("#settings-pop").screenshot({
+    path: playwrightArtifact(`write-highlight-settings-${project}.png`),
+  });
+
+  await page.locator('#opt-write-highlight [data-value="off"]').click();
+  await expect(page.locator(".cm-band-write, .cm-band-write-even")).toHaveCount(0);
+  await expect.poll(() => visibleWriteBars(page)).toBe(0);
+  await expect(page.locator(".cm-band-alt").first()).toBeVisible();
+  // Off keeps the even/odd stripes: an even write gets the same stripe as an even read.
+  const altLines = await page.locator(".cm-band-alt").allTextContents();
+  for (const text of evenWrites) expect(altLines).toContain(text);
+  await page.keyboard.press("Escape");
+  await page.locator("#editor").screenshot({
+    path: playwrightArtifact(`write-highlight-off-${project}.png`),
+  });
+
+  await page.locator("#settings-toggle").click();
+  await page.locator('#opt-write-highlight [data-value="minimal"]').click();
+  await expect.poll(() => visibleWriteBars(page)).toBeGreaterThan(0);
+  await expect(page.locator(".cm-band-write, .cm-band-write-even")).toHaveCount(0);
+  await expect(page.locator(".cm-band-alt").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("#editor").screenshot({
+    path: playwrightArtifact(`write-highlight-minimal-${project}.png`),
+  });
+
+  await page.locator("#settings-toggle").click();
   await page.locator("#opt-even-odd").uncheck();
   await expect(page.locator(".cm-band-alt")).toHaveCount(0);
-  await expect(page.locator(".cm-band-write-even")).toHaveCount(0);
-  await expect(page.locator(".cm-band-write").first()).toBeVisible();
-
-  await page.locator("#opt-minimal-write").check();
   await expect.poll(() => visibleWriteBars(page)).toBeGreaterThan(0);
-  await expect(page.locator(".cm-band-write")).toHaveCount(0);
 
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("dqlrs-web.highlight")));
-  expect(stored).toEqual({ minimalWrite: true, evenOdd: false });
+  expect(stored).toEqual({ writeHighlight: "minimal", evenOdd: false });
 
   await page.reload();
   await reveal(page, "queries/read.dql");
   await page.locator("#settings-toggle").click();
   await expect(page.locator("#settings-pop")).toBeVisible();
-  await expect(page.locator("#opt-minimal-write")).toBeChecked();
+  await expect(page.locator('#opt-write-highlight [data-value="minimal"]')).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("#opt-even-odd")).not.toBeChecked();
   await node(page, "queries/read.dql").click();
   await expect.poll(() => visibleWriteBars(page)).toBeGreaterThan(0);
   await expect(page.locator(".cm-band-alt")).toHaveCount(0);
+  await expect(page.locator(".cm-band-write, .cm-band-write-even")).toHaveCount(0);
 });
 
 async function visibleWriteBars(page) {
@@ -448,7 +477,7 @@ test("lists keyboard shortcuts in settings", async ({ page }, testInfo) => {
   await menu.screenshot({ path: playwrightArtifact(`settings-shortcuts-${testInfo.project.name}.png`) });
 });
 
-test("runs the whole file from the button beside the filename", async ({ page, app }, testInfo) => {
+test("runs the whole file from the button beside Run", async ({ page, app }, testInfo) => {
   const name = uniqueTable();
   app.trackTable(name);
   await expect(page.locator("#run-file")).toBeVisible();
@@ -456,8 +485,11 @@ test("runs the whole file from the button beside the filename", async ({ page, a
   await expect(page.locator("#run-file")).toHaveCSS("color", await themeColor(page, "--danger"));
   const nameBox = await page.locator("#file-name").boundingBox();
   const buttonBox = await page.locator("#run-file").boundingBox();
+  const runBox = await page.locator("#run").boundingBox();
   expect(buttonBox.x).toBeGreaterThan(nameBox.x + nameBox.width - 1);
-  expect(Math.abs(buttonBox.y + buttonBox.height / 2 - (nameBox.y + nameBox.height / 2))).toBeLessThan(8);
+  expect(runBox.x - (buttonBox.x + buttonBox.width)).toBeGreaterThan(0);
+  expect(runBox.x - (buttonBox.x + buttonBox.width)).toBeLessThan(16);
+  expect(Math.abs(buttonBox.y + buttonBox.height / 2 - (runBox.y + runBox.height / 2))).toBeLessThan(4);
 
   await replaceEditor(
     page,

@@ -82,7 +82,8 @@ test("settings menu clears the table cache", async ({ page, app }) => {
 
   await page.locator("#settings-toggle").click();
   await expect(page.locator("#settings-pop")).toBeVisible();
-  await expect(page.locator("#opt-minimal-write")).toBeVisible();
+  await expect(page.locator("#opt-write-highlight")).toBeVisible();
+  await expect(page.locator('#opt-write-highlight [data-value="row"]')).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("#opt-even-odd")).toBeVisible();
   const sidebarAge = await page.locator(".table-cache-age").innerText();
   await expect(page.locator("#settings-cache-age")).toHaveText(sidebarAge);
@@ -579,7 +580,7 @@ test("ST lists tables the same way as SHOW TABLES", async ({ page, app }) => {
   // ST is a keyword to the editor: colored like SHOW, and lint accepts it (a lint error
   // first, so the status clearing shows lint ran on "st;").
   await replaceEditor(page, "SELEKT;");
-  await expect(page.locator("#lint-status")).toHaveText("1 error");
+  await expect(page.locator("#lint-status")).toHaveAttribute("aria-label", "1 error");
   await replaceEditor(page, "st;");
   await expect(page.locator("#lint-status")).toBeHidden();
   const color = await page.evaluate(() => {
@@ -885,7 +886,7 @@ test("a local table's definition is cached for the linter and the structure view
   // The linter uses the local table's definition: an unkeyed SELECT is an error, not a
   // "no cached definition" warning, and a SCAN then clears the status.
   await replaceEditor(page, `SELECT * FROM ${name};`);
-  await expect(page.locator("#lint-status")).toHaveText("1 error");
+  await expect(page.locator("#lint-status")).toHaveAttribute("aria-label", "1 error");
   await expect(page.locator("#lint-status")).toHaveAttribute("data-tip", /indexed WHERE/);
   await replaceEditor(page, `SCAN * FROM ${name};`);
   await expect(page.locator("#lint-status")).toBeHidden();
