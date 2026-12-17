@@ -6,6 +6,14 @@ A "Bump version" commit closes a section. Changes after that bump belong to the
 next bump, or to Unreleased when no later bump exists. Each line is a commit; the
 latest commit of each pull request, stacked ones included, names that pull request.
 
+## Unreleased (2026-12-17)
+
+Contributors: [Sai Jonnala](https://github.com/jspreddy)\
+Agents: Claude Opus 5.5, Cursor Agent
+
+- [116403e](https://github.com/jspreddy/dql/commit/116403e3c60de584f8405adbc18871a1feded909) fix(web): fast query folds, a full-width frame when folded, keyboard folding ([#388](https://github.com/jspreddy/dql/pull/388))
+- [3e61f2d](https://github.com/jspreddy/dql/commit/3e61f2dfcc1532a55f28dacceb7431590f4a3acc) feat(web): fold multiline queries from the gutter
+
 ## dqlrs 0.7.12-alpha.3 (2026-12-15)
 
 Agents: Claude Opus 5.5
