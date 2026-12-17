@@ -17,7 +17,7 @@ test("query kinds are counted in title-bar order", () => {
     "INSERT INTO posts VALUE {'id': 'a'};",
     "UPDATE posts SET n = 1 WHERE id = 'a';",
     "DELETE FROM posts WHERE id = 'a';",
-    "SAVE 'posts.json';",
+    "SCAN * FROM posts WHERE n > 1 SAVE 'posts.json';",
     "LOAD 'posts.json';",
     "SHOW TABLES;",
     "EXPLAIN SELECT * FROM posts;",
@@ -52,4 +52,21 @@ test("a word inside a string does not add a category", () => {
   );
   assert.deepEqual(queryKindCounts(""), empty);
   assert.deepEqual(queryKindCounts("-- only a comment\n"), empty);
+});
+
+test("a read with a SAVE clause counts as a save", () => {
+  const counts = (text) => queryKindCounts(text);
+  assert.equal(counts("SCAN * FROM posts SAVE 'out.json';").save, 1);
+  assert.equal(counts('SELECT * FROM posts WHERE id = 1 SAVE "out.csv";').save, 1);
+  assert.equal(counts("EXPLAIN SCAN * FROM posts SAVE 'out.json';").save, 1);
+  assert.equal(counts("SCAN * FROM posts SAVE 'out.json';").select, 0);
+  // A column named save, or SAVE inside a string or comment, is still a read.
+  assert.equal(counts("SELECT save FROM posts;").select, 1);
+  assert.equal(counts("SCAN * FROM posts WHERE note = 'SAVE \\'x\\'';").select, 1);
+  assert.equal(counts("SCAN * FROM posts; -- SAVE 'x'\nSELECT * FROM t;").save, 0);
+  // The flag doesn't leak into the next query.
+  assert.deepEqual(
+    [counts("SCAN * FROM a SAVE 'a.json'; SCAN * FROM b;").save, counts("SCAN * FROM a SAVE 'a.json'; SCAN * FROM b;").select],
+    [1, 1],
+  );
 });

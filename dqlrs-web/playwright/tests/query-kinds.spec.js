@@ -147,3 +147,50 @@ test("category pills count queries, preview on hover, and toggle the highlight",
   await expect(drop).toHaveAttribute("aria-pressed", "false");
   expect(hitText(await kindLines(page))).toEqual([]);
 });
+
+test("a read that saves to a file is a Save, and the pills scroll instead of reaching Run file", async ({ page }, testInfo) => {
+  const project = testInfo.project.name;
+  await replaceEditor(
+    page,
+    [
+      "CREATE TABLE posts (id STRING HASH);",
+      "ALTER TABLE posts SET THROUGHPUT (1, 1);",
+      "DROP TABLE old;",
+      "GRANT MCP READ ON TEMPTABLE posts;",
+      "SELECT * FROM posts;",
+      "INSERT INTO posts VALUE {'id': 'a'};",
+      "UPDATE posts SET n = 1 WHERE id = 'a';",
+      "DELETE FROM posts WHERE id = 'a';",
+      "SCAN * FROM posts SAVE 'posts.json';",
+      "LOAD 'posts.json' INTO posts;",
+    ].join("\n"),
+  );
+  const save = page.locator('[data-testid="query-kind-save"]');
+  await expect(save).toHaveText(/Save\s*1/);
+  await expect(save).toHaveAttribute("data-severity", "mid");
+  await expect(page.locator('[data-testid="query-kind-select"]')).toHaveText(/Select\s*1/);
+  await expect(page.locator("#query-kinds .query-kind")).toHaveCount(10);
+
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect
+    .poll(async () => {
+      const kinds = await page.locator("#query-kinds").boundingBox();
+      const runFile = await page.locator("#run-file").boundingBox();
+      return runFile.x - (kinds.x + kinds.width);
+    })
+    .toBeGreaterThanOrEqual(0);
+  const row = await page.locator("#query-kinds").evaluate((node) => ({
+    scrolls: node.scrollWidth > node.clientWidth,
+    height: node.getBoundingClientRect().height,
+  }));
+  expect(row.scrolls).toBe(true);
+  expect(row.height).toBeLessThan(30);
+  await expect(page.locator("#run-file")).toBeVisible();
+  await expect(page.locator("#run")).toBeVisible();
+  // The file name keeps its room; the pills give way first.
+  const name = await page.locator(".file-name-text").evaluate((node) => node.scrollWidth <= node.clientWidth);
+  expect(name).toBe(true);
+  await save.focus();
+  await expect(save).toBeInViewport();
+  await page.locator(".pane-head").first().screenshot({ path: playwrightArtifact(`query-kinds-narrow-${project}.png`) });
+});

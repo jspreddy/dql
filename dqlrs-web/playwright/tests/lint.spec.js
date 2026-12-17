@@ -30,6 +30,9 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
   const status = page.locator("#lint-status");
   await expect(status).toBeVisible();
   await expect(status).toHaveAttribute("aria-label", "1 error");
+  const live = page.locator("#lint-live");
+  await expect(live).toHaveAttribute("role", "status");
+  await expect(live).toHaveText("1 error");
   await expect(status).not.toHaveClass(/is-warning/);
   await expect(status).toHaveAttribute("data-tip", /expected a DQL statement/);
   await expect(status).not.toHaveAttribute("title");
@@ -53,6 +56,7 @@ test("underlines a bad query, warns when the table is unknown, and clears a vali
   await page.keyboard.press("Escape");
   await replaceEditor(page, `${BROKEN}\n${UNKNOWN}`);
   await expect(status).toHaveAttribute("aria-label", "1 error, 1 warning");
+  await expect(live).toHaveText("1 error, 1 warning");
   await status.click();
   await expect(page.locator("[data-testid='lint-tag-warning']")).toBeVisible();
   await shotLintMenu(page, `lint-dropdown-both-${testInfo.project.name}.png`);

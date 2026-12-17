@@ -375,6 +375,7 @@ test("saves write highlight and switches off, a gutter bar, and a row", async ({
   await node(page, "queries/read.dql").click();
   await expect(page.locator(".cm-band-alt").first()).toBeVisible();
   await expect(page.locator(".cm-band-write-even").first()).toBeVisible();
+  const evenWrites = await page.locator(".cm-band-write-even").allTextContents();
   await page.locator("#editor").screenshot({
     path: playwrightArtifact(`write-highlight-row-${project}.png`),
   });
@@ -390,6 +391,9 @@ test("saves write highlight and switches off, a gutter bar, and a row", async ({
   await expect(page.locator(".cm-band-write, .cm-band-write-even")).toHaveCount(0);
   await expect.poll(() => visibleWriteBars(page)).toBe(0);
   await expect(page.locator(".cm-band-alt").first()).toBeVisible();
+  // Off keeps the even/odd stripes: an even write gets the same stripe as an even read.
+  const altLines = await page.locator(".cm-band-alt").allTextContents();
+  for (const text of evenWrites) expect(altLines).toContain(text);
   await page.keyboard.press("Escape");
   await page.locator("#editor").screenshot({
     path: playwrightArtifact(`write-highlight-off-${project}.png`),

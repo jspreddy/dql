@@ -3608,6 +3608,12 @@ function lintTag(label, warning) {
   return button;
 }
 
+/** Screen readers hear lint changes from a status region, since an icon's label isn't announced. */
+function setLintLive(text) {
+  const live = document.getElementById("lint-live");
+  if (live && live.textContent !== text) live.textContent = text;
+}
+
 function paintLint(issues) {
   lintIssues = issues;
   if (lintStatus && lintMenu) {
@@ -3617,6 +3623,7 @@ function paintLint(issues) {
       lintStatus.classList.add("hidden");
       lintStatus.classList.remove("is-warning");
       lintStatus.setAttribute("aria-label", "Lint");
+      setLintLive("");
       setTip(lintStatus, "");
       lintMenu.replaceChildren();
       hideLintMenu();
@@ -3628,6 +3635,7 @@ function paintLint(issues) {
       lintStatus.classList.toggle("is-warning", errors.length === 0);
       lintStatus.classList.remove("hidden");
       lintStatus.setAttribute("aria-label", summary);
+      setLintLive(summary);
       setTip(lintStatus, lead.message || summary);
       const tags = [];
       if (errors.length) tags.push(lintTag(errorLabel, false));

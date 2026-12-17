@@ -205,9 +205,10 @@
           <span class="file-name-row">
             <span id="file-name">No file open</span>
             <button type="button" id="patch-recall" class="patch-recall hidden">Unsaved patch</button>
-            <button type="button" id="lint-status" class="lint-status hidden" popovertarget="lint-menu" aria-live="polite" aria-haspopup="menu" aria-expanded="false" aria-controls="lint-menu" aria-label="Lint">
+            <button type="button" id="lint-status" class="lint-status hidden" popovertarget="lint-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="lint-menu" aria-label="Lint">
               <svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons/gesture.svg#icon"></use></svg>
             </button>
+            <span id="lint-live" class="visually-hidden" role="status" aria-live="polite"></span>
             <span id="query-kinds" class="query-kinds" role="group" aria-label="Queries in this file"></span>
           </span>
           <div class="run-box">

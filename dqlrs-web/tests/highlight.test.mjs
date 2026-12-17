@@ -146,9 +146,11 @@ test("write highlight is off, a gutter bar, or a row", () => {
   assert.equal(bandAppearance(writeOdd, minimal), "bar");
   assert.equal(bandAppearance(readEven, minimal), "alt");
   const off = { writeHighlight: "off", evenOdd: true };
-  assert.equal(bandAppearance(writeEven, off), "plain");
+  // Off draws writes like reads, so the even/odd stripes keep alternating.
+  assert.equal(bandAppearance(writeEven, off), "alt");
   assert.equal(bandAppearance(writeOdd, off), "plain");
   assert.equal(bandAppearance(readEven, off), "alt");
+  assert.equal(bandAppearance(writeEven, { writeHighlight: "off", evenOdd: false }), "plain");
   const flat = { writeHighlight: "minimal", evenOdd: false };
   assert.equal(bandAppearance(writeEven, flat), "bar");
   assert.equal(bandAppearance(writeOdd, flat), "bar");
@@ -206,4 +208,14 @@ test("highlightParts keeps spaces and styles the CREATE query", () => {
   assert.equal(parts.find((part) => part.text === "STRING").style, "typeName");
   assert.equal(parts.find((part) => part.text === "1").style, "number");
   assert.equal(parts.find((part) => part.text === " ").style, "");
+});
+
+test("query bands are reused for the same text and can't be changed", () => {
+  const text = "SELECT * FROM t;\nINSERT INTO t VALUE {'id': 1};";
+  const first = queryBands(text);
+  assert.equal(queryBands(text), first);
+  assert.ok(Object.isFrozen(first) && first.every((band) => Object.isFrozen(band)));
+  const other = queryBands(`${text}\nSCAN * FROM t;`);
+  assert.notEqual(other, first);
+  assert.equal(other.length, 3);
 });
