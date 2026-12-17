@@ -930,9 +930,10 @@ impl DynamoBackend for SdkBackend {
         SdkBackend::is_local(self)
     }
 
-    /// DescribeTable's ItemCount. It is asked fresh, past the description cache, since a cached
-    /// definition may be days old. DescribeTable costs no read capacity.
-    fn table_item_estimate(&self, table: &str) -> Option<u64> {
+    /// DescribeTable's ItemCount for the table, or for the global or local index named by
+    /// `index`. It is asked fresh, past the description cache, since a cached definition may be
+    /// days old. DescribeTable costs no read capacity. An index it doesn't list gives None.
+    fn table_item_estimate(&self, table: &str, index: Option<&str>) -> Option<u64> {
         self.block_on(async {
             let output = self
                 .client
@@ -941,7 +942,22 @@ impl DynamoBackend for SdkBackend {
                 .send()
                 .await
                 .ok()?;
-            let count = output.table()?.item_count()?;
+            let description = output.table()?;
+            let count = match index {
+                None => description.item_count()?,
+                Some(name) => description
+                    .global_secondary_indexes()
+                    .iter()
+                    .find(|gsi| gsi.index_name() == Some(name))
+                    .and_then(|gsi| gsi.item_count())
+                    .or_else(|| {
+                        description
+                            .local_secondary_indexes()
+                            .iter()
+                            .find(|lsi| lsi.index_name() == Some(name))
+                            .and_then(|lsi| lsi.item_count())
+                    })?,
+            };
             u64::try_from(count).ok()
         })
     }

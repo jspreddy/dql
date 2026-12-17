@@ -2279,7 +2279,7 @@ test("Count next to Run counts what the Scan matches, without reading rows", asy
     page,
     [
       `DROP TABLE IF EXISTS ${name};`,
-      `CREATE TABLE ${name} (id STRING HASH KEY, sk NUMBER RANGE KEY);`,
+      `CREATE TABLE ${name} (id STRING HASH KEY, sk NUMBER RANGE KEY) GLOBAL INDEX ('by-status', status STRING, sk NUMBER);`,
       `INSERT INTO ${name} (id, sk, status) VALUES ('ada', 1, 'open'), ('ada', 2, 'shut'), ('tom', 3, 'open');`,
     ].join("\n"),
   );
@@ -2342,7 +2342,9 @@ test("Count next to Run counts what the Scan matches, without reading rows", asy
     const body = route.request().postDataJSON();
     sent.push(Boolean(body.confirmed));
     if (body.confirmed) return route.continue();
-    return route.fulfill({ json: { ok: true, confirm: true, items: 2500000, dql: "" } });
+    // The server names the index a Scan uses, and gives that index's own count.
+    const index = body.read.source && body.read.source !== "-" ? body.read.source : "";
+    return route.fulfill({ json: { ok: true, confirm: true, items: index ? 300000 : 2500000, index, dql: "" } });
   });
   const pop = page.locator("#count-pop");
   await count.click();
@@ -2370,6 +2372,25 @@ test("Count next to Run counts what the Scan matches, without reading rows", asy
   await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
   await expect(pop).toBeHidden();
   expect(sent).toEqual([false, false, false, true, true]);
+
+  // A Scan on an index reads the whole index, not the table: it asks for the index on its own,
+  // with the index's count.
+  await pick(page.locator("#table-query-source"), "by-status");
+  await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} WHERE status = 'open' USING by-status`);
+  await count.click();
+  await expect(pop).toBeVisible();
+  await expect(page.locator("#count-pop-title")).toHaveText("Count reads the whole index");
+  await expect(page.locator("#count-pop-note")).toContainText(`The by-status index on ${name} holds about 300,000 items`);
+  await expect(page.locator("#count-pop-note")).toContainText("reading the whole index");
+  await pop.screenshot({ path: playwrightArtifact(`table-count-confirm-index-${testInfo.project.name}.png`) });
+  await page.locator("#count-pop-go").click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  // Back on the table, the earlier agreement still holds.
+  await pick(page.locator("#table-query-source"), "");
+  await count.click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  await expect(pop).toBeHidden();
+  expect(sent).toEqual([false, false, false, true, true, false, true, true]);
   await page.unroute("**/api/count");
 
   // Keys mode names its items, so there is nothing to count.

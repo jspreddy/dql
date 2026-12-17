@@ -198,10 +198,11 @@ pub trait DynamoBackend {
         let _ = table;
         0
     }
-    /// About how many items the table holds, or None when the backend can't tell. DynamoDB
-    /// refreshes this about every six hours, so it is a size estimate, not a count.
-    fn table_item_estimate(&self, table: &str) -> Option<u64> {
-        let _ = table;
+    /// About how many items the table holds, or the index named by `index`, or None when the
+    /// backend can't tell. DynamoDB refreshes this about every six hours, so it is a size
+    /// estimate, not a count.
+    fn table_item_estimate(&self, table: &str, index: Option<&str>) -> Option<u64> {
+        let _ = (table, index);
         None
     }
     fn set_progress_sink(&mut self, sink: ProgressSink) {

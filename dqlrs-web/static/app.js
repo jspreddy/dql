@@ -7021,22 +7021,37 @@ function paintCountStats(payload) {
   tableQueryStats.replaceChildren(...chips);
 }
 
-// Tables whose Scan count the user agreed to in this page; the server stops asking for them.
+// Tables and indexes ("table" or "table/index") whose Scan count the user agreed to in this page;
+// the server stops asking for them.
 const countConfirmed = new Set();
 const countPop = document.querySelector("#count-pop");
 
-/** The confirmation text for a Scan count of `table`, which has about `items` items (or null). */
-function countConfirmNote(table, items) {
+/**
+ * The confirmation text for a Scan count of `table`, or of its index `index` when one is named,
+ * which holds about `items` items (or null when that can't be told).
+ */
+function countConfirmNote(table, index, items) {
+  const what = index ? `The ${index} index on ${table}` : table;
+  const whole = index ? "the whole index" : "the whole table";
   const size =
     items == null
-      ? `dqlrs can't tell how many items ${table} holds.`
-      : `${table} holds about ${Number(items).toLocaleString()} items, as DynamoDB last reported (it updates this about every six hours).`;
-  return `${size} A Scan count reads every item, whatever the filters, so it costs about as much read capacity as reading the whole table.`;
+      ? `dqlrs can't tell how many items ${index ? `the ${index} index on ${table}` : table} holds.`
+      : `${what} holds about ${Number(items).toLocaleString()} items, as DynamoDB last reported (it updates this about every six hours).`;
+  return `${size} A Scan count reads every item, whatever the filters, so it costs about as much read capacity as reading ${whole}.`;
 }
 
-/** Ask before a Scan count reads a big table. Resolves true to go ahead. */
-function askCountConfirm(table, items) {
-  document.querySelector("#count-pop-note").textContent = countConfirmNote(table, items);
+/** What a Count agreement covers: the table, or one of its indexes. */
+function countScope(read) {
+  const index = read.source && read.source !== "-" ? read.source : "";
+  return index ? `${read.table}/${index}` : read.table;
+}
+
+/** Ask before a Scan count reads a big table or index. Resolves true to go ahead. */
+function askCountConfirm(table, index, items) {
+  document.querySelector("#count-pop-title").textContent = index
+    ? "Count reads the whole index"
+    : "Count reads the whole table";
+  document.querySelector("#count-pop-note").textContent = countConfirmNote(table, index, items);
   return new Promise((resolve) => {
     const go = document.querySelector("#count-pop-go");
     const cancel = document.querySelector("#count-pop-cancel");
@@ -7072,14 +7087,15 @@ async function countRows(read) {
   const controller = new AbortController();
   setRowsLoading(controller);
   try {
-    const confirmed = countConfirmed.has(read.table);
+    const scope = countScope(read);
+    const confirmed = countConfirmed.has(scope);
     const payload = await api("/api/count", { method: "POST", body: { read, confirmed }, signal: controller.signal });
     if (rowsAbort === controller) setRowsLoading(null);
     if (state.table !== table) return;
     if (payload.confirm) {
       // A Scan of a big table, or one of unknown size: nothing ran yet.
-      if (!(await askCountConfirm(read.table, payload.items))) return;
-      countConfirmed.add(read.table);
+      if (!(await askCountConfirm(read.table, payload.index || "", payload.items))) return;
+      countConfirmed.add(scope);
       await countRows(read);
       return;
     }

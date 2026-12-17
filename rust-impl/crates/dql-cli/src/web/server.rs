@@ -1986,9 +1986,10 @@ fn count_needs_confirm(items: Option<u64>) -> bool {
 /// Count for the table browser: the read's Scan or Query as `count(*)`, with no LIMIT, so it reads
 /// every matching item and costs the same capacity as reading them.
 ///
-/// A Scan reads the whole table whatever its filters. Unless the body says `"confirmed": true`, a
-/// Scan of a table over [`COUNT_CONFIRM_ITEMS`] items, or one whose size can't be told, answers
-/// `{"confirm": true, "items": N}` and runs nothing, so the page can ask first.
+/// A Scan reads the whole table, or the whole index it uses, whatever its filters. Unless the body
+/// says `"confirmed": true`, a Scan of more than [`COUNT_CONFIRM_ITEMS`] items, or of a table or
+/// index whose size can't be told, answers `{"confirm": true, "items": N, "index": name}` and runs
+/// nothing, so the page can ask first. `index` is "" for the table itself.
 fn count_reply(app: &App, body: &[u8]) -> Reply {
     let (read, value) = match read_from(body, Some("read")) {
         Ok(found) => found,
@@ -2007,11 +2008,19 @@ fn count_reply(app: &App, body: &[u8]) -> Reply {
         Err(message) => return Reply::Json(400, json!({"ok": false, "error": message})),
     };
     if read.mode == "scan" && !confirmed {
-        let items = state.session.engine.table_item_estimate(&read.table);
+        // The index a Scan uses, or "" for the table itself ("" or "-" from the page).
+        let index = match read.source.trim() {
+            table_read::TABLE_SOURCE => "",
+            name => name,
+        };
+        let items = state
+            .session
+            .engine
+            .table_item_estimate(&read.table, (!index.is_empty()).then_some(index));
         if count_needs_confirm(items) {
             return Reply::Json(
                 200,
-                json!({"ok": true, "confirm": true, "items": items, "dql": statement}),
+                json!({"ok": true, "confirm": true, "items": items, "index": index, "dql": statement}),
             );
         }
     }

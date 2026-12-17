@@ -371,14 +371,14 @@ impl<B: DynamoBackend> Engine<B> {
 
     /// About how many items `table` holds, or None when it can't be told. See
     /// [`DynamoBackend::table_item_estimate`].
-    pub fn table_item_estimate(&self, table: &str) -> Option<u64> {
+    pub fn table_item_estimate(&self, table: &str, index: Option<&str>) -> Option<u64> {
         if let Some(scope) = self.query_scope(table) {
-            return scope.table_item_estimate(table);
+            return scope.table_item_estimate(table, index);
         }
         if self.virtual_tables.contains(table) {
             return Some(self.virtual_tables.item_count(table) as u64);
         }
-        self.backend.table_item_estimate(table)
+        self.backend.table_item_estimate(table, index)
     }
 
     pub fn table_item_count(&self, table: &str) -> usize {

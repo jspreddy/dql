@@ -481,10 +481,10 @@ impl RuntimeEngine {
         }
     }
 
-    pub fn table_item_estimate(&self, table: &str) -> Option<u64> {
+    pub fn table_item_estimate(&self, table: &str, index: Option<&str>) -> Option<u64> {
         match self {
-            Self::Memory(engine) => engine.inner().table_item_estimate(table),
-            Self::Remote(engine) => engine.inner().table_item_estimate(table),
+            Self::Memory(engine) => engine.inner().table_item_estimate(table, index),
+            Self::Remote(engine) => engine.inner().table_item_estimate(table, index),
         }
     }
 

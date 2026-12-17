@@ -76,7 +76,10 @@ impl DynamoBackend for MemoryBackend {
             .unwrap_or(0)
     }
 
-    fn table_item_estimate(&self, table: &str) -> Option<u64> {
+    /// The table's item count, also for an index: an index holds no more items than its table,
+    /// so the table's count bounds it.
+    fn table_item_estimate(&self, table: &str, index: Option<&str>) -> Option<u64> {
+        let _ = index;
         self.tables.get(table).map(|table| table.items.len() as u64)
     }
 
