@@ -13,6 +13,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { bandLayer, dqlLanguage, lintExtension, markersForRunStatus, queryHighlight, runButtonLayer, runFrame, runStatusField, runStatusGutter, setLintIssues, setRunRequest, setRunStatuses } from "./dql-mode.js";
 import { highlightParts, runTarget, statementSpans } from "./dql-tokens.js";
+import { queryFolding } from "./query-fold.js";
 import { parseLsMessage } from "./describe-card.js";
 import { noteCard } from "./note-card.js";
 import { createContextMenu } from "./context-menu.js";
@@ -253,6 +254,7 @@ const editor = new EditorView({
     doc: "",
     extensions: [
       lineNumbers(),
+      queryFolding(),
       runStatusField,
       runStatusGutter,
       lintExtension,
