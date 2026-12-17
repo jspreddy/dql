@@ -1,6 +1,6 @@
 // Table browser read picker: SCAN/SELECT from source, keys, filters, and order.
 
-import { createCombo } from "./combo.js";
+import { closeDetachedCombos, createCombo } from "./combo.js";
 import { highlightParts } from "./dql-tokens.js";
 
 export const COMPARE_OPS = [
@@ -729,6 +729,8 @@ export function attachTableQuery(host, handlers = {}) {
     paintSources();
     syncModeButtons();
     paintRows();
+    // A redraw replaces the rows; a list left open by a replaced box closes with it.
+    closeDetachedCombos();
     preview.dataset.testid = "table-query-dql";
     refresh(true);
   }

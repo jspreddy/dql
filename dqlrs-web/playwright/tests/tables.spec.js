@@ -2251,4 +2251,20 @@ test("every table browser dropdown opens under its box, left-aligned, and filter
   expect(looks.length).toBeGreaterThanOrEqual(4);
   for (const look of looks) expect(look.arrow).toBe(looks[0].arrow);
   expect(looks.filter((look) => look.height !== 24 && look.height !== 22)).toEqual([]);
+
+  // Firefox fires no blur on a box taken out of the page, so its open list would stay behind.
+  // Chromium does, so the test holds that blur back. The next redraw closes the list.
+  await type.locator(".combo-input").click();
+  const typeListId = await type.locator(".combo-input").getAttribute("aria-controls");
+  await expect(page.locator(`#${typeListId}`)).toBeVisible();
+  await filter.evaluate((row) => {
+    const hold = (event) => event.stopImmediatePropagation();
+    window.addEventListener("blur", hold, true);
+    row.remove();
+    window.removeEventListener("blur", hold, true);
+  });
+  await expect(page.locator(`#${typeListId}`)).toBeVisible();
+  await page.locator("#table-query-add-filter").click();
+  await expect(page.locator(`#${typeListId}`)).toHaveCount(0);
+  await expect(page.locator("body > .combo-list")).toHaveCount(0);
 });

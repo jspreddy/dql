@@ -11,6 +11,21 @@
 
 let listSeq = 0;
 
+// The close function of each combo whose list is open, so a redraw can close the lists of boxes
+// it took out of the page. A removed box gets no blur, and its list would stay on the page.
+const openCombos = new Map();
+
+/** Close every open list whose box is no longer on the page. Returns how many it closed. */
+export function closeDetachedCombos() {
+  let closed = 0;
+  for (const [input, close] of [...openCombos]) {
+    if (input.isConnected) continue;
+    close();
+    closed += 1;
+  }
+  return closed;
+}
+
 function normalize(text) {
   return String(text || "").toLowerCase();
 }
@@ -146,6 +161,7 @@ export function createCombo({ editable = false, label = "", placeholder = "" } =
       document.addEventListener("scroll", follow, true);
     }
     list.hidden = false;
+    openCombos.set(input, close);
     input.setAttribute("aria-expanded", "true");
     place();
     list.querySelector(".is-active")?.scrollIntoView({ block: "nearest" });
@@ -153,6 +169,7 @@ export function createCombo({ editable = false, label = "", placeholder = "" } =
 
   function close() {
     if (!isOpen()) return;
+    openCombos.delete(input);
     list.hidden = true;
     list.remove();
     window.removeEventListener("resize", follow);
