@@ -2331,6 +2331,47 @@ test("Count next to Run counts what the Scan matches, without reading rows", asy
   await expect(page.locator('[data-testid="table-query-count"]')).toHaveText("2 rows");
   await expect(page.locator('[data-testid="table-query-total"]')).toHaveCount(0);
 
+  // Count has its own look: Run's color, outlined. It is not styled as Cancel.
+  await expect(count).toHaveClass("table-query-count");
+  await expect(count).toHaveCSS("color", await themeColor(page, "--teal-ink"));
+
+  // A Scan of a big table asks first. The server answers `confirm` and runs nothing until the
+  // page sends `confirmed`; this stands in a 2.5 million item table.
+  const sent = [];
+  await page.route("**/api/count", async (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(Boolean(body.confirmed));
+    if (body.confirmed) return route.continue();
+    return route.fulfill({ json: { ok: true, confirm: true, items: 2500000, dql: "" } });
+  });
+  const pop = page.locator("#count-pop");
+  await count.click();
+  await expect(pop).toBeVisible();
+  await expect(page.locator("#count-pop-note")).toContainText(`${name} holds about 2,500,000 items`);
+  await expect(page.locator("#count-pop-note")).toContainText("reads every item, whatever the filters");
+  await expect(page.locator("#count-pop-cancel")).toBeFocused();
+  await pop.screenshot({ path: playwrightArtifact(`table-count-confirm-${testInfo.project.name}.png`) });
+  // Cancel counts nothing.
+  await page.locator("#count-pop-cancel").click();
+  await expect(pop).toBeHidden();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveCount(0);
+  // Escape closes it the same way.
+  await count.click();
+  await expect(pop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(pop).toBeHidden();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveCount(0);
+  // Count goes ahead, and this table doesn't ask again in this page.
+  await count.click();
+  await page.locator("#count-pop-go").click();
+  await expect(pop).toBeHidden();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  await count.click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  await expect(pop).toBeHidden();
+  expect(sent).toEqual([false, false, false, true, true]);
+  await page.unroute("**/api/count");
+
   // Keys mode names its items, so there is nothing to count.
   await page.locator("#table-query-keys-mode").click();
   await expect(count).toBeHidden();

@@ -1975,13 +1975,29 @@ fn rows_reply(app: &App, body: &[u8]) -> Reply {
     }
 }
 
+/// A Scan count of a table larger than this asks first: it reads the whole table.
+const COUNT_CONFIRM_ITEMS: u64 = 100_000;
+
+/// True when a Scan count of a table with about `items` items should ask first.
+fn count_needs_confirm(items: Option<u64>) -> bool {
+    items.is_none_or(|items| items > COUNT_CONFIRM_ITEMS)
+}
+
 /// Count for the table browser: the read's Scan or Query as `count(*)`, with no LIMIT, so it reads
 /// every matching item and costs the same capacity as reading them.
+///
+/// A Scan reads the whole table whatever its filters. Unless the body says `"confirmed": true`, a
+/// Scan of a table over [`COUNT_CONFIRM_ITEMS`] items, or one whose size can't be told, answers
+/// `{"confirm": true, "items": N}` and runs nothing, so the page can ask first.
 fn count_reply(app: &App, body: &[u8]) -> Reply {
-    let read = match read_from(body, Some("read")) {
-        Ok((read, _)) => read,
+    let (read, value) = match read_from(body, Some("read")) {
+        Ok(found) => found,
         Err(message) => return Reply::Json(400, json!({"ok": false, "error": message})),
     };
+    let confirmed = value
+        .get("confirmed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     app.cancel.clear();
     let mut state = lock_state(app);
     let statement = match read_table(&mut state, &read.table)
@@ -1990,6 +2006,15 @@ fn count_reply(app: &App, body: &[u8]) -> Reply {
         Ok(statement) => statement,
         Err(message) => return Reply::Json(400, json!({"ok": false, "error": message})),
     };
+    if read.mode == "scan" && !confirmed {
+        let items = state.session.engine.table_item_estimate(&read.table);
+        if count_needs_confirm(items) {
+            return Reply::Json(
+                200,
+                json!({"ok": true, "confirm": true, "items": items, "dql": statement}),
+            );
+        }
+    }
     match run_table_count(&mut state, &read.table, &statement) {
         Ok(payload) => Reply::Json(200, payload),
         Err(message) => Reply::Json(502, json!({"ok": false, "error": message})),
@@ -3813,6 +3838,16 @@ mod tests {
             counted["dql"], "SELECT count(*) FROM posts WHERE status = 'shut' USING by-status",
             "{counted}"
         );
+        // A big table, or one whose size is unknown, asks before a Scan count reads all of it.
+        assert!(!count_needs_confirm(Some(3)));
+        assert!(!count_needs_confirm(Some(COUNT_CONFIRM_ITEMS)));
+        assert!(count_needs_confirm(Some(COUNT_CONFIRM_ITEMS + 1)));
+        assert!(count_needs_confirm(None));
+        let (_, counted) = post(
+            "/api/count",
+            json!({"read": {"table": "posts", "mode": "scan"}, "confirmed": true}),
+        );
+        assert_eq!(counted["count"], 3, "{counted}");
         // Keys mode names its items, so there is nothing to count.
         let (raw, refused) = post(
             "/api/count",

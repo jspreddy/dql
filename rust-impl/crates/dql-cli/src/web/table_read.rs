@@ -910,65 +910,62 @@ impl<'a> Prepared<'a> {
     }
 
     fn statements(&self) -> Vec<String> {
-        let table = self.read.table.trim();
         if self.read.mode != "keys" {
             return vec![self.scan_or_query("*", true)];
         }
-        if self.read.mode == "keys" {
-            let parsed = parse_batch_keys(&self.read.batch_keys);
-            let keys = dedupe_keys(parsed.keys, self.table, &self.source);
-            let literal =
-                |value: &str, name: &str| value_literal(value, attribute_type(self.table, name));
-            if self.source.uses_index() {
-                let hash = if self.source.hash_key.is_empty() {
-                    "id"
-                } else {
-                    self.source.hash_key.as_str()
-                };
-                return keys
-                    .iter()
-                    .map(|fields| {
-                        let mut sql = format!(
-                            "SELECT * FROM {table} WHERE {hash} = {}",
-                            literal(&fields[0], hash)
-                        );
-                        if fields.len() > 1 && !self.source.range_key.is_empty() {
-                            let range = &self.source.range_key;
-                            sql.push_str(&format!(" AND {range} = {}", literal(&fields[1], range)));
-                        }
-                        sql.push_str(&self.using());
-                        sql
-                    })
-                    .collect();
-            }
-            // One KEYS IN for the table: a batch get of whole keys, and every item under a lone
-            // hash value on a table with a range key.
-            let list = keys
+        let table = self.read.table.trim();
+        let parsed = parse_batch_keys(&self.read.batch_keys);
+        let keys = dedupe_keys(parsed.keys, self.table, &self.source);
+        let literal =
+            |value: &str, name: &str| value_literal(value, attribute_type(self.table, name));
+        if self.source.uses_index() {
+            let hash = if self.source.hash_key.is_empty() {
+                "id"
+            } else {
+                self.source.hash_key.as_str()
+            };
+            return keys
                 .iter()
                 .map(|fields| {
-                    let parts: Vec<String> = fields
-                        .iter()
-                        .enumerate()
-                        .map(|(index, value)| {
-                            let name = if index == 0 {
-                                &self.source.hash_key
-                            } else {
-                                &self.source.range_key
-                            };
-                            literal(value, name)
-                        })
-                        .collect();
-                    if parts.len() == 1 {
-                        parts[0].clone()
-                    } else {
-                        format!("({})", parts.join(", "))
+                    let mut sql = format!(
+                        "SELECT * FROM {table} WHERE {hash} = {}",
+                        literal(&fields[0], hash)
+                    );
+                    if fields.len() > 1 && !self.source.range_key.is_empty() {
+                        let range = &self.source.range_key;
+                        sql.push_str(&format!(" AND {range} = {}", literal(&fields[1], range)));
                     }
+                    sql.push_str(&self.using());
+                    sql
                 })
-                .collect::<Vec<_>>()
-                .join(", ");
-            return vec![format!("SELECT * FROM {table} KEYS IN {list}")];
+                .collect();
         }
-        Vec::new()
+        // One KEYS IN for the table: a batch get of whole keys, and every item under a lone
+        // hash value on a table with a range key.
+        let list = keys
+            .iter()
+            .map(|fields| {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| {
+                        let name = if index == 0 {
+                            &self.source.hash_key
+                        } else {
+                            &self.source.range_key
+                        };
+                        literal(value, name)
+                    })
+                    .collect();
+                if parts.len() == 1 {
+                    parts[0].clone()
+                } else {
+                    format!("({})", parts.join(", "))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        vec![format!("SELECT * FROM {table} KEYS IN {list}")]
     }
 
     /// The Scan or Query statement with `selection` (`*` or `count(*)`). A count leaves out the

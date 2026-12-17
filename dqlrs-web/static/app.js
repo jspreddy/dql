@@ -7021,6 +7021,43 @@ function paintCountStats(payload) {
   tableQueryStats.replaceChildren(...chips);
 }
 
+// Tables whose Scan count the user agreed to in this page; the server stops asking for them.
+const countConfirmed = new Set();
+const countPop = document.querySelector("#count-pop");
+
+/** The confirmation text for a Scan count of `table`, which has about `items` items (or null). */
+function countConfirmNote(table, items) {
+  const size =
+    items == null
+      ? `dqlrs can't tell how many items ${table} holds.`
+      : `${table} holds about ${Number(items).toLocaleString()} items, as DynamoDB last reported (it updates this about every six hours).`;
+  return `${size} A Scan count reads every item, whatever the filters, so it costs about as much read capacity as reading the whole table.`;
+}
+
+/** Ask before a Scan count reads a big table. Resolves true to go ahead. */
+function askCountConfirm(table, items) {
+  document.querySelector("#count-pop-note").textContent = countConfirmNote(table, items);
+  return new Promise((resolve) => {
+    const go = document.querySelector("#count-pop-go");
+    const cancel = document.querySelector("#count-pop-cancel");
+    const finish = (answer) => {
+      go.removeEventListener("click", onGo);
+      cancel.removeEventListener("click", onCancel);
+      countPop.removeEventListener("close", onClose);
+      if (countPop.open) countPop.close();
+      resolve(answer);
+    };
+    const onGo = () => finish(true);
+    const onCancel = () => finish(false);
+    const onClose = () => finish(false);
+    go.addEventListener("click", onGo);
+    cancel.addEventListener("click", onCancel);
+    countPop.addEventListener("close", onClose);
+    countPop.showModal();
+    cancel.focus();
+  });
+}
+
 // Count reads every matching item, so it shares Cancel with a page load. A page still loading
 // is dropped here only: an /api/stop now could land after the count starts and stop it instead.
 async function countRows(read) {
@@ -7035,9 +7072,18 @@ async function countRows(read) {
   const controller = new AbortController();
   setRowsLoading(controller);
   try {
-    const payload = await api("/api/count", { method: "POST", body: { read }, signal: controller.signal });
+    const confirmed = countConfirmed.has(read.table);
+    const payload = await api("/api/count", { method: "POST", body: { read, confirmed }, signal: controller.signal });
     if (rowsAbort === controller) setRowsLoading(null);
-    if (state.table === table) paintCountStats(payload);
+    if (state.table !== table) return;
+    if (payload.confirm) {
+      // A Scan of a big table, or one of unknown size: nothing ran yet.
+      if (!(await askCountConfirm(read.table, payload.items))) return;
+      countConfirmed.add(read.table);
+      await countRows(read);
+      return;
+    }
+    paintCountStats(payload);
   } catch (error) {
     if (rowsAbort === controller) setRowsLoading(null);
     if (controller.signal.aborted || state.table !== table) return;

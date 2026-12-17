@@ -930,6 +930,22 @@ impl DynamoBackend for SdkBackend {
         SdkBackend::is_local(self)
     }
 
+    /// DescribeTable's ItemCount. It is asked fresh, past the description cache, since a cached
+    /// definition may be days old. DescribeTable costs no read capacity.
+    fn table_item_estimate(&self, table: &str) -> Option<u64> {
+        self.block_on(async {
+            let output = self
+                .client
+                .describe_table()
+                .table_name(table)
+                .send()
+                .await
+                .ok()?;
+            let count = output.table()?.item_count()?;
+            u64::try_from(count).ok()
+        })
+    }
+
     fn attach_consumed_metrics(&self, meta: &mut TableMeta) -> Result<(), EngineError> {
         self.attach_cloudwatch_metrics(meta)
     }

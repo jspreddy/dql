@@ -76,6 +76,10 @@ impl DynamoBackend for MemoryBackend {
             .unwrap_or(0)
     }
 
+    fn table_item_estimate(&self, table: &str) -> Option<u64> {
+        self.tables.get(table).map(|table| table.items.len() as u64)
+    }
+
     fn create_table(
         &mut self,
         meta: TableMeta,

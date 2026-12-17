@@ -366,7 +366,7 @@
               <span class="run-shortcut"><span class="key-mod">Ctrl</span> + Enter</span>
             </button>
             <!-- Runs the Scan or Query as count(*). Keys mode names its items, so it has none. -->
-            <button type="button" id="table-query-count-run" class="table-query-cancel" disabled>Count</button>
+            <button type="button" id="table-query-count-run" class="table-query-count" disabled>Count</button>
             <!-- While a page or count loads: Cancel. After it loads: rows (or the count), capacity, and time pills. -->
             <button type="button" id="table-query-cancel" class="table-query-cancel" aria-keyshortcuts="Escape" hidden>Cancel</button>
             <span id="table-query-stats" class="table-query-stats" aria-label="Last read"></span>
@@ -486,6 +486,16 @@
       </div>
       <div class="patch-pop-actions">
         <button type="button" id="patch-copy" class="btn btn-primary">Copy patch</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="count-pop" class="dialog" aria-labelledby="count-pop-title" aria-describedby="count-pop-note">
+    <div class="dialog-card count-pop-card">
+      <h2 id="count-pop-title" class="dialog-title">Count reads the whole table</h2>
+      <p id="count-pop-note"></p>
+      <div class="count-pop-actions">
+        <button type="button" id="count-pop-cancel" class="btn">Cancel</button>
+        <button type="button" id="count-pop-go" class="btn btn-primary">Count</button>
       </div>
     </div>
   </dialog>

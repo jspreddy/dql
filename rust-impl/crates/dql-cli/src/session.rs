@@ -481,6 +481,13 @@ impl RuntimeEngine {
         }
     }
 
+    pub fn table_item_estimate(&self, table: &str) -> Option<u64> {
+        match self {
+            Self::Memory(engine) => engine.inner().table_item_estimate(table),
+            Self::Remote(engine) => engine.inner().table_item_estimate(table),
+        }
+    }
+
     pub fn table_item_count(&self, table: &str) -> usize {
         match self {
             Self::Memory(engine) => engine.inner().table_item_count(table),
