@@ -910,61 +910,68 @@ impl<'a> Prepared<'a> {
     }
 
     fn statements(&self) -> Vec<String> {
+        if self.read.mode != "keys" {
+            return vec![self.scan_or_query("*", true)];
+        }
         let table = self.read.table.trim();
-        if self.read.mode == "keys" {
-            let parsed = parse_batch_keys(&self.read.batch_keys);
-            let keys = dedupe_keys(parsed.keys, self.table, &self.source);
-            let literal =
-                |value: &str, name: &str| value_literal(value, attribute_type(self.table, name));
-            if self.source.uses_index() {
-                let hash = if self.source.hash_key.is_empty() {
-                    "id"
-                } else {
-                    self.source.hash_key.as_str()
-                };
-                return keys
-                    .iter()
-                    .map(|fields| {
-                        let mut sql = format!(
-                            "SELECT * FROM {table} WHERE {hash} = {}",
-                            literal(&fields[0], hash)
-                        );
-                        if fields.len() > 1 && !self.source.range_key.is_empty() {
-                            let range = &self.source.range_key;
-                            sql.push_str(&format!(" AND {range} = {}", literal(&fields[1], range)));
-                        }
-                        sql.push_str(&self.using());
-                        sql
-                    })
-                    .collect();
-            }
-            // One KEYS IN for the table: a batch get of whole keys, and every item under a lone
-            // hash value on a table with a range key.
-            let list = keys
+        let parsed = parse_batch_keys(&self.read.batch_keys);
+        let keys = dedupe_keys(parsed.keys, self.table, &self.source);
+        let literal =
+            |value: &str, name: &str| value_literal(value, attribute_type(self.table, name));
+        if self.source.uses_index() {
+            let hash = if self.source.hash_key.is_empty() {
+                "id"
+            } else {
+                self.source.hash_key.as_str()
+            };
+            return keys
                 .iter()
                 .map(|fields| {
-                    let parts: Vec<String> = fields
-                        .iter()
-                        .enumerate()
-                        .map(|(index, value)| {
-                            let name = if index == 0 {
-                                &self.source.hash_key
-                            } else {
-                                &self.source.range_key
-                            };
-                            literal(value, name)
-                        })
-                        .collect();
-                    if parts.len() == 1 {
-                        parts[0].clone()
-                    } else {
-                        format!("({})", parts.join(", "))
+                    let mut sql = format!(
+                        "SELECT * FROM {table} WHERE {hash} = {}",
+                        literal(&fields[0], hash)
+                    );
+                    if fields.len() > 1 && !self.source.range_key.is_empty() {
+                        let range = &self.source.range_key;
+                        sql.push_str(&format!(" AND {range} = {}", literal(&fields[1], range)));
                     }
+                    sql.push_str(&self.using());
+                    sql
                 })
-                .collect::<Vec<_>>()
-                .join(", ");
-            return vec![format!("SELECT * FROM {table} KEYS IN {list}")];
+                .collect();
         }
+        // One KEYS IN for the table: a batch get of whole keys, and every item under a lone
+        // hash value on a table with a range key.
+        let list = keys
+            .iter()
+            .map(|fields| {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| {
+                        let name = if index == 0 {
+                            &self.source.hash_key
+                        } else {
+                            &self.source.range_key
+                        };
+                        literal(value, name)
+                    })
+                    .collect();
+                if parts.len() == 1 {
+                    parts[0].clone()
+                } else {
+                    format!("({})", parts.join(", "))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        vec![format!("SELECT * FROM {table} KEYS IN {list}")]
+    }
+
+    /// The Scan or Query statement with `selection` (`*` or `count(*)`). A count leaves out the
+    /// order: it does not change how many items match.
+    fn scan_or_query(&self, selection: &str, ordered: bool) -> String {
+        let table = self.read.table.trim();
         let verb = if self.read.mode == "query" {
             "SELECT"
         } else {
@@ -984,13 +991,13 @@ impl<'a> Prepared<'a> {
                     .filter_map(|row| self.condition(row, true)),
             )
             .collect();
-        let mut sql = format!("{verb} * FROM {table}");
+        let mut sql = format!("{verb} {selection} FROM {table}");
         if !conditions.is_empty() {
             sql.push_str(" WHERE ");
             sql.push_str(&conditions.join(" AND "));
         }
         sql.push_str(&self.using());
-        if self.read.order == "reverse" {
+        if ordered && self.read.order == "reverse" {
             if self.read.mode == "query" {
                 sql.push_str(" DESC");
             } else {
@@ -1004,7 +1011,7 @@ impl<'a> Prepared<'a> {
                 }
             }
         }
-        vec![sql]
+        sql
     }
 }
 
@@ -1035,6 +1042,19 @@ pub fn plan(table: &ListedTable, read: &TableRead) -> Result<Vec<String>, String
         return Err("This read has nothing to run.".to_string());
     }
     Ok(statements)
+}
+
+/// The `count(*)` statement for the read's Scan or Query, or the message that says why it cannot
+/// be counted. Keys mode names its items, so it has nothing to count.
+pub fn plan_count(table: &ListedTable, read: &TableRead) -> Result<String, String> {
+    if read.mode == "keys" {
+        return Err("Count works on a Scan or a Query.".to_string());
+    }
+    let prepared = Prepared::new(table, read);
+    if let Some(error) = prepared.error() {
+        return Err(error);
+    }
+    Ok(prepared.scan_or_query("count(*)", false))
 }
 
 #[cfg(test)]

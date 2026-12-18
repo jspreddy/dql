@@ -2268,3 +2268,134 @@ test("every table browser dropdown opens under its box, left-aligned, and filter
   await expect(page.locator(`#${typeListId}`)).toHaveCount(0);
   await expect(page.locator("body > .combo-list")).toHaveCount(0);
 });
+
+test("Count next to Run counts what the Scan matches, without reading rows", async ({ page, app }, testInfo) => {
+  await page.goto(`${app.baseURL}/`);
+  await expect(page.locator("#file-name")).toHaveText("edit.dql");
+
+  const name = uniqueTable();
+  app.trackTable(name);
+  await replaceEditor(
+    page,
+    [
+      `DROP TABLE IF EXISTS ${name};`,
+      `CREATE TABLE ${name} (id STRING HASH KEY, sk NUMBER RANGE KEY) GLOBAL INDEX ('by-status', status STRING, sk NUMBER);`,
+      `INSERT INTO ${name} (id, sk, status) VALUES ('ada', 1, 'open'), ('ada', 2, 'shut'), ('tom', 3, 'open');`,
+    ].join("\n"),
+  );
+  await pressMod(page, "A");
+  await page.locator("#run").click();
+  await expect(page.locator('[data-testid="result-note"]').filter({ hasText: "3 rows inserted" })).toBeVisible();
+
+  await page.locator("#table-search").evaluate((input, value) => {
+    input.value = value;
+  }, name);
+  await page.locator("#mode-tables").click();
+  await expect(page.locator(`#table-${name}`)).toBeVisible();
+  await expect(page.locator("#rows-table tbody tr")).toHaveCount(3);
+
+  const count = page.locator("#table-query-count-run");
+  await expect(count).toBeVisible();
+  await expect(count).toHaveText("Count");
+  await expect(count).toBeEnabled();
+  // It sits right after Run.
+  const runBox = await page.locator("#table-query-run").boundingBox();
+  const countBox = await count.boundingBox();
+  expect(countBox.x).toBeGreaterThan(runBox.x + runBox.width - 1);
+  expect(Math.abs(countBox.y + countBox.height / 2 - (runBox.y + runBox.height / 2))).toBeLessThanOrEqual(2);
+
+  const requests = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/")) requests.push(new URL(request.url()).pathname);
+  });
+  await count.click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 3");
+  await expect(page.locator('[data-testid="table-query-time"]')).toBeVisible();
+
+  // A filter that has not been run yet: Count counts it, and the rows shown stay as they were.
+  await page.locator("#table-query-add-filter").click();
+  const filter = page.locator('[data-testid="table-query-filter-row"]');
+  await filter.locator('[data-testid="table-query-attr"]').fill("status");
+  await filter.locator('[data-testid="table-query-value"]').fill("open");
+  await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} WHERE status = 'open'`);
+  await count.click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  await expect(page.locator("#rows-table tbody tr")).toHaveCount(3);
+  expect(requests).toContain("/api/count");
+  expect(requests).not.toContain("/api/rows");
+  await page.screenshot({ path: playwrightArtifact(`table-count-${testInfo.project.name}.png`) });
+
+  // Run puts the row pills back.
+  await page.locator("#table-query-run").click();
+  await expect(page.locator("#rows-table tbody tr")).toHaveCount(2);
+  await expect(page.locator('[data-testid="table-query-count"]')).toHaveText("2 rows");
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveCount(0);
+
+  // Count has its own look: Run's color, outlined. It is not styled as Cancel.
+  await expect(count).toHaveClass("table-query-count");
+  await expect(count).toHaveCSS("color", await themeColor(page, "--teal-ink"));
+
+  // A Scan of a big table asks first. The server answers `confirm` and runs nothing until the
+  // page sends `confirmed`; this stands in a 2.5 million item table.
+  const sent = [];
+  await page.route("**/api/count", async (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(Boolean(body.confirmed));
+    if (body.confirmed) return route.continue();
+    // The server names the index a Scan uses, and gives that index's own count.
+    const index = body.read.source && body.read.source !== "-" ? body.read.source : "";
+    return route.fulfill({ json: { ok: true, confirm: true, items: index ? 300000 : 2500000, index, dql: "" } });
+  });
+  const pop = page.locator("#count-pop");
+  await count.click();
+  await expect(pop).toBeVisible();
+  await expect(page.locator("#count-pop-note")).toContainText(`${name} holds about 2,500,000 items`);
+  await expect(page.locator("#count-pop-note")).toContainText("reads every item, whatever the filters");
+  await expect(page.locator("#count-pop-cancel")).toBeFocused();
+  await pop.screenshot({ path: playwrightArtifact(`table-count-confirm-${testInfo.project.name}.png`) });
+  // Cancel counts nothing.
+  await page.locator("#count-pop-cancel").click();
+  await expect(pop).toBeHidden();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveCount(0);
+  // Escape closes it the same way.
+  await count.click();
+  await expect(pop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(pop).toBeHidden();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveCount(0);
+  // Count goes ahead, and this table doesn't ask again in this page.
+  await count.click();
+  await page.locator("#count-pop-go").click();
+  await expect(pop).toBeHidden();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  await count.click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  await expect(pop).toBeHidden();
+  expect(sent).toEqual([false, false, false, true, true]);
+
+  // A Scan on an index reads the whole index, not the table: it asks for the index on its own,
+  // with the index's count.
+  await pick(page.locator("#table-query-source"), "by-status");
+  await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} WHERE status = 'open' USING by-status`);
+  await count.click();
+  await expect(pop).toBeVisible();
+  await expect(page.locator("#count-pop-title")).toHaveText("Count reads the whole index");
+  await expect(page.locator("#count-pop-note")).toContainText(`The by-status index on ${name} holds about 300,000 items`);
+  await expect(page.locator("#count-pop-note")).toContainText("reading the whole index");
+  await pop.screenshot({ path: playwrightArtifact(`table-count-confirm-index-${testInfo.project.name}.png`) });
+  await page.locator("#count-pop-go").click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  // Back on the table, the earlier agreement still holds.
+  await pick(page.locator("#table-query-source"), "");
+  await count.click();
+  await expect(page.locator('[data-testid="table-query-total"]')).toHaveText("Count 2");
+  await expect(pop).toBeHidden();
+  expect(sent).toEqual([false, false, false, true, true, false, true, true]);
+  await page.unroute("**/api/count");
+
+  // Keys mode names its items, so there is nothing to count.
+  await page.locator("#table-query-keys-mode").click();
+  await expect(count).toBeHidden();
+  await page.locator("#table-query-scan").click();
+  await expect(count).toBeVisible();
+});

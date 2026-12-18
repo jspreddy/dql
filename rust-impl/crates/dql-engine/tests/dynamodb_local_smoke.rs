@@ -237,3 +237,36 @@ fn update_and_delete_with_where_count_their_scan_as_read_units_against_local() {
         .query(&format!("DROP TABLE {table};"))
         .expect("drop");
 }
+
+#[test]
+fn item_estimate_reads_the_table_or_one_index_against_local() {
+    if skip_if_no_local() {
+        return;
+    }
+    let Some(mut harness) = LocalHarness::try_new() else {
+        return;
+    };
+    let table = LocalHarness::unique_table_name("dql_item_estimate");
+    // A sparse index: only items with a status are in by-status.
+    harness
+        .query(&format!(
+            "CREATE TABLE {table} (id STRING HASH KEY, status STRING)
+               GLOBAL INDEX ('by-status', status);
+             INSERT INTO {table} (id, status) VALUES ('a', 'open');
+             INSERT INTO {table} (id) VALUES ('b'), ('c'), ('d');"
+        ))
+        .expect("setup should succeed");
+    let whole = harness.engine.table_item_estimate(&table, None);
+    let index = harness
+        .engine
+        .table_item_estimate(&table, Some("by-status"));
+    let missing = harness
+        .engine
+        .table_item_estimate(&table, Some("no-such-index"));
+    harness
+        .query(&format!("DROP TABLE {table};"))
+        .expect("drop should succeed");
+    assert_eq!(whole, Some(4), "the table's ItemCount");
+    assert_eq!(index, Some(1), "the sparse index's ItemCount");
+    assert_eq!(missing, None, "an index DescribeTable doesn't list");
+}

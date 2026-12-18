@@ -3626,6 +3626,35 @@ body.table-query-resizing * {
 .table-query-cancel:hover { background: var(--hover-quiet); }
 .table-query-cancel[hidden] { display: none; }
 
+/* Count: a second action beside Run, in Run's color but outlined. */
+.table-query-count {
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--teal);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--teal-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.table-query-count:hover:not(:disabled) { background: var(--hover-teal); }
+.table-query-count:disabled {
+  border-color: var(--line-control);
+  color: var(--muted);
+  cursor: default;
+}
+.table-query-count[hidden] { display: none; }
+
+.count-pop-card { max-width: 440px; }
+
+.count-pop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .table-query-pager {
   display: flex;
   align-items: center;

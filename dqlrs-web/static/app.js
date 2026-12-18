@@ -1707,6 +1707,9 @@ const tableQuery = attachTableQuery(document.querySelector("#table-query"), {
     // Explain runs only while its tab is showing.
     if (tableQueryPane === "explain" && !tableQuerySideHidden()) scheduleTableExplain();
   },
+  onCount({ read }) {
+    countRows(read);
+  },
   onRun({ read, dql }) {
     state.tableRead = read || null;
     state.tableDql = dql || "";
@@ -7005,6 +7008,103 @@ function paintRowStats(payload) {
     if (elapsed) chips.push(statChip(elapsed, "table-query-time"));
   }
   tableQueryStats.replaceChildren(...chips);
+}
+
+// The Count pill, with the read's capacity and time: the Scan or Query as count(*).
+function paintCountStats(payload) {
+  const count = Number(payload.count) || 0;
+  const chips = [statChip("Count " + count.toLocaleString(), "table-query-total", "Items the read matches")];
+  const capacity = formatCapacity(payload.read_units, payload.write_units);
+  if (capacity) chips.push(statChip(capacity, "table-query-capacity", "Consumed capacity"));
+  const elapsed = formatElapsed(payload.elapsed_ms);
+  if (elapsed) chips.push(statChip(elapsed, "table-query-time"));
+  tableQueryStats.replaceChildren(...chips);
+}
+
+// Tables and indexes ("table" or "table/index") whose Scan count the user agreed to in this page;
+// the server stops asking for them.
+const countConfirmed = new Set();
+const countPop = document.querySelector("#count-pop");
+
+/**
+ * The confirmation text for a Scan count of `table`, or of its index `index` when one is named,
+ * which holds about `items` items (or null when that can't be told).
+ */
+function countConfirmNote(table, index, items) {
+  const what = index ? `The ${index} index on ${table}` : table;
+  const whole = index ? "the whole index" : "the whole table";
+  const size =
+    items == null
+      ? `dqlrs can't tell how many items ${index ? `the ${index} index on ${table}` : table} holds.`
+      : `${what} holds about ${Number(items).toLocaleString()} items, as DynamoDB last reported (it updates this about every six hours).`;
+  return `${size} A Scan count reads every item, whatever the filters, so it costs about as much read capacity as reading ${whole}.`;
+}
+
+/** What a Count agreement covers: the table, or one of its indexes. */
+function countScope(read) {
+  const index = read.source && read.source !== "-" ? read.source : "";
+  return index ? `${read.table}/${index}` : read.table;
+}
+
+/** Ask before a Scan count reads a big table or index. Resolves true to go ahead. */
+function askCountConfirm(table, index, items) {
+  document.querySelector("#count-pop-title").textContent = index
+    ? "Count reads the whole index"
+    : "Count reads the whole table";
+  document.querySelector("#count-pop-note").textContent = countConfirmNote(table, index, items);
+  return new Promise((resolve) => {
+    const go = document.querySelector("#count-pop-go");
+    const cancel = document.querySelector("#count-pop-cancel");
+    const finish = (answer) => {
+      go.removeEventListener("click", onGo);
+      cancel.removeEventListener("click", onCancel);
+      countPop.removeEventListener("close", onClose);
+      if (countPop.open) countPop.close();
+      resolve(answer);
+    };
+    const onGo = () => finish(true);
+    const onCancel = () => finish(false);
+    const onClose = () => finish(false);
+    go.addEventListener("click", onGo);
+    cancel.addEventListener("click", onCancel);
+    countPop.addEventListener("close", onClose);
+    countPop.showModal();
+    cancel.focus();
+  });
+}
+
+// Count reads every matching item, so it shares Cancel with a page load. A page still loading
+// is dropped here only: an /api/stop now could land after the count starts and stop it instead.
+async function countRows(read) {
+  if (!read || !state.table) return;
+  if (rowsAbort) {
+    const loading = rowsAbort;
+    setRowsLoading(null);
+    loading.byUser = true;
+    loading.abort();
+  }
+  const table = state.table;
+  const controller = new AbortController();
+  setRowsLoading(controller);
+  try {
+    const scope = countScope(read);
+    const confirmed = countConfirmed.has(scope);
+    const payload = await api("/api/count", { method: "POST", body: { read, confirmed }, signal: controller.signal });
+    if (rowsAbort === controller) setRowsLoading(null);
+    if (state.table !== table) return;
+    if (payload.confirm) {
+      // A Scan of a big table, or one of unknown size: nothing ran yet.
+      if (!(await askCountConfirm(read.table, payload.index || "", payload.items))) return;
+      countConfirmed.add(scope);
+      await countRows(read);
+      return;
+    }
+    paintCountStats(payload);
+  } catch (error) {
+    if (rowsAbort === controller) setRowsLoading(null);
+    if (controller.signal.aborted || state.table !== table) return;
+    tableQueryStats.replaceChildren(statChip(error.message, "table-query-count-error"));
+  }
 }
 
 function setRowsLoading(controller) {
