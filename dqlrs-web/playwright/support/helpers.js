@@ -156,3 +156,16 @@ export async function mcpToken(page, app) {
   const header = JSON.parse(config.cursor).mcpServers.dqlrs.headers.Authorization;
   return header.replace(/^Bearer /, "");
 }
+
+/** Choose `value` in a combo (static/combo.js): open its list and click that option. */
+export async function pick(combo, value) {
+  const input = combo.locator(".combo-input");
+  await input.click();
+  const listId = await input.getAttribute("aria-controls");
+  await combo.page().locator(`#${listId} [role=option][data-value="${value}"]`).click();
+}
+
+/** The labels a combo (static/combo.js) lists, newline-joined, whether or not it is open. */
+export function comboLabels(combo) {
+  return combo.evaluate((element) => element.items.map((item) => item.label).join("\n"));
+}

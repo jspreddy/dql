@@ -1,5 +1,6 @@
 // Table browser read picker: SCAN/SELECT from source, keys, filters, and order.
 
+import { closeDetachedCombos, createCombo } from "./combo.js";
 import { highlightParts } from "./dql-tokens.js";
 
 export const COMPARE_OPS = [
@@ -393,6 +394,12 @@ function option(select, value, label, selected) {
 
 function fillSelect(select, items, selected) {
   const wanted = selected || "";
+  if (select.setItems) {
+    const list = items.map((item) => ({ value: item.value, label: item.label }));
+    if (wanted && !list.some((item) => item.value === wanted)) list.push({ value: wanted, label: wanted });
+    select.setItems(list, wanted);
+    return;
+  }
   select.replaceChildren();
   for (const item of items) {
     option(select, item.value, item.label, item.value === wanted);
@@ -403,23 +410,24 @@ function fillSelect(select, items, selected) {
   select.value = wanted;
 }
 
-function fillDatalist(list, items, current) {
-  list.replaceChildren();
+/** The attribute box's suggestions: each name once, with its key role as a hint. */
+export function attributeItems(items) {
+  const list = [];
   const seen = new Set();
   for (const item of items || []) {
     if (!item || !item.name || seen.has(item.name)) continue;
     seen.add(item.name);
-    const node = document.createElement("option");
-    node.value = item.name;
-    const label = attributeLabel(item);
-    if (label && label !== item.name) node.label = label;
-    list.append(node);
+    list.push({ value: item.name, label: item.name, hint: roleLabel(item.role) });
   }
-  if (current && !seen.has(current)) {
-    const node = document.createElement("option");
-    node.value = current;
-    list.append(node);
-  }
+  return list;
+}
+
+/** A combo in place of a <select> written in the page, keeping its id and label. */
+function comboFor(select) {
+  const combo = createCombo({ label: select.getAttribute("aria-label") || "" });
+  combo.id = select.id;
+  select.replaceWith(combo);
+  return combo;
 }
 
 function paintPreview(node, text) {
@@ -509,7 +517,7 @@ export function attachTableQuery(host, handlers = {}) {
   let ran = "";
   let focusAttr = "";
 
-  const sourceSelect = host.querySelector("#table-query-source");
+  const sourceSelect = comboFor(host.querySelector("#table-query-source"));
   const scanBtn = host.querySelector("#table-query-scan");
   const queryBtn = host.querySelector("#table-query-query");
   const keysModeBtn = host.querySelector("#table-query-keys-mode");
@@ -584,7 +592,7 @@ export function attachTableQuery(host, handlers = {}) {
     const selected = state.source || "";
     const sourceMode = state.mode === "keys" ? "query" : state.mode;
     fillSelect(sourceSelect, sourceItems(sourceMode, "Table"), selected);
-    if (![...sourceSelect.options].some((node) => node.value === selected)) {
+    if (!sourceSelect.items.some((item) => item.value === selected)) {
       state.source = "";
       sourceSelect.value = "";
     }
@@ -605,24 +613,19 @@ export function attachTableQuery(host, handlers = {}) {
     const suggestions = suggestionsFor(kind);
     const role = row.role || (suggestions.find((item) => item.name === row.attribute) || {}).role || "";
     const ops = opsFor(kind, role, state.mode);
-    const list = document.createElement("datalist");
-    list.id = `table-query-attr-list-${kind}-${row.id}`;
-    fillDatalist(list, suggestions, row.attribute);
-    const attr = document.createElement("input");
-    attr.type = "text";
+    const attr = createCombo({
+      editable: true,
+      label: kind === "key" ? "Key attribute" : "Filter attribute",
+      placeholder: "attribute",
+    });
     attr.dataset.field = "attribute";
-    attr.setAttribute("aria-label", kind === "key" ? "Key attribute" : "Filter attribute");
-    attr.dataset.testid = "table-query-attr";
-    attr.setAttribute("list", list.id);
-    attr.spellcheck = false;
-    attr.autocomplete = "off";
-    attr.placeholder = "attribute";
-    attr.value = row.attribute || "";
+    // On the text box itself, so tests type and read its value as they did the plain input.
+    attr.input.dataset.testid = "table-query-attr";
+    attr.setItems(attributeItems(suggestions), row.attribute || "");
     if (row.locked) attr.readOnly = true;
 
-    const op = document.createElement("select");
+    const op = createCombo({ label: "Condition" });
     op.dataset.field = "op";
-    op.setAttribute("aria-label", "Condition");
     op.dataset.testid = "table-query-op";
     fillSelect(op, ops.map((item) => ({ value: item.id, label: item.label })), row.op);
     if (row.locked && state.mode === "query" && role === "hash") op.disabled = true;
@@ -647,15 +650,13 @@ export function attachTableQuery(host, handlers = {}) {
     value2.placeholder = "and";
     value2.value = row.value2 || "";
 
-    const sizeOp = document.createElement("select");
+    const sizeOp = createCombo({ label: "Size comparison" });
     sizeOp.dataset.field = "sizeOp";
-    sizeOp.setAttribute("aria-label", "Size comparison");
     sizeOp.dataset.testid = "table-query-size-op";
     fillSelect(sizeOp, SIZE_COMPARE_OPS.map((item) => ({ value: item.id, label: item.label })), row.sizeOp || "gt");
 
-    const type = document.createElement("select");
+    const type = createCombo({ label: "Attribute type" });
     type.dataset.field = "type";
-    type.setAttribute("aria-label", "Attribute type");
     type.dataset.testid = "table-query-type";
     fillSelect(type, ATTR_TYPES.map((item) => ({ value: item, label: item })), row.value || "S");
 
@@ -667,17 +668,16 @@ export function attachTableQuery(host, handlers = {}) {
     remove.textContent = "×";
     if (row.locked) remove.hidden = true;
 
-    wrap.append(attr, list, op, sizeOp, value, value2, type, remove);
+    wrap.append(attr, op, sizeOp, value, value2, type, remove);
     syncValueFields(wrap, opById(row.op, ops));
     return wrap;
   }
 
   function refreshAttributeLists() {
     for (const node of host.querySelectorAll(".table-query-cond")) {
-      const list = node.querySelector("datalist");
       const input = node.querySelector("[data-field=attribute]");
-      if (!list || !input) continue;
-      fillDatalist(list, suggestionsFor(node.dataset.kind), input.value);
+      if (!input?.setItems) continue;
+      input.setItems(attributeItems(suggestionsFor(node.dataset.kind)));
     }
   }
 
@@ -729,6 +729,8 @@ export function attachTableQuery(host, handlers = {}) {
     paintSources();
     syncModeButtons();
     paintRows();
+    // A redraw replaces the rows; a list left open by a replaced box closes with it.
+    closeDetachedCombos();
     preview.dataset.testid = "table-query-dql";
     refresh(true);
   }

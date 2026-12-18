@@ -3531,8 +3531,7 @@ body.table-query-resizing * {
   text-transform: uppercase;
 }
 
-.table-query-cond select,
-.table-query-cond input {
+.table-query-cond > input {
   height: 24px;
   border: 1px solid var(--line-control);
   border-radius: 6px;
@@ -3541,34 +3540,24 @@ body.table-query-resizing * {
   color: var(--text);
 }
 
-.table-query select {
-  field-sizing: fixed;
-}
-
-.table-query select:disabled {
-  color: var(--muted);
-  background: var(--chip);
-}
-
 /* One width for every mode. 380px fits the longest example label,
    "organ-donor-index (global: organ_donor_status, age)", plus the menu arrow. */
-#table-query-source {
+#table-query-source.combo {
   width: 380px;
   min-width: 380px;
   max-width: 380px;
-  padding: 0 8px;
 }
 
 /* Condition menus stay put when the choice changes. Widths fit the longest label. */
-.table-query-cond select[data-field="op"] {
+.table-query-cond .combo[data-field="op"] {
   width: 120px;
 }
 
-.table-query-cond select[data-field="sizeOp"] {
+.table-query-cond .combo[data-field="sizeOp"] {
   width: 64px;
 }
 
-.table-query-cond select[data-field="type"] {
+.table-query-cond .combo[data-field="type"] {
   width: 88px;
 }
 
@@ -3703,15 +3692,10 @@ body.table-query-resizing * {
   gap: 4px;
 }
 
-.table-query-cond input[data-field="attribute"] {
+.table-query-cond .combo[data-field="attribute"] {
   width: 140px;
   flex: 0 1 180px;
   min-width: 96px;
-}
-
-.table-query-cond input[data-field="attribute"]:read-only {
-  color: var(--muted);
-  background: var(--chip);
 }
 
 .table-query-cond input[data-field="value"],

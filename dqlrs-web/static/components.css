@@ -104,6 +104,117 @@
 .input-group > select:focus-visible,
 .input-group > input:focus-visible { outline: none; }
 
+/* Combo (combo.js): a 24px box that filters its list as you type. The list opens under the box,
+   its left edge on the box's left edge, and may be wider than the box. It replaces <select> in
+   the table browser, so every dropdown there looks and works the same. */
+.combo {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  border: 1px solid var(--line-control);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--text);
+}
+
+.combo[hidden] { display: none; }
+
+.combo-input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 22px 0 8px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+}
+
+.combo-input:focus-visible { outline: none; }
+.combo:focus-within { outline: 2px solid var(--teal); outline-offset: 1px; }
+
+/* The arrow, drawn so it matches in both themes. */
+.combo::after {
+  content: "";
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.combo.is-disabled,
+.combo.is-readonly {
+  background: var(--chip);
+  color: var(--muted);
+}
+
+.combo.is-readonly::after { display: none; }
+.combo.is-readonly .combo-input { padding-right: 8px; }
+
+.input-group > .combo {
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.input-group > .combo:focus-within { outline: none; }
+
+.combo-list {
+  position: fixed;
+  z-index: 40;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow: auto;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px var(--shadow-menu);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.combo-list[hidden] { display: none; }
+
+.combo-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.combo-option:hover { background: var(--hover); }
+
+.combo-option.is-active {
+  background: var(--teal-wash);
+  color: var(--teal-ink);
+}
+
+.combo-option[aria-selected="true"] .combo-option-label { font-weight: 650; }
+
+.combo-option-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.combo-empty {
+  padding: 4px 8px;
+  color: var(--muted);
+}
+
 /* Icon button: a 28px square with one 12 to 14px icon, such as a dialog's close. It needs an
    aria-label, and a data-tip when the icon alone does not say what it does. */
 .icon-btn {
