@@ -11,6 +11,14 @@ latest commit of each pull request, stacked ones included, names that pull reque
 Contributors: [Sai Jonnala](https://github.com/jspreddy)\
 Agents: Claude Opus 5.5, Cursor Agent
 
+- [ce2e24d](https://github.com/jspreddy/dql/commit/ce2e24d5ae3ee4a8c25aac44f26b140cf0798152) feat(web): a Scan count on an index checks that index's own size ([#386](https://github.com/jspreddy/dql/pull/386))
+- [bfc0225](https://github.com/jspreddy/dql/commit/bfc0225c49a070fb1154ed7748fe56556434803e) feat(web): ask before a Scan count of a big table; Count gets its own style
+- [6476aaf](https://github.com/jspreddy/dql/commit/6476aafd8d890cdf7544dd5a823e5edc752d75f1) feat(web): Count next to Run in the table browser
+- [c2b87be](https://github.com/jspreddy/dql/commit/c2b87bea930fd6175138d9c0011692201a72e386) fix(web): close a dropdown list whose box was redrawn away ([#387](https://github.com/jspreddy/dql/pull/387))
+- [19d9a9d](https://github.com/jspreddy/dql/commit/19d9a9d73f0f87e041e252bf9ff8bbec6c1748be) feat(web): one searchable dropdown for every table browser menu
+- [2e86ad3](https://github.com/jspreddy/dql/commit/2e86ad3adebd95b4db105939319c8ccaf15e7704) feat(web): say when filters move to Key conditions on a Query ([#385](https://github.com/jspreddy/dql/pull/385))
+- [f5c5764](https://github.com/jspreddy/dql/commit/f5c57647b6a98916ee7922e5ac37f3b9657d995e) test(web): a Query on an index takes the status filter as its key condition
+- [43410c7](https://github.com/jspreddy/dql/commit/43410c70fd68b5949746e03eaa1dfc56d3ef6585) fix(web): a table browser Scan has filters only, no key conditions
 - [d0a7664](https://github.com/jspreddy/dql/commit/d0a7664594263373891d845242229bd415c65d80) chore(skills): add gg to refresh v-rust, prune merged branches and draw the git graph ([#393](https://github.com/jspreddy/dql/pull/393))
 - [b78e0c1](https://github.com/jspreddy/dql/commit/b78e0c190409efe9f82ceac1596300e7ca21c97d) fix(web): count reads with SAVE as Save, keep stripes when writes are off, and let the pills scroll ([#389](https://github.com/jspreddy/dql/pull/389))
 - [bba4a55](https://github.com/jspreddy/dql/commit/bba4a55e4c07180f9357eccad8eef4da2ee5cf05) test(web): capture the lint menu under the squiggle
