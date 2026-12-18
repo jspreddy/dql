@@ -1299,9 +1299,11 @@ test("table browser scan and query pickers filter without typing DQL", async ({ 
   const indexLead = await modeGroupBox(page);
   expect(Math.abs(indexLead.sourceLeft - scanLead.sourceLeft)).toBeLessThanOrEqual(1);
   expect(indexLead.sourceWidth).toBe(scanLead.sourceWidth);
+  // status is this index's hash key, so the status filter becomes its key condition: a Query's
+  // filter cannot name a key attribute.
   await expect(page.locator('[data-testid="table-query-key-row"] [data-testid="table-query-attr"]')).toHaveValue("status");
-  await page.locator('[data-testid="table-query-key-row"] [data-testid="table-query-value"]').fill("open");
-  await page.locator('[data-testid="table-query-filter-row"] [data-testid="table-query-remove"]').click();
+  await expect(page.locator('[data-testid="table-query-key-row"] [data-testid="table-query-value"]')).toHaveValue("open");
+  await expect(page.locator('[data-testid="table-query-filter-row"]')).toHaveCount(0);
   await expect(page.locator("#table-query-dql")).toHaveText(
     `SELECT * FROM ${name} WHERE status = 'open' USING by-status DESC`,
   );
@@ -1309,6 +1311,71 @@ test("table browser scan and query pickers filter without typing DQL", async ({ 
   await expect(page.locator("#rows-table tbody tr")).toHaveCount(2);
   await expect(page.locator("#rows-table tbody td:not(.row-peek)").nth(1)).toHaveText("3");
   await page.screenshot({ path: playwrightArtifact(`table-query-picker-${testInfo.project.name}.png`) });
+});
+
+test("a scan shows no key conditions; its conditions are all filters", async ({ page, app }, testInfo) => {
+  await page.goto(`${app.baseURL}/`);
+  await expect(page.locator("#file-name")).toHaveText("edit.dql");
+
+  const name = uniqueTable();
+  app.trackTable(name);
+  await replaceEditor(
+    page,
+    [
+      `DROP TABLE IF EXISTS ${name};`,
+      `CREATE TABLE ${name} (id STRING HASH KEY, sk NUMBER RANGE KEY);`,
+      `INSERT INTO ${name} (id, sk, status) VALUES ('ada', 1, 'open'), ('ada', 2, 'shut'), ('tom', 3, 'open');`,
+    ].join("\n"),
+  );
+  await pressMod(page, "A");
+  await page.locator("#run").click();
+  await expect(page.locator('[data-testid="result-note"]').filter({ hasText: "3 rows inserted" })).toBeVisible();
+  await page.locator("#table-search").evaluate((input, value) => {
+    input.value = value;
+  }, name);
+  await page.locator("#mode-tables").click();
+  await expect(page.locator("#rows-table tbody tr")).toHaveCount(3);
+
+  // Scan, the default: DynamoDB's Scan takes no key conditions, so only Filters shows.
+  await expect(page.locator("#table-query-scan")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#table-query-key-section")).toBeHidden();
+  await expect(page.locator("#table-query-filter-section")).toBeVisible();
+
+  // A Query's key conditions carry over to Scan as filters, and the statement stays the same.
+  await page.locator("#table-query-query").click();
+  await expect(page.locator("#table-query-key-section")).toBeVisible();
+  const keys = page.locator('[data-testid="table-query-key-row"]');
+  await keys.first().locator('[data-testid="table-query-value"]').fill("ada");
+  await page.locator("#table-query-add-key").click();
+  await keys.nth(1).locator('[data-testid="table-query-op"]').selectOption("ge");
+  await keys.nth(1).locator('[data-testid="table-query-value"]').fill("2");
+  await expect(page.locator("#table-query-dql")).toHaveText(`SELECT * FROM ${name} WHERE id = 'ada' AND sk >= 2`);
+
+  await page.locator("#table-query-scan").click();
+  await expect(page.locator("#table-query-key-section")).toBeHidden();
+  const filters = page.locator('[data-testid="table-query-filter-row"]');
+  await expect(filters).toHaveCount(2);
+  await expect(filters.nth(0).locator('[data-testid="table-query-attr"]')).toHaveValue("id");
+  await expect(filters.nth(1).locator('[data-testid="table-query-attr"]')).toHaveValue("sk");
+  await expect(page.locator("#table-query-dql")).toHaveText(`SCAN * FROM ${name} WHERE id = 'ada' AND sk >= 2`);
+  await page.locator("#table-query-run").click();
+  await expect(page.locator("#rows-table tbody tr")).toHaveCount(1);
+  await expect(page.locator("#rows-table tbody td:not(.row-peek)").nth(1)).toHaveText("2");
+  await page.locator("#table-query").screenshot({ path: playwrightArtifact(`table-scan-filters-only-${testInfo.project.name}.png`) });
+
+  // Back to Query: the filters on the keys are key conditions again.
+  await page.locator("#table-query-query").click();
+  await expect(keys).toHaveCount(2);
+  await expect(filters).toHaveCount(0);
+  await expect(page.locator("#table-query-dql")).toHaveText(`SELECT * FROM ${name} WHERE id = 'ada' AND sk >= 2`);
+  // The panel says the rows moved, so they don't seem to jump sections on their own.
+  const moved = page.locator('[data-testid="table-query-moved"]');
+  await expect(moved).toHaveText("id and sk moved to Key conditions: a Query can't filter on its keys.");
+  await expect(moved).toHaveAttribute("role", "status");
+  await page.locator("#table-query").screenshot({ path: playwrightArtifact(`table-query-moved-note-${testInfo.project.name}.png`) });
+  // The next redraw with nothing moved clears it.
+  await page.locator("#table-query-add-filter").click();
+  await expect(moved).toBeHidden();
 });
 
 test("table browser suggests structure attributes and accepts a typed name", async ({ page, app }, testInfo) => {

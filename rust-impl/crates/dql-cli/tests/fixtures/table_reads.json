@@ -449,6 +449,81 @@
     "error": ""
   },
   {
+    "name": "scan writes a key row sent with it as a filter",
+    "table": {
+      "name": "posts",
+      "kind": "dynamodb",
+      "keys": [
+        {
+          "name": "id",
+          "role": "hash"
+        },
+        {
+          "name": "sk",
+          "role": "range"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "by-status",
+          "kind": "global",
+          "hashKey": "status",
+          "rangeKey": "sk"
+        },
+        {
+          "name": "kind-index",
+          "kind": "local",
+          "hashKey": "id",
+          "rangeKey": "kind"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "id",
+          "type": "STRING"
+        },
+        {
+          "name": "sk",
+          "type": "NUMBER"
+        },
+        {
+          "name": "status",
+          "type": "STRING"
+        },
+        {
+          "name": "kind",
+          "type": "STRING"
+        }
+      ]
+    },
+    "read": {
+      "source": "",
+      "mode": "scan",
+      "order": "forward",
+      "keys": [
+        {
+          "attribute": "id",
+          "op": "contains",
+          "value": "a",
+          "value2": "",
+          "role": "hash"
+        }
+      ],
+      "filters": [
+        {
+          "attribute": "kind",
+          "op": "eq",
+          "value": "note",
+          "value2": ""
+        }
+      ],
+      "batchKeys": "",
+      "extra": []
+    },
+    "dql": "SCAN * FROM posts WHERE contains(id, 'a') AND kind = 'note'",
+    "error": ""
+  },
+  {
     "name": "scan filter on an attribute not in the definition",
     "table": {
       "name": "posts",

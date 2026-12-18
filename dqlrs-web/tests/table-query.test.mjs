@@ -13,6 +13,7 @@ import {
   filterAttributes,
   keyHighlightSpans,
   opsFor,
+  promotedNote,
   readRequest,
   sourceKeys,
   sourceOf,
@@ -45,6 +46,55 @@ test("query adds a locked hash row for the source's hash key", () => {
   const empty = ensureQueryKeys({ name: "bare", keys: [], indexes: [], attributes: [] }, { ...defaultReadState(), mode: "query" });
   assert.equal(empty.keys[0].attribute, "");
   assert.equal(empty.keys[0].locked, false);
+});
+
+test("a scan has no key conditions: key rows become filters, ahead of the others", () => {
+  const state = ensureQueryKeys(table, {
+    ...defaultReadState(),
+    mode: "scan",
+    keys: [
+      { id: "h", attribute: "id", op: "eq", value: "a", role: "hash", locked: true },
+      { id: "blank", attribute: "", op: "eq", value: "", role: "range" },
+    ],
+    filters: [{ id: "f", attribute: "kind", op: "eq", value: "note" }],
+  });
+  assert.deepEqual(state.keys, []);
+  assert.deepEqual(
+    state.filters.map((row) => [row.id, row.attribute, row.role ?? "", row.locked ?? false]),
+    [
+      ["h", "id", "", false],
+      ["f", "kind", "", false],
+    ],
+  );
+  assert.deepEqual(readRequest(table, state).keys, []);
+});
+
+test("back in query, a key filter with a key op becomes the key's condition again", () => {
+  const state = ensureQueryKeys(table, {
+    ...defaultReadState(),
+    mode: "query",
+    filters: [
+      { id: "s", attribute: "sk", op: "between", value: "1", value2: "8" },
+      { id: "h", attribute: "id", op: "eq", value: "a" },
+      { id: "c", attribute: "kind", op: "eq", value: "note" },
+    ],
+  });
+  assert.deepEqual(
+    state.keys.map((row) => [row.id, row.attribute, row.role, row.locked]),
+    [
+      ["h", "id", "hash", true],
+      ["s", "sk", "range", undefined],
+    ],
+  );
+  assert.deepEqual(state.filters.map((row) => row.id), ["c"]);
+  // `contains` is no key condition, so that filter stays a filter.
+  const kept = ensureQueryKeys(table, {
+    ...defaultReadState(),
+    mode: "query",
+    filters: [{ id: "x", attribute: "sk", op: "contains", value: "1" }],
+  });
+  assert.deepEqual(kept.filters.map((row) => row.id), ["x"]);
+  assert.deepEqual(kept.keys.map((row) => row.attribute), ["id"]);
 });
 
 test("scan omits local indexes; query keeps them", () => {
@@ -132,4 +182,24 @@ test("keyHighlightSpans marks keys, tuple parts, punctuation, and errors", () =>
   assert.deepEqual(marks("'open"), ["'open:error#0"]);
   assert.deepEqual(marks("a)"), ["a:hash#0", "):error"]);
   assert.deepEqual(marks(""), []);
+});
+
+test("filters that move to Key conditions are named once, and never sent", () => {
+  const state = ensureQueryKeys(table, {
+    ...defaultReadState(),
+    mode: "query",
+    keys: [],
+    filters: [
+      { id: "f1", attribute: "sk", op: "gt", value: "3" },
+      { id: "f2", attribute: "title", op: "eq", value: "x" },
+    ],
+  });
+  assert.deepEqual(state.promoted, ["sk"]);
+  assert.equal(promotedNote(state.promoted), "sk moved to Key conditions: a Query can't filter on its keys.");
+  assert.equal(promotedNote(["id", "sk"]), "id and sk moved to Key conditions: a Query can't filter on its keys.");
+  assert.equal(promotedNote([]), "");
+  assert.ok(!("promoted" in readRequest(table, state)));
+  // Nothing left to move, so the next pass names nothing.
+  assert.equal(ensureQueryKeys(table, state).promoted, undefined);
+  assert.equal(ensureQueryKeys(table, { ...defaultReadState(), mode: "scan" }).promoted, undefined);
 });
