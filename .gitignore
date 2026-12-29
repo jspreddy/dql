@@ -15,3 +15,11 @@ __pycache__/
 .cache/
 .dqlrs-cache/
 /.playwright-artifacts/
+# Shared skills from jspreddy/agent-skills, linked in by its install.sh --project.
+/.cursor/skills/filetype-report
+/.cursor/skills/gg
+/.cursor/skills/git-graph
+/.cursor/skills/html-explainer
+/.cursor/skills/just-verify
+/.cursor/skills/mermaid-diagrams
+/.cursor/skills/pr-viz
