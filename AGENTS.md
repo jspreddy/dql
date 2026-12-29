@@ -20,7 +20,7 @@ Each line says where to look, not what is there.
 
 ### Workflow
 
-- Shared skills (git-graph, gg, pr-viz, filetype-report, just-verify, html-explainer, mermaid-diagrams) live in the `jspreddy/agent-skills` repository. Install them with its `install.sh`, for every project or with `--project` for this one. `.agent-skills.json` holds this repository's settings for them: the `v-rust` base, vendored paths and PR areas.
+- Shared skills (git-graph, gg, pr-viz, filetype-report, just-verify, html-explainer, mermaid-diagrams) come from the `jspreddy/agent-skills` repository, pinned in `skills-lock.json`. After cloning, run `npx skills install` to put them in `.agents/skills/` (git ignores the copies); `npx skills update` moves to the latest. `.agent-skills.json` holds this repository's settings for them: the `v-rust` base, vendored paths and PR areas.
 - Skills for this repository only live in `.cursor/skills/`, with mirrors in `.claude/skills/`.
 
 ### Layout

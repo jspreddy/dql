@@ -15,7 +15,18 @@ __pycache__/
 .cache/
 .dqlrs-cache/
 /.playwright-artifacts/
-# Shared skills from jspreddy/agent-skills, linked in by its install.sh --project.
+
+# skills:start
+/.agents/skills/filetype-report
+/.agents/skills/gg
+/.agents/skills/git-graph
+/.agents/skills/html-explainer
+/.agents/skills/just-verify
+/.agents/skills/mermaid-diagrams
+/.agents/skills/pr-viz
+# skills:end
+
+# .claude/skills links to .cursor/skills, so the links `npx skills` makes for Claude Code land here.
 /.cursor/skills/filetype-report
 /.cursor/skills/gg
 /.cursor/skills/git-graph
