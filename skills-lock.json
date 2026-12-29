@@ -43,8 +43,8 @@
       "sourceType": "github"
     },
     "pr-viz": {
-      "commit": "1d3dfa746a9f62ef1a5b6718cad8d66e2a142f29",
-      "computedHash": "eaf861a14350de1ea6d92aac11b9f8e871193c200c78770d1f5c7be9fbd09531",
+      "commit": "7fe3ced891c1a421a39e547b928b3d0cbaaad362",
+      "computedHash": "7f8cdbcf280dcda63c38c13f6fa8da268d661a68a9e0bc27514cff2f3c53fe46",
       "skillPath": "skills/pr-viz/SKILL.md",
       "source": "jspreddy/agent-skills",
       "sourceType": "github"
