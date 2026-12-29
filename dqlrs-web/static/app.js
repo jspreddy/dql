@@ -29,6 +29,7 @@ import {
 } from "./statement-text.js";
 import { unifiedDiff } from "./file-patch.js";
 import { attachTableQuery } from "./table-query.js";
+import { attachAiPage, waitingLabels } from "./ai-page.js";
 import { createKeysEditor } from "./keys-editor.js";
 import { createRowsCache } from "./table-rows-cache.js";
 
@@ -794,6 +795,7 @@ window.addEventListener("resize", () => {
 
 document.querySelector("#mode-query").addEventListener("click", () => setMode("query"));
 document.querySelector("#mode-tables").addEventListener("click", () => setMode("tables"));
+document.querySelector("#mode-ai").addEventListener("click", () => setMode("ai"));
 document.querySelector("#new-file").addEventListener("click", createFile);
 const runButton = document.querySelector("#run");
 const stopButton = document.querySelector("#stop");
@@ -1869,6 +1871,8 @@ const mcpNewWarn = document.querySelector("#mcp-new-warn");
 const MCP_FILES = { cursor: ".cursor/mcp.json", claude: ".mcp.json" };
 // null when this server has only the token's hash and cannot show the config.
 let mcpConfig = null;
+// The AI page (Query | Tables | AI). Set once its markup is wired, below.
+let aiPage = null;
 let mcpClient = "cursor";
 
 function paintMcpToggle(enabled) {
@@ -1877,6 +1881,7 @@ function paintMcpToggle(enabled) {
   mcpToggle.textContent = enabled ? "MCP on" : "MCP off";
   mcpToggle.setAttribute("aria-label", enabled ? "MCP on. Open the MCP menu" : "MCP off. Open the MCP menu");
   mcpSwitch.checked = enabled;
+  aiPage?.paintEnabled(enabled);
 }
 
 function paintMcpConfig() {
@@ -1931,6 +1936,22 @@ mcpPop.addEventListener("toggle", (event) => {
   mcpPop.style.top = `${Math.round(chip.bottom + 6)}px`;
   mcpPop.style.left = `${Math.round(Math.max(8, chip.right - mcpPop.offsetWidth))}px`;
   void loadMcpInfo();
+});
+
+aiPage = attachAiPage({
+  api,
+  reportError,
+  renderGrantRequest,
+  highlightQuery: (text) => highlightedQuery(text, "grant-query"),
+  reads: () => state.mcpReads,
+  async setMcpEnabled(enabled) {
+    const reply = await api("/api/mcp", { method: "POST", body: { enabled } });
+    paintMcpToggle(Boolean(reply.enabled));
+    return Boolean(reply.enabled);
+  },
+  openMcpSetup() {
+    if (!mcpPop.matches(":popover-open")) mcpPop.showPopover();
+  },
 });
 
 mcpSwitch.addEventListener("change", async () => {
@@ -2191,12 +2212,15 @@ function setMode(mode) {
   if (schemaPop.open) schemaPop.close();
   state.mode = mode;
   const tables = mode === "tables";
-  document.querySelector("#query-view").classList.toggle("hidden", mode !== "query");
-  document.querySelector("#tables-view").classList.toggle("hidden", mode !== "tables");
-  document.querySelector("#mode-query").classList.toggle("active", mode === "query");
-  document.querySelector("#mode-tables").classList.toggle("active", mode === "tables");
-  document.querySelector("#mode-query").setAttribute("aria-selected", mode === "query");
-  document.querySelector("#mode-tables").setAttribute("aria-selected", mode === "tables");
+  for (const name of ["query", "tables", "ai"]) {
+    document.querySelector(`#${name}-view`).classList.toggle("hidden", mode !== name);
+    document.querySelector(`#mode-${name}`).classList.toggle("active", mode === name);
+    document.querySelector(`#mode-${name}`).setAttribute("aria-selected", mode === name);
+  }
+  // The AI page has no files or tables to list, so it takes the whole width.
+  sideEl.classList.toggle("hidden", mode === "ai");
+  if (mode === "ai") aiPage?.show();
+  else aiPage?.hide();
   document.querySelector("#tree").classList.toggle("hidden", tables);
   document.querySelector("#tables-nav").classList.toggle("hidden", !tables);
   document.querySelector("#new-file").classList.toggle("hidden", tables);
@@ -4063,6 +4087,7 @@ function handleEventFrame(frame) {
     }
   } else if (event === "presence") {
     renderPresence(payload.clients || []);
+    aiPage?.setClients(payload.clients || []);
   } else if (event === "file") {
     void onFileEvent(payload);
   } else if (event === "grants") {
@@ -4070,6 +4095,7 @@ function handleEventFrame(frame) {
     if (!document.querySelector("#grant-panel").hidden) {
       openGrantPanel().catch((error) => reportError(error));
     }
+    aiPage?.refresh().catch((error) => reportError(error));
   } else if (event === "grant-request") {
     onGrantRequest(payload);
   } else if (event === "mcp") {
@@ -4103,6 +4129,7 @@ function appendMcpRead(payload) {
     },
   });
   if (resultPane === "history") renderActivePane();
+  aiPage?.paintReads();
 }
 
 async function catchUpFiles() {
@@ -4389,11 +4416,7 @@ let grantPanelGrants = [];
 let grantPingRequests = [];
 
 function syncGrantPing(requests) {
-  const waiting = new Set();
-  for (const request of requests) {
-    if (!request || request.status === "done") continue;
-    waiting.add(request.label || "M");
-  }
+  const waiting = waitingLabels(requests);
   for (const icon of document.querySelectorAll(".presence-icon[data-kind='mcp']")) {
     const label = icon.dataset.label || icon.textContent || "M";
     const ping = waiting.has(label);
@@ -4407,6 +4430,7 @@ function onGrantRequest(payload) {
   const requests = Array.isArray(payload.requests) ? payload.requests : [];
   grantPingRequests = requests;
   syncGrantPing(requests);
+  aiPage?.setAccess({ requests });
   const panel = document.querySelector("#grant-panel");
   if (panel.hidden) return;
   renderGrantPanel({ requests, grants: grantPanelGrants });
@@ -4422,6 +4446,8 @@ async function openGrantPanel() {
 }
 
 function renderGrantPanel(payload) {
+  // The AI page lists the same requests and grants; its buttons come back here too.
+  aiPage?.setAccess(payload);
   const body = document.querySelector("#grant-panel-body");
   body.replaceChildren();
   const requests = Array.isArray(payload.requests) ? payload.requests : [];

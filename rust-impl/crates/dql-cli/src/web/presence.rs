@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -58,6 +58,9 @@ struct Client {
     /// drop from a stream that has already been replaced by a reconnect.
     pinned: bool,
     generation: u64,
+    /// When this client was first listed, and when it was last heard from, for the AI page.
+    connected_at: SystemTime,
+    last_seen: SystemTime,
 }
 
 struct State {
@@ -65,7 +68,12 @@ struct State {
     next_web: u32,
     next_mcp: u32,
     assigned: HashMap<String, (u32, &'static str)>,
+    /// The name an MCP agent gave in `initialize` (`clientInfo`), by session id.
+    agents: HashMap<String, String>,
 }
+
+/// Longest agent name kept. The name comes from the agent, so it is display text only.
+const AGENT_NAME_MAX: usize = 80;
 
 pub(crate) struct Book {
     state: Mutex<State>,
@@ -79,6 +87,7 @@ impl Book {
                 next_web: 1,
                 next_mcp: 1,
                 assigned: HashMap::new(),
+                agents: HashMap::new(),
             }),
         }
     }
@@ -94,6 +103,7 @@ impl Book {
             .find(|client| client.kind == kind && client.id == id)
         {
             client.seen = now;
+            client.last_seen = SystemTime::now();
             return false;
         }
         let (number, color) = assign(&mut state, id, kind);
@@ -105,6 +115,8 @@ impl Book {
             color,
             pinned: false,
             generation: 0,
+            connected_at: SystemTime::now(),
+            last_seen: SystemTime::now(),
         });
         true
     }
@@ -120,6 +132,7 @@ impl Book {
             .find(|client| client.kind == kind && client.id == id)
         {
             client.seen = now;
+            client.last_seen = SystemTime::now();
             client.pinned = true;
             client.generation = client.generation.saturating_add(1);
             return client.generation;
@@ -134,6 +147,8 @@ impl Book {
             color,
             pinned: true,
             generation,
+            connected_at: SystemTime::now(),
+            last_seen: SystemTime::now(),
         });
         generation
     }
@@ -151,6 +166,26 @@ impl Book {
         state.live.len() != before
     }
 
+    /// Remember the name an MCP agent gave for itself. Control characters are dropped and the
+    /// name is cut to `AGENT_NAME_MAX` characters; an empty name is not kept.
+    pub(crate) fn name_agent(&self, id: &str, name: &str) {
+        let clean: String = name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(AGENT_NAME_MAX)
+            .collect();
+        let clean = clean.trim();
+        if clean.is_empty() {
+            return;
+        }
+        self.lock().agents.insert(id.to_string(), clean.to_string());
+    }
+
+    /// The name an MCP agent gave for itself, if it gave one.
+    pub(crate) fn agent_name(&self, id: &str) -> Option<String> {
+        self.lock().agents.get(id).cloned()
+    }
+
     /// Drop timed-out MCP sessions. Returns whether the roster changed.
     pub(crate) fn sweep(&self) -> bool {
         let mut state = self.lock();
@@ -166,12 +201,18 @@ impl Book {
             .live
             .iter()
             .map(|client| {
-                json!({
+                let mut row = json!({
                     "id": client.id,
                     "kind": client.kind.as_str(),
                     "label": format!("{}{}", client.kind.letter(), client.number),
                     "color": client.color,
-                })
+                    "connected_at": unix_ms(client.connected_at),
+                    "last_seen": unix_ms(client.last_seen),
+                });
+                if let Some(agent) = state.agents.get(&client.id) {
+                    row["agent"] = json!(agent);
+                }
+                row
             })
             .collect();
         json!({ "clients": listed })
@@ -220,6 +261,12 @@ fn assign(state: &mut State, id: &str, kind: Kind) -> (u32, &'static str) {
     let color = color_for(number, kind);
     state.assigned.insert(key, (number, color));
     (number, color)
+}
+
+fn unix_ms(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
 }
 
 fn expire(clients: &mut Vec<Client>, now: Instant) {
@@ -274,6 +321,26 @@ mod tests {
             .collect();
         assert_eq!(kinds, ["mcp"]);
         assert_eq!(labels(&snapshot), ["M1"]);
+    }
+
+    #[test]
+    fn an_agent_keeps_its_cleaned_name_and_times() {
+        let book = Book::new();
+        book.touch("mcp-session-a", Kind::Mcp);
+        book.name_agent("mcp-session-a", "  Cursor\u{7} 1.2\n");
+        book.name_agent("mcp-session-b", &"x".repeat(200));
+        book.touch("mcp-session-b", Kind::Mcp);
+        book.touch("web-window-a", Kind::Web);
+        let snapshot = book.snapshot();
+        let clients = snapshot["clients"].as_array().unwrap();
+        assert_eq!(clients[0]["agent"], "Cursor 1.2");
+        assert_eq!(clients[1]["agent"].as_str().unwrap().len(), AGENT_NAME_MAX);
+        assert!(clients[2].get("agent").is_none());
+        for client in clients {
+            let since = client["connected_at"].as_u64().unwrap();
+            assert!(since > 0);
+            assert!(client["last_seen"].as_u64().unwrap() >= since);
+        }
     }
 
     #[test]

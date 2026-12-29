@@ -280,6 +280,14 @@ impl Store {
             .map(|request| request.agent.clone())
     }
 
+    /// The agent (session id) that opened request `id`.
+    pub fn agent(&self, id: &str) -> Option<String> {
+        self.lock()
+            .requests
+            .get(id)
+            .map(|request| request.agent.clone())
+    }
+
     /// Whether request `id` was opened by `agent`. Another client's request reads as unknown.
     pub fn opened_by(&self, id: &str, agent: &str) -> bool {
         self.lock()
