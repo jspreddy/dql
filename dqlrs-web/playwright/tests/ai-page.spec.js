@@ -43,12 +43,15 @@ test("the AI page shows the MCP server, agents, requests, grants and each agent'
   await page.locator("#mode-ai").click();
   await expect(page.locator("#mode-ai")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#ai-view")).toBeVisible();
-  await expect(page.locator("#side")).toBeHidden();
+  // Three panes: agents in the left nav, the timeline in the middle, settings on the right.
+  await expect(page.locator("#side-title")).toHaveText("Agents");
+  await expect(page.locator("#ai-nav")).toBeVisible();
+  await expect(page.locator("#tree")).toBeHidden();
+  await expect(page.locator("#ai-nav-note")).toContainText("No agents yet");
+  await expect(page.locator("#ai-chat-log")).toContainText("its timeline opens here");
   await expect(page.locator("#ai-mcp-state")).toHaveText("On");
   await expect(page.locator("#ai-mcp-switch")).toBeChecked();
   await expect(page.locator("#ai-mcp-url")).toContainText("/mcp");
-  await expect(page.locator("#ai-connections-body")).toContainText("No agents connected.");
-  await expect(page.locator("#ai-chat-list")).toContainText("No agent has asked for access yet.");
 
   const token = await mcpToken(page, app);
   const init = await mcpCall(page, token, null, {
@@ -63,10 +66,14 @@ test("the AI page shows the MCP server, agents, requests, grants and each agent'
   });
   expect(init.session).toBeTruthy();
 
-  // A named agent shows up under Connections.
-  const connections = page.getByTestId("ai-connections-table");
-  await expect(connections).toContainText("playwright-agent 1.0");
-  await expect(connections).toContainText("Connected");
+  // A connected agent is a chat in the left nav before it asks for anything.
+  const chatItem = page.getByTestId("ai-chat-item");
+  await expect(chatItem).toHaveCount(1);
+  await expect(chatItem).toContainText("playwright-agent 1.0");
+  await expect(chatItem).toContainText("Connected, no requests yet");
+  await expect(chatItem.locator(".ai-online.is-on")).toHaveCount(1);
+  await expect(page.locator("#ai-chat-head")).toContainText("playwright-agent 1.0");
+  await expect(page.locator("#ai-chat-head")).toContainText("M1 · connected");
 
   const query = `SCAN * FROM ${source}`;
   const answer = mcpCall(page, token, init.session, {
@@ -76,50 +83,46 @@ test("the AI page shows the MCP server, agents, requests, grants and each agent'
     params: { name: "request_access", arguments: { query } },
   });
 
-  // The request: a count on the tab, the agent marked, the request card, and the timeline.
+  // The request: a count on the tab, a mark on the chat, the card, and the decision at the foot.
   await expect(page.locator("#mode-ai-count")).toHaveText("1");
   await expect(page.locator("#mode-ai")).toHaveAttribute("aria-label", "AI, 1 access request");
-  await expect(connections).toContainText("Access requested");
-  await expect(page.locator("#ai-requests-body")).toContainText(query);
-  const chatItem = page.getByTestId("ai-chat-item");
-  await expect(chatItem).toHaveCount(1);
-  await expect(chatItem).toContainText("playwright-agent 1.0");
-  await expect(chatItem).toContainText("Waiting for you");
+  await expect(chatItem).toHaveAttribute("aria-label", "playwright-agent 1.0, waiting for you");
   const log = page.getByTestId("ai-chat-log");
   await expect(log.locator("[data-kind='request']")).toContainText("Asked for read access");
   await expect(log.locator("[data-kind='request']")).toContainText(query);
-  await page.screenshot({ path: playwrightArtifact(`ai-page-request-${testInfo.project.name}.png`), fullPage: true });
+  const decide = page.locator("#ai-chat-decide");
+  await expect(decide).toBeVisible();
+  await expect(decide).toContainText("Needs your decision");
+  await page.screenshot({ path: playwrightArtifact(`ai-page-request-${testInfo.project.name}.png`) });
 
-  // Run and grant from the AI page.
-  const requests = page.locator("#ai-requests-body");
-  await requests.getByRole("button", { name: "Run" }).click();
-  await expect(requests).toContainText("Recommend not granting");
+  // Run and grant from the chat.
+  await decide.getByRole("button", { name: "Run" }).click();
+  await expect(decide).toContainText("Recommend not granting");
   await expect(log.locator("[data-kind='ran']")).toContainText("You ran it: 1 row");
   await expect(log.locator("[data-kind='ran']")).toContainText("Recommend not granting");
-  await requests.getByRole("button", { name: "Grant" }).click();
+  await decide.getByRole("button", { name: "Grant" }).click();
   const granted = await answer;
   expect(JSON.parse(granted.body.result.content[0].text).status).toBe("granted");
-  await expect(requests).toContainText("No pending requests.");
+  await expect(decide).toBeHidden();
   await expect(page.locator("#mode-ai-count")).toBeHidden();
   await expect(log.locator("[data-kind='granted']")).toContainText("You granted it");
   await expect(log.locator("[data-kind='granted']")).toContainText("mcp_r1");
-  await expect(page.getByTestId("ai-grants-table")).toContainText("mcp_r1");
-  await expect(chatItem).not.toContainText("Waiting for you");
-  await page.locator("#ai-chats-title").locator("xpath=ancestor::section[1]").screenshot({
-    path: playwrightArtifact(`ai-page-timeline-${testInfo.project.name}.png`),
-  });
+  await expect(page.getByTestId("ai-grants-list")).toContainText("mcp_r1");
+  await expect(chatItem).not.toHaveAttribute("aria-label", /waiting/);
+  await page.screenshot({ path: playwrightArtifact(`ai-page-timeline-${testInfo.project.name}.png`) });
 
   // A revoke in a .dql run lands on the same agent's timeline.
   await page.locator("#mode-query").click();
-  await expect(page.locator("#side")).toBeVisible();
+  await expect(page.locator("#tree")).toBeVisible();
+  await expect(page.locator("#side-title")).toHaveText("Files");
   await replaceEditor(page, "REVOKE MCP READ ON TEMPTABLE mcp_r1;");
   await page.locator("#run").click();
   await expect(page.locator("[data-testid='result-note']", { hasText: "Revoked MCP read" })).toBeVisible();
   await page.locator("#mode-ai").click();
   await expect(log.locator("[data-kind='revoked']")).toContainText("Read access revoked");
-  await expect(page.locator("#ai-grants-body")).toContainText("No grants yet.");
+  await expect(page.locator("#ai-grants-body")).toContainText("No grants.");
   await expect(log.locator("[data-testid='ai-chat-event']")).toHaveCount(4);
-  await page.screenshot({ path: playwrightArtifact(`ai-page-${testInfo.project.name}.png`), fullPage: true });
+  await page.screenshot({ path: playwrightArtifact(`ai-page-${testInfo.project.name}.png`) });
 });
 
 test("the AI page's switch turns MCP off and on, and agent setup opens the MCP menu", async ({ page, app }) => {

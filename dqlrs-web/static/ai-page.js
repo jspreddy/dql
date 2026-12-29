@@ -18,6 +18,35 @@ export function relativeTime(ms, now = Date.now()) {
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
+/** The chat an agent's events go to: its name, or its session when it gave none. */
+export function chatKey(client) {
+  if (client && client.agent) return `agent:${client.agent}`;
+  return `session:${client?.id || ""}`;
+}
+
+/**
+ * The left pane's list: every chat, plus each connected agent that has no chat yet. Each item
+ * has the chat's events and the agents connected to it now. Newest activity first; a chat with
+ * a connected agent counts its connection as activity.
+ */
+export function agentItems(chats, clients) {
+  const items = new Map();
+  for (const chat of Array.isArray(chats) ? chats : []) {
+    items.set(chat.key, { ...chat, events: Array.isArray(chat.events) ? chat.events : [], online: [] });
+  }
+  for (const client of agentRows(clients)) {
+    const key = chatKey(client);
+    if (!items.has(key)) {
+      const name = client.agent || `Unnamed agent (${client.label || "M"})`;
+      items.set(key, { key, name, shared: false, last_at: 0, events: [], online: [] });
+    }
+    items.get(key).online.push(client);
+  }
+  const activity = (item) =>
+    Math.max(item.last_at || 0, ...item.online.map((client) => client.last_seen || client.connected_at || 0));
+  return [...items.values()].sort((a, b) => activity(b) - activity(a));
+}
+
 /** The MCP agents in a presence roster, oldest connection first. */
 export function agentRows(clients) {
   return (Array.isArray(clients) ? clients : [])
@@ -74,71 +103,52 @@ function el(tag, className, text) {
   return node;
 }
 
-function table(headers, rows, testid) {
-  const wrap = el("div", "ai-table-wrap");
-  const grid = el("table", "ai-table");
-  if (testid) grid.dataset.testid = testid;
-  const head = el("thead");
-  const headRow = el("tr");
-  for (const name of headers) headRow.append(el("th", "", name));
-  head.append(headRow);
-  const body = el("tbody");
-  for (const cells of rows) {
-    const row = el("tr");
-    for (const cell of cells) {
-      const td = el("td");
-      if (cell instanceof Node) td.append(cell);
-      else td.textContent = cell;
-      row.append(td);
-    }
-    body.append(row);
-  }
-  grid.append(head, body);
-  wrap.append(grid);
-  return wrap;
-}
 
 /**
- * Wire the AI page. `deps`:
+ * Wire the AI page: agents in the left nav, the selected agent's timeline in the middle, and the
+ * MCP server, grants and reads on the right. `deps`:
  * - `api(path, options)`: the app's fetch helper.
  * - `reportError(error)`.
  * - `renderGrantRequest(request)`: the grant panel's request block (Run, Grant, Deny).
+ * - `highlightQuery(text)`: a highlighted DQL block, as the grant panel shows it.
  * - `setMcpEnabled(enabled)`: turn MCP on or off; resolves to the new state.
  * - `openMcpSetup()`: open the MCP menu, which holds the config and the token.
  * - `reads()`: the agent reads seen in this window.
- * - `highlightQuery(text)`: a highlighted DQL block, as the grant panel shows it.
  */
 export function attachAiPage(deps) {
   const view = document.querySelector("#ai-view");
+  const nav = document.querySelector("#ai-nav-list");
+  const navNote = document.querySelector("#ai-nav-note");
+  const head = document.querySelector("#ai-chat-head");
+  const log = document.querySelector("#ai-chat-log");
+  const decide = document.querySelector("#ai-chat-decide");
   const switchInput = document.querySelector("#ai-mcp-switch");
   const stateText = document.querySelector("#ai-mcp-state");
   const url = document.querySelector("#ai-mcp-url");
   const exposure = document.querySelector("#ai-mcp-exposure");
   const exposureList = document.querySelector("#ai-mcp-exposure-list");
   const exposureHint = document.querySelector("#ai-mcp-exposure-hint");
-  const connections = document.querySelector("#ai-connections-body");
-  const connectionsCount = document.querySelector("#ai-connections-count");
-  const requestsBody = document.querySelector("#ai-requests-body");
-  const requestsCount = document.querySelector("#ai-requests-count");
   const grantsBody = document.querySelector("#ai-grants-body");
   const grantsCount = document.querySelector("#ai-grants-count");
   const readsBody = document.querySelector("#ai-reads-body");
   const readsCount = document.querySelector("#ai-reads-count");
+  const stored = document.querySelector("#ai-chats-stored");
   const tabCount = document.querySelector("#mode-ai-count");
-  const chatList = document.querySelector("#ai-chat-list");
-  const chatDetail = document.querySelector("#ai-chat-detail");
-  const chatsCount = document.querySelector("#ai-chats-count");
-  const chatsStored = document.querySelector("#ai-chats-stored");
   const tab = document.querySelector("#mode-ai");
 
   let clients = [];
   const access = { requests: [], grants: [] };
-  let timer = 0;
   let chats = [];
-  let stored = "memory";
-  let selectedChat = "";
+  let selected = "";
+  let timer = 0;
 
   const visible = () => !view.classList.contains("hidden");
+
+  function pendingRequests() {
+    return (Array.isArray(access.requests) ? access.requests : []).filter(
+      (request) => request && request.status !== "done",
+    );
+  }
 
   function paintEnabled(enabled) {
     switchInput.checked = enabled;
@@ -150,154 +160,104 @@ export function attachAiPage(deps) {
     paintEnabled(Boolean(info.enabled));
     url.textContent = info.url || "";
     const items = Array.isArray(info.exposure) ? info.exposure : [];
-    exposureList.replaceChildren(...items.map((item) => {
-      const row = el("li", "", item.detail);
-      row.dataset.kind = item.kind;
-      return row;
-    }));
+    exposureList.replaceChildren(
+      ...items.map((item) => {
+        const row = el("li", "", item.detail);
+        row.dataset.kind = item.kind;
+        return row;
+      }),
+    );
     exposureHint.textContent = info.exposure_hint || "";
     exposure.hidden = items.length === 0;
   }
 
-  function paintConnections() {
-    const agents = agentRows(clients);
-    const waiting = waitingLabels(access.requests);
-    const web = clients.filter((client) => client && client.kind !== "mcp").length;
-    connectionsCount.textContent = String(agents.length);
-    connections.replaceChildren();
-    if (!agents.length) {
-      connections.append(el("p", "ai-empty", "No agents connected."));
-    } else {
-      const now = Date.now();
-      const rows = agents.map((agent) => {
-        const badge = el("span", "ai-agent", agent.label || "M");
-        badge.style.background = agent.color || "var(--muted-2)";
-        const status = waiting.has(agent.label || "M")
-          ? el("span", "ai-pill is-waiting", "Access requested")
-          : el("span", "ai-pill", "Connected");
-        return [
-          badge,
-          agent.agent || "Unnamed agent",
-          relativeTime(agent.connected_at, now),
-          relativeTime(agent.last_seen, now),
-          status,
-        ];
-      });
-      connections.append(table(["Agent", "Client", "Connected", "Last active", "Status"], rows, "ai-connections-table"));
-    }
-    const note = el(
-      "p",
-      "ai-meta",
-      `${web} ${web === 1 ? "web window" : "web windows"} open. An agent drops off this list after a minute without a request.`,
-    );
-    connections.append(note);
-  }
-
-  function paintRequests() {
-    const requests = Array.isArray(access.requests) ? access.requests : [];
-    const pending = requests.filter((request) => request && request.status !== "done");
-    requestsCount.textContent = String(pending.length);
-    requestsBody.replaceChildren();
-    if (!requests.length) {
-      requestsBody.append(el("p", "ai-empty", "No pending requests."));
-      return;
-    }
-    for (const request of requests) requestsBody.append(deps.renderGrantRequest(request));
-  }
-
-  function paintGrants() {
-    const grants = Array.isArray(access.grants) ? access.grants : [];
-    grantsCount.textContent = String(grants.length);
-    grantsBody.replaceChildren();
-    if (!grants.length) {
-      grantsBody.append(el("p", "ai-empty", "No grants yet. Grant a request, or run GRANT MCP READ ON TEMPTABLE name."));
-      return;
-    }
-    const rows = grants.map((grant) => {
-      const name = el("code", "ai-code", grant.table || "");
-      return [name, grant.access || "MCP read", grant.granted || ""];
-    });
-    grantsBody.append(table(["Temp table", "Access", "Granted"], rows, "ai-grants-table"));
-    grantsBody.append(el("p", "ai-meta", "Revoke with REVOKE MCP READ ON TEMPTABLE name in a .dql file."));
-  }
-
-  function paintReads() {
-    const reads = deps.reads();
-    readsCount.textContent = String(reads.length);
-    readsBody.replaceChildren();
-    if (!reads.length) {
-      readsBody.append(el("p", "ai-empty", "No agent reads since this window opened."));
-      return;
-    }
-    const rows = reads
-      .slice()
-      .reverse()
-      .map((read) => [read.result?.message || read.query || ""]);
-    readsBody.append(table(["Read"], rows, "ai-reads-table"));
-  }
-
-  // A request still waiting for the person, by request id.
-  function pendingIds() {
-    return new Set(
-      (Array.isArray(access.requests) ? access.requests : [])
-        .filter((request) => request && request.status !== "done")
-        .map((request) => request.id),
-    );
-  }
-
-  function paintChats() {
-    chatsCount.textContent = String(chats.length);
-    chatsStored.textContent =
-      stored === "disk"
-        ? "Stored encrypted in this workspace's cache."
-        : "Kept in memory for this run: the cache is locked or off.";
-    if (!chats.some((chat) => chat.key === selectedChat)) selectedChat = chats[0]?.key || "";
-    chatList.replaceChildren();
-    if (!chats.length) {
-      chatList.append(el("p", "ai-empty", "No agent has asked for access yet."));
-      chatDetail.replaceChildren(el("p", "ai-empty", "Requests, decisions, grants and revokes show up here."));
-      return;
-    }
-    const waiting = pendingIds();
+  function paintAgents() {
+    const items = agentItems(chats, clients);
+    const waiting = new Set(pendingRequests().map((request) => request.id));
+    if (!items.some((item) => item.key === selected)) selected = items[0]?.key || "";
     const now = Date.now();
-    for (const chat of chats) {
-      const events = Array.isArray(chat.events) ? chat.events : [];
-      const last = events[events.length - 1];
-      const item = el("button", "ai-chat-item");
-      item.type = "button";
-      item.role = "option";
-      item.dataset.key = chat.key;
-      item.dataset.testid = "ai-chat-item";
-      item.setAttribute("aria-selected", chat.key === selectedChat ? "true" : "false");
-      const top = el("span", "ai-chat-item-top");
-      top.append(el("span", "ai-chat-name", chat.name || "Agent"), el("span", "ai-chat-when", relativeTime(chat.last_at, now)));
-      const preview = el("span", "ai-chat-preview", last ? describeEvent(last).title : "");
-      item.append(top, preview);
-      if (events.some((event) => event.kind === "request" && waiting.has(event.request))) {
-        item.append(el("span", "ai-pill is-waiting", "Waiting for you"));
+    nav.replaceChildren();
+    for (const item of items) {
+      const last = item.events[item.events.length - 1];
+      const button = el("button", "ai-nav-item");
+      button.type = "button";
+      button.role = "option";
+      button.dataset.key = item.key;
+      button.dataset.testid = "ai-chat-item";
+      button.setAttribute("aria-selected", item.key === selected ? "true" : "false");
+      const avatar = el("span", "ai-agent", item.shared ? "#" : item.online[0]?.label || lastLabel(item) || "M");
+      avatar.style.background = item.shared ? "var(--muted-2)" : item.online[0]?.color || "var(--muted-2)";
+      const dot = el("span", `ai-online${item.online.length ? " is-on" : ""}`);
+      dot.title = item.online.length ? "Connected" : "Not connected";
+      avatar.append(dot);
+      const text = el("span", "ai-nav-text");
+      const top = el("span", "ai-nav-top");
+      const when = item.last_at || item.online[0]?.connected_at || 0;
+      top.append(el("span", "ai-nav-name", item.name || "Agent"), el("span", "ai-nav-when", relativeTime(when, now)));
+      const preview = last
+        ? describeEvent(last).title
+        : item.online.length
+          ? "Connected, no requests yet"
+          : "";
+      text.append(top, el("span", "ai-nav-preview", preview));
+      button.append(avatar, text);
+      if (item.events.some((event) => event.kind === "request" && waiting.has(event.request))) {
+        button.append(el("span", "mode-count ai-nav-count", "!"));
+        button.setAttribute("aria-label", `${item.name}, waiting for you`);
       }
-      item.addEventListener("click", () => {
-        selectedChat = chat.key;
-        paintChats();
+      button.addEventListener("click", () => {
+        selected = item.key;
+        paintAgents();
       });
-      chatList.append(item);
+      nav.append(button);
     }
-    paintChatDetail(chats.find((chat) => chat.key === selectedChat), waiting, now);
+    const online = agentRows(clients).length;
+    navNote.textContent = items.length
+      ? `${online} connected. An agent drops off after a minute without a request.`
+      : "No agents yet. Connect one with Agent setup on the right.";
+    paintChat(items.find((item) => item.key === selected), waiting, now);
   }
 
-  function paintChatDetail(chat, waiting, now) {
-    chatDetail.replaceChildren();
-    if (!chat) return;
-    const head = el("div", "ai-chat-head");
-    const labels = [...new Set((chat.events || []).map((event) => event.label).filter(Boolean))];
-    head.append(
-      el("span", "ai-chat-title", chat.name || "Agent"),
-      el("span", "ai-meta", chat.shared ? "Grants made by running .dql files, readable by every agent." : labels.length ? `Seen as ${labels.join(", ")}` : ""),
-    );
-    const log = el("div", "ai-chat-log");
-    log.dataset.testid = "ai-chat-log";
-    for (const event of chat.events || []) log.append(eventCard(event, waiting, now));
-    chatDetail.append(head, log);
+  function lastLabel(item) {
+    for (let i = item.events.length - 1; i >= 0; i -= 1) if (item.events[i].label) return item.events[i].label;
+    return "";
+  }
+
+  function paintChat(item, waiting, now) {
+    head.replaceChildren();
+    log.replaceChildren();
+    decide.replaceChildren();
+    decide.hidden = true;
+    if (!item) {
+      head.append(el("span", "ai-chat-title", "Agents"));
+      log.append(el("p", "ai-empty", "When an agent connects or asks for access, its timeline opens here."));
+      return;
+    }
+    const title = el("span", "ai-chat-titles");
+    title.append(el("span", "ai-chat-title", item.name || "Agent"));
+    let detail = "";
+    if (item.shared) detail = "Grants made by running .dql files, readable by every agent";
+    else if (item.online.length) {
+      const client = item.online[0];
+      detail = `${client.label} · connected ${relativeTime(client.connected_at, now)} · last active ${relativeTime(client.last_seen, now)}`;
+    } else {
+      const label = lastLabel(item);
+      detail = label ? `Not connected · last seen as ${label}` : "Not connected";
+    }
+    title.append(el("span", "ai-meta ai-chat-detail-line", detail));
+    head.append(title);
+    if (!item.events.length) {
+      log.append(el("p", "ai-empty", "No requests from this agent yet."));
+    }
+    for (const event of item.events) log.append(eventCard(event, waiting, now));
+    // Requests still waiting go at the foot, where a reply would be typed in a chat.
+    const ids = new Set(item.events.filter((event) => event.kind === "request").map((event) => event.request));
+    const mine = pendingRequests().filter((request) => ids.has(request.id));
+    if (mine.length) {
+      decide.hidden = false;
+      decide.append(el("p", "ai-label", mine.length === 1 ? "Needs your decision" : `${mine.length} need your decision`));
+      for (const request of mine) decide.append(deps.renderGrantRequest(request));
+    }
     log.scrollTop = log.scrollHeight;
   }
 
@@ -314,7 +274,7 @@ export function attachAiPage(deps) {
     card.append(meta, el("p", "ai-msg-title", told.title));
     if (event.kind === "request" && event.query) {
       card.append(deps.highlightQuery(event.query));
-      if (waiting.has(event.request)) card.append(el("span", "ai-pill is-waiting", "Waiting for you: see Grant requests"));
+      if (waiting.has(event.request)) card.append(el("span", "ai-pill is-waiting", "Waiting for you"));
     }
     if (event.kind === "ran" && event.line) {
       const clear = String(event.line).startsWith("No sensitive");
@@ -330,20 +290,52 @@ export function attachAiPage(deps) {
     return row;
   }
 
-  async function loadChats() {
-    const payload = await deps.api("/api/agent-chats");
-    chats = Array.isArray(payload.chats) ? payload.chats : [];
-    stored = payload.stored || "memory";
-    paintChats();
+  function paintGrants() {
+    const grants = Array.isArray(access.grants) ? access.grants : [];
+    grantsCount.textContent = String(grants.length);
+    grantsBody.replaceChildren();
+    if (!grants.length) {
+      grantsBody.append(el("p", "ai-empty", "No grants. Grant a request, or run GRANT MCP READ ON TEMPTABLE name."));
+      return;
+    }
+    const list = el("ul", "ai-list");
+    list.dataset.testid = "ai-grants-list";
+    for (const grant of grants) {
+      const row = el("li");
+      row.append(el("code", "ai-code", grant.table || ""), el("span", "ai-meta", `${grant.access || "MCP read"} · ${grant.granted || ""}`));
+      list.append(row);
+    }
+    grantsBody.append(list, el("p", "ai-meta", "Revoke with REVOKE MCP READ ON TEMPTABLE name."));
+  }
+
+  function paintReads() {
+    const reads = deps.reads();
+    readsCount.textContent = String(reads.length);
+    readsBody.replaceChildren();
+    if (!reads.length) {
+      readsBody.append(el("p", "ai-empty", "No agent reads since this window opened."));
+      return;
+    }
+    const list = el("ul", "ai-list");
+    for (const read of reads.slice().reverse()) list.append(el("li", "", read.result?.message || read.query || ""));
+    readsBody.append(list);
   }
 
   function paintTabCount() {
-    const pending = (Array.isArray(access.requests) ? access.requests : []).filter(
-      (request) => request && request.status !== "done",
-    ).length;
+    const pending = pendingRequests().length;
     tabCount.textContent = pending ? String(pending) : "";
     tabCount.hidden = pending === 0;
     tab.setAttribute("aria-label", pending ? `AI, ${pending} access ${pending === 1 ? "request" : "requests"}` : "AI");
+  }
+
+  async function loadChats() {
+    const payload = await deps.api("/api/agent-chats");
+    chats = Array.isArray(payload.chats) ? payload.chats : [];
+    stored.textContent =
+      payload.stored === "disk"
+        ? "Each agent's timeline is stored encrypted in this workspace's cache, per connection, keeping its newest 500 events."
+        : "Kept in memory for this run: the cache is locked or off. It is saved once the cache unlocks.";
+    paintAgents();
   }
 
   async function refresh() {
@@ -353,27 +345,26 @@ export function attachAiPage(deps) {
       deps.api("/api/presence"),
     ]);
     paintStatus(info);
-    setAccess(payload);
-    setClients(roster.clients || []);
+    clients = Array.isArray(roster.clients) ? roster.clients : [];
+    setAccess(payload, { reload: false });
     paintReads();
     await loadChats();
   }
 
   function setClients(next) {
     clients = Array.isArray(next) ? next : [];
-    if (visible()) paintConnections();
+    if (visible()) paintAgents();
   }
 
-  function setAccess(payload) {
+  function setAccess(payload, { reload = true } = {}) {
     if (Array.isArray(payload.requests)) access.requests = payload.requests;
     if (Array.isArray(payload.grants)) access.grants = payload.grants;
     paintTabCount();
     if (!visible()) return;
-    paintRequests();
     paintGrants();
-    paintConnections();
+    paintAgents();
     // Each request, run, grant or deny adds to a timeline.
-    loadChats().catch((error) => deps.reportError(error));
+    if (reload) loadChats().catch((error) => deps.reportError(error));
   }
 
   function show() {

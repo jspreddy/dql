@@ -195,6 +195,10 @@
         </div>
         <div id="table-list" class="table-list"></div>
       </div>
+      <div id="ai-nav" class="ai-nav hidden">
+        <div id="ai-nav-list" class="ai-nav-list" role="listbox" aria-label="Agents"></div>
+        <p id="ai-nav-note" class="ai-nav-note"></p>
+      </div>
       <div id="side-resize" class="side-resize" role="separator" aria-orientation="vertical" aria-label="Resize navigation" tabindex="0">
         <span class="side-grip" aria-hidden="true"></span>
       </div>
@@ -391,67 +395,52 @@
         <div id="rows-body" class="result-body browser-rows"></div>
       </section>
       <section id="ai-view" class="view hidden" aria-label="AI">
-        <div class="ai-page">
-          <section class="ai-card" aria-labelledby="ai-status-title">
-            <div class="ai-card-head">
-              <h2 id="ai-status-title">MCP server</h2>
-              <span id="ai-mcp-state" class="ai-state" data-state="off">Off</span>
-            </div>
-            <label class="mcp-switch ai-switch">
-              <span class="mcp-switch-text">Serve MCP</span>
-              <input type="checkbox" id="ai-mcp-switch" role="switch" />
-              <span class="mcp-switch-track" aria-hidden="true"></span>
-            </label>
-            <p class="ai-meta">Lets Cursor, Claude, and other MCP agents search tables and queries, lint and edit .dql files, and read only the temp tables you grant. They cannot run a query.</p>
-            <div id="ai-mcp-exposure" class="mcp-pop-exposure" role="note" hidden>
-              <ul id="ai-mcp-exposure-list"></ul>
-              <p id="ai-mcp-exposure-hint"></p>
-            </div>
-            <p class="ai-line"><span class="ai-label">Address</span> <code id="ai-mcp-url" class="ai-code"></code></p>
-            <div class="ai-actions">
-              <button type="button" id="ai-mcp-setup" class="btn">Agent setup</button>
-              <span class="ai-meta">The config and its token are in the MCP menu.</span>
-            </div>
+        <div class="ai-layout">
+          <section class="ai-chat" aria-label="Agent timeline">
+            <div id="ai-chat-head" class="pane-head ai-chat-head"></div>
+            <div id="ai-chat-log" class="ai-chat-log" data-testid="ai-chat-log"></div>
+            <div id="ai-chat-decide" class="ai-chat-decide" aria-label="Needs your decision" hidden></div>
           </section>
-          <section class="ai-card" aria-labelledby="ai-connections-title">
-            <div class="ai-card-head">
-              <h2 id="ai-connections-title">Connections</h2>
-              <span id="ai-connections-count" class="ai-count">0</span>
-            </div>
-            <div id="ai-connections-body"></div>
-          </section>
-          <section class="ai-card ai-card-wide" aria-labelledby="ai-chats-title">
-            <div class="ai-card-head">
-              <h2 id="ai-chats-title">Agent timelines</h2>
-              <span id="ai-chats-count" class="ai-count">0</span>
-              <span id="ai-chats-stored" class="ai-meta ai-chats-stored"></span>
-            </div>
-            <div class="ai-chats">
-              <div id="ai-chat-list" class="ai-chat-list" role="listbox" aria-label="Agents"></div>
-              <div id="ai-chat-detail" class="ai-chat-detail" aria-live="polite"></div>
-            </div>
-          </section>
-          <section class="ai-card ai-card-wide" aria-labelledby="ai-requests-title">
-            <div class="ai-card-head">
-              <h2 id="ai-requests-title">Grant requests</h2>
-              <span id="ai-requests-count" class="ai-count">0</span>
-            </div>
-            <div id="ai-requests-body" class="ai-requests"></div>
-          </section>
-          <section class="ai-card" aria-labelledby="ai-grants-title">
-            <div class="ai-card-head">
-              <h2 id="ai-grants-title">Grants</h2>
-              <span id="ai-grants-count" class="ai-count">0</span>
-            </div>
-            <div id="ai-grants-body"></div>
-          </section>
-          <section class="ai-card" aria-labelledby="ai-reads-title">
-            <div class="ai-card-head">
-              <h2 id="ai-reads-title">Agent reads</h2>
-              <span id="ai-reads-count" class="ai-count">0</span>
-            </div>
-            <div id="ai-reads-body"></div>
-          </section>
+          <aside class="ai-settings" aria-label="AI settings">
+            <section class="ai-set" aria-labelledby="ai-status-title">
+              <div class="ai-set-head">
+                <h2 id="ai-status-title">MCP server</h2>
+                <span id="ai-mcp-state" class="ai-state" data-state="off">Off</span>
+              </div>
+              <label class="mcp-switch ai-switch">
+                <span class="mcp-switch-text">Serve MCP</span>
+                <input type="checkbox" id="ai-mcp-switch" role="switch" />
+                <span class="mcp-switch-track" aria-hidden="true"></span>
+              </label>
+              <p class="ai-meta">Agents can search tables and queries, lint and edit .dql files, and read only the temp tables you grant. They cannot run a query.</p>
+              <div id="ai-mcp-exposure" class="mcp-pop-exposure" role="note" hidden>
+                <ul id="ai-mcp-exposure-list"></ul>
+                <p id="ai-mcp-exposure-hint"></p>
+              </div>
+              <p class="ai-line"><span class="ai-label">Address</span><code id="ai-mcp-url" class="ai-code"></code></p>
+              <button type="button" id="ai-mcp-setup" class="btn ai-setup">Agent setup</button>
+            </section>
+            <section class="ai-set" aria-labelledby="ai-grants-title">
+              <div class="ai-set-head">
+                <h2 id="ai-grants-title">Grants</h2>
+                <span id="ai-grants-count" class="ai-count">0</span>
+              </div>
+              <div id="ai-grants-body"></div>
+            </section>
+            <section class="ai-set" aria-labelledby="ai-reads-title">
+              <div class="ai-set-head">
+                <h2 id="ai-reads-title">Agent reads</h2>
+                <span id="ai-reads-count" class="ai-count">0</span>
+              </div>
+              <div id="ai-reads-body"></div>
+            </section>
+            <section class="ai-set" aria-labelledby="ai-store-title">
+              <div class="ai-set-head">
+                <h2 id="ai-store-title">Timelines</h2>
+              </div>
+              <p id="ai-chats-stored" class="ai-meta"></p>
+            </section>
+          </aside>
         </div>
       </section>
     </main>

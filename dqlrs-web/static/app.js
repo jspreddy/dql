@@ -2217,18 +2217,20 @@ function setMode(mode) {
     document.querySelector(`#mode-${name}`).classList.toggle("active", mode === name);
     document.querySelector(`#mode-${name}`).setAttribute("aria-selected", mode === name);
   }
-  // The AI page has no files or tables to list, so it takes the whole width.
-  sideEl.classList.toggle("hidden", mode === "ai");
-  if (mode === "ai") aiPage?.show();
+  // On AI, the left nav lists agents: each one is a chat.
+  const ai = mode === "ai";
+  const files = !tables && !ai;
+  if (ai) aiPage?.show();
   else aiPage?.hide();
-  document.querySelector("#tree").classList.toggle("hidden", tables);
+  document.querySelector("#tree").classList.toggle("hidden", !files);
   document.querySelector("#tables-nav").classList.toggle("hidden", !tables);
-  document.querySelector("#new-file").classList.toggle("hidden", tables);
-  document.querySelector("#tree-fold").classList.toggle("hidden", tables);
-  document.querySelector("#file-filters").classList.toggle("hidden", tables);
+  document.querySelector("#ai-nav").classList.toggle("hidden", !ai);
+  document.querySelector("#new-file").classList.toggle("hidden", !files);
+  document.querySelector("#tree-fold").classList.toggle("hidden", !files);
+  document.querySelector("#file-filters").classList.toggle("hidden", !files);
   document.querySelector("#refresh-tables").classList.toggle("hidden", !tables);
   if (!tables) document.querySelector("#table-cache").classList.add("hidden");
-  document.querySelector("#side-title").textContent = tables ? "Tables" : "Files";
+  document.querySelector("#side-title").textContent = tables ? "Tables" : ai ? "Agents" : "Files";
   const data = !tables && dataFile(state.path);
   const doc = !tables && docFile(state.path);
   document.querySelector("#query-view").classList.toggle("is-data", data);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentRows, describeEvent, eventTime, relativeTime, waitingLabels } from "../static/ai-page.js";
+import { agentItems, agentRows, chatKey, describeEvent, eventTime, relativeTime, waitingLabels } from "../static/ai-page.js";
 
 describe("relativeTime", () => {
   const now = Date.UTC(2026, 11, 29, 12, 0, 0);
@@ -58,5 +58,25 @@ describe("eventTime", () => {
     expect(today).not.toMatch(/Dec/);
     expect(earlier).toMatch(/Dec/);
     expect(eventTime(0, now)).toBe("");
+  });
+});
+
+describe("agentItems", () => {
+  it("adds connected agents without a chat, joins them to their chat, newest activity first", () => {
+    const chats = [
+      { key: "agent:cursor 1", name: "cursor 1", last_at: 100, events: [{ kind: "request" }] },
+      { key: "grants", name: "Grants from .dql runs", shared: true, last_at: 50, events: [] },
+    ];
+    const clients = [
+      { kind: "mcp", id: "a", label: "M1", agent: "cursor 1", connected_at: 10, last_seen: 120 },
+      { kind: "mcp", id: "b", label: "M2", connected_at: 200, last_seen: 300 },
+      { kind: "web", id: "w", label: "W1" },
+    ];
+    const items = agentItems(chats, clients);
+    expect(items.map((item) => item.key)).toEqual(["session:b", "agent:cursor 1", "grants"]);
+    expect(items[0].name).toBe("Unnamed agent (M2)");
+    expect(items[1].online.map((client) => client.label)).toEqual(["M1"]);
+    expect(items[2].online).toEqual([]);
+    expect(chatKey({ id: "x" })).toBe("session:x");
   });
 });
