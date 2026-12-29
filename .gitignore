@@ -24,13 +24,11 @@ __pycache__/
 /.agents/skills/just-verify
 /.agents/skills/mermaid-diagrams
 /.agents/skills/pr-viz
+/.claude/skills/filetype-report
+/.claude/skills/gg
+/.claude/skills/git-graph
+/.claude/skills/html-explainer
+/.claude/skills/just-verify
+/.claude/skills/mermaid-diagrams
+/.claude/skills/pr-viz
 # skills:end
-
-# .claude/skills links to .cursor/skills, so the links `npx skills` makes for Claude Code land here.
-/.cursor/skills/filetype-report
-/.cursor/skills/gg
-/.cursor/skills/git-graph
-/.cursor/skills/html-explainer
-/.cursor/skills/just-verify
-/.cursor/skills/mermaid-diagrams
-/.cursor/skills/pr-viz
