@@ -263,6 +263,9 @@ export function attachAiPage(deps) {
   const access = { requests: [], grants: [] };
   // Saved Run results by id, from the decision events: the object, "loading", or null if gone.
   const savedResults = new Map();
+  // The rows and check each request showed while it waited, by id and query, so a card keeps
+  // them through a decision instead of blanking until the saved result loads.
+  const shownRuns = new Map();
   // Chat result buttons opened, by saved result id.
   const openResults = new Set();
   let chats = [];
@@ -679,6 +682,8 @@ export function attachAiPage(deps) {
       if (saved === undefined) loadSavedResult(decision.result);
       else if (saved && saved !== "loading") kept = saved;
     }
+    // Until the saved copy arrives, show what the request showed while it waited.
+    if (!kept) kept = shownRuns.get(`${entry.request}|${entry.query}`) || null;
     const parts = [];
     const block = resultRows(kept, status.key);
     if (block) parts.push(block);
@@ -701,7 +706,7 @@ export function attachAiPage(deps) {
     const count = block.querySelector("[data-testid='grant-row-count']");
     if (count && statusKey === "denied") {
       const total = Number(kept.total) || rows.length;
-      count.textContent = `${total} ${total === 1 ? "row" : "rows"}, not shared with the agent`;
+      count.textContent = `Result Count: ${total} · not shared with the agent`;
     }
     return block;
   }
@@ -860,7 +865,18 @@ export function attachAiPage(deps) {
   }
 
   function setAccess(payload, { reload = true } = {}) {
-    if (Array.isArray(payload.requests)) access.requests = payload.requests;
+    if (Array.isArray(payload.requests)) {
+      access.requests = payload.requests;
+      for (const request of access.requests) {
+        if (request && Array.isArray(request.rows) && request.rows.length) {
+          shownRuns.set(`${request.id}|${request.query}`, {
+            rows: request.rows,
+            total: request.total,
+            classification: request.classification,
+          });
+        }
+      }
+    }
     if (Array.isArray(payload.grants)) access.grants = payload.grants;
     paintTabCount();
     if (!visible()) return;

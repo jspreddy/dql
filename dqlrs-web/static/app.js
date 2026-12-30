@@ -4560,8 +4560,8 @@ function renderGrantRows(rows, total) {
   more.dataset.testid = "grant-row-count";
   more.textContent =
     typeof total === "number" && total > rows.length
-      ? `Showing ${rows.length} of ${total} rows`
-      : `All ${rows.length} ${rows.length === 1 ? "row" : "rows"} the grant covers`;
+      ? `Result Count: ${total} (showing ${rows.length})`
+      : `Result Count: ${rows.length}`;
   wrap.append(more);
   return wrap;
 }

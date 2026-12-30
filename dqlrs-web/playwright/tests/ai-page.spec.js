@@ -206,7 +206,7 @@ test("the AI page over a session: two agents, several requests, grants, a deny a
   await expect(decide).toBeHidden();
   await log.locator("[data-kind='ran']").last().getByTestId("ai-result-toggle").click();
   await expect(log.locator("[data-kind='ran']").last().getByTestId("grant-row-count")).toHaveText(
-    "2 rows, not shared with the agent",
+    "Result Count: 2 · not shared with the agent",
   );
   await shot("3-denied");
 
@@ -357,9 +357,22 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   await expect(card("r1")).toContainText("No sensitive");
   await expect(card("r1").locator(".grant-request")).toContainText("shipped");
   await shot("2-ran");
+  // Watch every frame from the click on: the rows must never leave the card.
+  await page.evaluate(() => {
+    window.__rowsGone = 0;
+    const check = () => {
+      const card = document.querySelector("[data-testid='ai-tl-card'][data-request='r1']");
+      if (!card || !card.textContent.includes("shipped")) window.__rowsGone += 1;
+      if (!window.__rowsStop) requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  });
   await card("r1").getByRole("button", { name: "Grant" }).click();
   expect(await kit.status(r1)).toBe("granted");
   await expect(card("r1")).toHaveAttribute("data-status", "granted");
+  await expect(card("r1").locator(".ai-tl-step")).toHaveCount(2);
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => { window.__rowsStop = true; return window.__rowsGone; })).toBe(0);
   // The result stays in the card after the decision, with a short trail of what happened.
   await expect(card("r1").getByTestId("ai-tl-result")).toContainText("shipped");
   await expect(card("r1")).toContainText("No sensitive");
@@ -382,7 +395,7 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   expect(await kit.status(r2)).toBe("denied");
   await expect(card("r2")).toHaveAttribute("data-status", "denied");
   await expect(card("r2").getByTestId("ai-tl-result")).toContainText("ada@example.com");
-  await expect(card("r2").getByTestId("grant-row-count")).toHaveText("2 rows, not shared with the agent");
+  await expect(card("r2").getByTestId("grant-row-count")).toHaveText("Result Count: 2 · not shared with the agent");
   await expect(card("r2")).toContainText("Recommend not granting");
   await expect(page.getByTestId("ai-tl-card").first()).toHaveAttribute("data-request", "r2");
 
@@ -430,7 +443,7 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   const data = grant.getByTestId("ai-grant-data");
   await expect(data).toContainText("shipped");
   await expect(data.locator("tbody tr")).toHaveCount(3);
-  await expect(data.getByTestId("grant-row-count")).toHaveText("All 3 rows the grant covers");
+  await expect(data.getByTestId("grant-row-count")).toHaveText("Result Count: 3");
   await expect(grant.getByRole("button", { name: "Hide data" })).toHaveAttribute("aria-expanded", "true");
   await shot("7-grant-data");
   // Cursor's only grant was revoked, so it has none left.
