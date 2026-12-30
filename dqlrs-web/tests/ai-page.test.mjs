@@ -53,10 +53,15 @@ describe("waitingLabels", () => {
 describe("describeEvent", () => {
   it("puts the agent's ask on its side and the person's decisions on theirs", () => {
     expect(describeEvent({ kind: "request" })).toMatchObject({ side: "agent", title: "Asked for read access" });
-    expect(describeEvent({ kind: "ran", rows: 1 }).title).toBe("You ran it: 1 row");
-    expect(describeEvent({ kind: "ran", rows: 3 }).title).toBe("You ran it: 3 rows");
-    expect(describeEvent({ kind: "granted", request: "r1" })).toMatchObject({ side: "you", tone: "ok" });
-    expect(describeEvent({ kind: "granted" }).title).toBe("Granted in a .dql run");
+    expect(describeEvent({ kind: "ran", rows: 1 }).title).toBe("Ran, 1 row");
+    expect(describeEvent({ kind: "ran", rows: 3 }).title).toBe("Ran, 3 rows");
+    expect(describeEvent({ kind: "granted", request: "r1", table: "mcp_r1" })).toMatchObject({
+      side: "you",
+      tone: "ok",
+      title: "Granted as mcp_r1",
+    });
+    expect(describeEvent({ kind: "granted", table: "people" }).title).toBe("Granted as people in a .dql run");
+    expect(describeEvent({ kind: "revoked", table: "mcp_r1" }).title).toBe("Revoked mcp_r1");
     expect(describeEvent({ kind: "denied" })).toMatchObject({ side: "you", tone: "no" });
     expect(describeEvent({ kind: "refused" }).side).toBe("system");
   });
@@ -163,9 +168,9 @@ describe("stepLabel", () => {
   it("names each step briefly", () => {
     expect(stepLabel({ kind: "ran", rows: 3 })).toBe("Ran, 3 rows");
     expect(stepLabel({ kind: "ran", rows: 1 })).toBe("Ran, 1 row");
-    expect(stepLabel({ kind: "granted", table: "mcp_r1" })).toBe("Granted as mcp_r1");
+    expect(stepLabel({ kind: "granted", request: "r1", table: "mcp_r1" })).toBe("Granted as mcp_r1");
     expect(stepLabel({ kind: "denied" })).toBe("Denied");
-    expect(stepLabel({ kind: "revoked", table: "mcp_r1" })).toBe("Revoked");
-    expect(stepLabel({ kind: "refused" })).toBe("Refused");
+    expect(stepLabel({ kind: "revoked", table: "mcp_r1" })).toBe("Revoked mcp_r1");
+    expect(stepLabel({ kind: "refused" })).toBe("Refused by dqlrs");
   });
 });

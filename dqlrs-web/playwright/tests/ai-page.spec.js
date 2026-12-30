@@ -98,15 +98,27 @@ test("the AI page shows the MCP server, agents, requests, grants and each agent'
   // Run and grant from the chat.
   await decide.getByRole("button", { name: "Run" }).click();
   await expect(decide).toContainText("Recommend not granting");
-  await expect(log.locator("[data-kind='ran']")).toContainText("You ran it: 1 row");
+  await expect(log.locator("[data-kind='ran']")).toContainText("Ran, 1 row");
   await expect(log.locator("[data-kind='ran']")).toContainText("Recommend not granting");
   await decide.getByRole("button", { name: "Grant" }).click();
   const granted = await answer;
   expect(JSON.parse(granted.body.result.content[0].text).status).toBe("granted");
   await expect(decide).toBeHidden();
   await expect(page.locator("#mode-ai-count")).toBeHidden();
-  await expect(log.locator("[data-kind='granted']")).toContainText("You granted it");
-  await expect(log.locator("[data-kind='granted']")).toContainText("mcp_r1");
+  await expect(log.locator("[data-kind='granted']")).toContainText("Granted as mcp_r1");
+  // The result Run showed sits behind a small button on the grant, closed at first.
+  const grantedBubble = log.locator("[data-kind='granted']");
+  const resultButton = grantedBubble.getByTestId("ai-result-toggle");
+  await expect(resultButton).toHaveAttribute("aria-expanded", "false");
+  await expect(resultButton).toHaveText("1 row");
+  await expect(grantedBubble.getByTestId("ai-tl-result")).toHaveCount(0);
+  await resultButton.click();
+  await expect(grantedBubble.getByTestId("ai-tl-result")).toContainText("ada@example.com");
+  await expect(resultButton).toHaveAttribute("aria-expanded", "true");
+  await expect(resultButton).toHaveText("1 row");
+  await page.screenshot({ path: playwrightArtifact(`ai-page-chat-result-${testInfo.project.name}.png`) });
+  await resultButton.click();
+  await expect(grantedBubble.getByTestId("ai-tl-result")).toHaveCount(0);
   await expect(page.getByTestId("ai-grants-list")).toContainText("mcp_r1");
   await expect(chatItem).not.toHaveAttribute("aria-label", /waiting/);
   await page.screenshot({ path: playwrightArtifact(`ai-page-timeline-${testInfo.project.name}.png`) });
@@ -119,7 +131,7 @@ test("the AI page shows the MCP server, agents, requests, grants and each agent'
   await page.locator("#run").click();
   await expect(page.locator("[data-testid='result-note']", { hasText: "Revoked MCP read" })).toBeVisible();
   await page.locator("#mode-ai").click();
-  await expect(log.locator("[data-kind='revoked']")).toContainText("Read access revoked");
+  await expect(log.locator("[data-kind='revoked']")).toContainText("Revoked mcp_r1");
   await expect(page.locator("#ai-grants-body")).toContainText("No grants.");
   await expect(log.locator("[data-testid='ai-chat-event']")).toHaveCount(4);
   await page.screenshot({ path: playwrightArtifact(`ai-page-${testInfo.project.name}.png`) });
@@ -183,8 +195,12 @@ test("the AI page over a session: two agents, several requests, grants, a deny a
   // 3. Deny the emails.
   await request("r2").getByRole("button", { name: "Deny" }).click();
   expect(await status(r2)).toBe("denied");
-  await expect(log.locator("[data-kind='denied']")).toContainText("You denied it");
+  await expect(log.locator("[data-kind='denied']")).toContainText("Denied");
   await expect(decide).toBeHidden();
+  await log.locator("[data-kind='denied']").getByTestId("ai-result-toggle").click();
+  await expect(log.locator("[data-kind='denied']").getByTestId("grant-row-count")).toHaveText(
+    "2 rows, not shared with the agent",
+  );
   await shot("3-denied");
 
   // 4. Claude Code connects and asks for two things at once; both wait at the foot of its chat.
@@ -218,7 +234,7 @@ test("the AI page over a session: two agents, several requests, grants, a deny a
   await expect(page.locator("[data-testid='result-note']", { hasText: "Revoked MCP read" })).toBeVisible();
   await page.locator("#mode-ai").click();
   await agent("cursor 2.1").click();
-  await expect(log.locator("[data-kind='revoked']")).toContainText("Read access revoked");
+  await expect(log.locator("[data-kind='revoked']")).toContainText("Revoked mcp_r1");
   await expect(events).toHaveCount(7);
   await expect(page.getByTestId("ai-grants-list")).not.toContainText("mcp_r1");
   await shot("6-cursor-history");
@@ -314,7 +330,7 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   await expect(card("r1").locator(".ai-tl-step")).toHaveCount(2);
   await expect(card("r1").locator(".ai-tl-trail")).toContainText("Ran, 3 rows");
   await expect(card("r1").locator(".ai-tl-trail")).toContainText("Granted as mcp_r1");
-  await expect(card("r1")).not.toContainText("You granted it");
+  await expect(card("r1")).not.toContainText("You ");
 
   // 3. A second request with emails is flagged and denied; it sits above the first.
   const r2 = kit.ask(cursor, `SCAN * FROM ${people}`);

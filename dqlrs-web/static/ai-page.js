@@ -72,15 +72,17 @@ export function describeEvent(event) {
     case "request":
       return { side: "agent", title: "Asked for read access", tone: "ask" };
     case "ran":
-      return { side: "you", title: `You ran it: ${rows} ${rows === 1 ? "row" : "rows"}`, tone: "ran" };
-    case "granted":
-      return { side: "you", title: event.request ? "You granted it" : "Granted in a .dql run", tone: "ok" };
+      return { side: "you", title: `Ran, ${rows} ${rows === 1 ? "row" : "rows"}`, tone: "ran" };
+    case "granted": {
+      const as = event.table ? `Granted as ${event.table}` : "Granted";
+      return { side: "you", title: event.request ? as : `${as} in a .dql run`, tone: "ok" };
+    }
     case "denied":
-      return { side: "you", title: "You denied it", tone: "no" };
+      return { side: "you", title: "Denied", tone: "no" };
     case "revoked":
-      return { side: "you", title: "Read access revoked", tone: "no" };
+      return { side: "you", title: event.table ? `Revoked ${event.table}` : "Revoked", tone: "no" };
     case "refused":
-      return { side: "system", title: "dqlrs refused it", tone: "no" };
+      return { side: "system", title: "Refused by dqlrs", tone: "no" };
     default:
       return { side: "system", title: String(event.kind || "event"), tone: "" };
   }
@@ -153,21 +155,7 @@ export function agentGrants(events, grants) {
 
 /** A short label for one step on a decided request's trail: the card already says the rest. */
 export function stepLabel(event) {
-  const rows = Number(event.rows) || 0;
-  switch (event.kind) {
-    case "ran":
-      return `Ran, ${rows} ${rows === 1 ? "row" : "rows"}`;
-    case "granted":
-      return event.table ? `Granted as ${event.table}` : "Granted";
-    case "denied":
-      return "Denied";
-    case "revoked":
-      return "Revoked";
-    case "refused":
-      return "Refused";
-    default:
-      return String(event.kind || "");
-  }
+  return describeEvent(event).title;
 }
 
 /** A clock time for today's events, or a date and time for older ones. */
@@ -224,6 +212,8 @@ export function attachAiPage(deps) {
   const access = { requests: [], grants: [] };
   // Saved Run results by id, from the decision events: the object, "loading", or null if gone.
   const savedResults = new Map();
+  // Chat result buttons opened, by saved result id.
+  const openResults = new Set();
   let chats = [];
   let selected = "";
   let timer = 0;
@@ -403,7 +393,12 @@ export function attachAiPage(deps) {
       paintTimeline(item, waiting, now);
       return;
     }
-    for (const event of item.events) log.append(eventCard(event, waiting, now));
+    // A grant or deny's result button shows the row count its Run reported.
+    const ranRows = new Map();
+    for (const event of item.events) {
+      if (event.kind === "ran" && event.request) ranRows.set(event.request, Number(event.rows) || 0);
+      log.append(eventCard(event, waiting, now, ranRows.get(event.request)));
+    }
     // Requests still waiting go at the foot, where a reply would be typed in a chat.
     const ids = new Set(item.events.filter((event) => event.kind === "request").map((event) => event.request));
     const mine = pendingRequests().filter((request) => ids.has(request.id));
@@ -431,11 +426,6 @@ export function attachAiPage(deps) {
         const top = el("div", "ai-tl-head");
         top.append(el("span", "ai-tl-title", told.title), el("span", "ai-tl-time", eventTime(entry.event.at, now)));
         card.append(top);
-        if (entry.event.table) {
-          const line = el("p", "ai-msg-line");
-          line.append("Temp table ", el("code", "ai-code", entry.event.table));
-          card.append(line);
-        }
         li.append(card);
         list.append(li);
         continue;
@@ -569,19 +559,58 @@ export function attachAiPage(deps) {
       const clear = String(line).startsWith("No sensitive") && !opaque;
       parts.push(noteCard(line, clear ? "info" : "alert"));
     }
-    const rows = Array.isArray(kept?.rows) ? kept.rows : [];
-    if (rows.length) {
-      const block = deps.renderGrantRows(rows, kept.total);
-      block.classList.add("ai-tl-result");
-      block.dataset.testid = "ai-tl-result";
-      const count = block.querySelector("[data-testid='grant-row-count']");
-      if (count && status.key === "denied") {
-        const total = Number(kept.total) || rows.length;
-        count.textContent = `${total} ${total === 1 ? "row" : "rows"}, not shared with the agent`;
-      }
-      parts.push(block);
-    }
+    const block = resultRows(kept, status.key);
+    if (block) parts.push(block);
     return parts;
+  }
+
+  // A saved result's rows, with a count that says whether the agent got them.
+  function resultRows(kept, statusKey) {
+    const rows = Array.isArray(kept?.rows) ? kept.rows : [];
+    if (!rows.length) return null;
+    const block = deps.renderGrantRows(rows, kept.total);
+    block.classList.add("ai-tl-result");
+    block.dataset.testid = "ai-tl-result";
+    const count = block.querySelector("[data-testid='grant-row-count']");
+    if (count && statusKey === "denied") {
+      const total = Number(kept.total) || rows.length;
+      count.textContent = `${total} ${total === 1 ? "row" : "rows"}, not shared with the agent`;
+    }
+    return block;
+  }
+
+  // The chat's minimized result: a small button on a grant or deny bubble that opens the
+  // saved rows in place.
+  function resultToggle(event, card, ranRows) {
+    const id = event.result;
+    const open = openResults.has(id);
+    const saved = savedResults.get(id);
+    if (open && saved === undefined) loadSavedResult(id);
+    const kept = saved && saved !== "loading" ? saved : null;
+    const button = el("button", "ai-result-toggle");
+    button.type = "button";
+    button.dataset.testid = "ai-result-toggle";
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    let total = typeof ranRows === "number" ? ranRows : null;
+    if (kept) total = Number(kept.total) || (Array.isArray(kept.rows) ? kept.rows.length : 0);
+    const label = total === null ? "Result" : `${total} ${total === 1 ? "row" : "rows"}`;
+    button.setAttribute("aria-label", `${open ? "Hide" : "Show"} result${total === null ? "" : `, ${label}`}`);
+    button.title = open ? "Hide the result" : "Show the result Run returned";
+    button.append(deps.icon("table_chart"), el("span", "", label));
+    button.addEventListener("click", () => {
+      if (openResults.has(id)) openResults.delete(id);
+      else openResults.add(id);
+      paintAgents();
+    });
+    card.append(button);
+    if (!open) return;
+    card.classList.add("has-result");
+    if (saved === null) card.append(el("p", "ai-empty", "This result is no longer saved."));
+    else if (!kept) card.append(el("p", "ai-empty", "Reading the result…"));
+    else {
+      const block = resultRows(kept, event.kind);
+      if (block) card.append(block);
+    }
   }
 
   function loadSavedResult(id) {
@@ -611,7 +640,7 @@ export function attachAiPage(deps) {
     return trail;
   }
 
-  function eventCard(event, waiting, now) {
+  function eventCard(event, waiting, now, ranRows) {
     const told = describeEvent(event);
     const row = el("div", `ai-msg is-${told.side}`);
     row.dataset.kind = event.kind || "";
@@ -630,12 +659,8 @@ export function attachAiPage(deps) {
       const clear = String(event.line).startsWith("No sensitive");
       card.append(noteCard(event.line, clear ? "info" : "alert"));
     }
-    if (event.table) {
-      const line = el("p", "ai-msg-line");
-      line.append("Temp table ", el("code", "ai-code", event.table));
-      card.append(line);
-    }
     if (event.kind === "refused" && event.reason) card.append(el("p", "ai-msg-line", event.reason));
+    if (event.result) resultToggle(event, card, ranRows);
     row.append(card);
     return row;
   }

@@ -5090,6 +5090,26 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
 .ai-msg-card .grant-query,
 .ai-msg-card .note-card { margin: 6px 0 0; }
 .ai-msg-card .ai-pill { display: inline-block; margin-top: 6px; }
+.ai-msg-card.has-result { max-width: min(820px, 92%); }
+.ai-result-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--line-control);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ai-result-toggle:hover { background: var(--hover-quiet); color: var(--text); }
+.ai-result-toggle:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+.ai-result-toggle[aria-expanded="true"] { background: var(--teal-wash); color: var(--teal-ink); border-color: var(--teal-wash); }
+.ai-msg-card .ai-tl-result { margin-top: 8px; }
 
 /* Right: settings */
 .ai-settings {

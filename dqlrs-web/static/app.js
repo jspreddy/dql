@@ -1943,6 +1943,7 @@ aiPage = attachAiPage({
   reportError,
   renderGrantRequest,
   renderGrantRows,
+  icon: (name) => materialIcon(name),
   highlightQuery: (text) => highlightedQuery(text, "grant-query"),
   reads: () => state.mcpReads,
   async setMcpEnabled(enabled) {
