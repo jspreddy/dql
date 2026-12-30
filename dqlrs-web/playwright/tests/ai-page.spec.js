@@ -99,6 +99,8 @@ test("the AI page shows the MCP server, agents, requests, grants and each agent'
   await decide.getByRole("button", { name: "Run" }).click();
   await expect(decide).toContainText("Recommend not granting");
   await expect(log.locator("[data-kind='ran']")).toContainText("Ran, 1 row");
+  // Each chat event that belongs to a request starts with that request's id.
+  await expect(log.locator("[data-kind='ran'] .ai-msg-part-head > *").first()).toHaveText("r1");
   await expect(log.locator("[data-kind='ran']")).toContainText("Recommend not granting");
   await decide.getByRole("button", { name: "Grant" }).click();
   const granted = await answer;
@@ -380,6 +382,10 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   await expect(card("r1").locator(".ai-tl-trail")).toContainText("Ran, 3 rows");
   await expect(card("r1").locator(".ai-tl-trail")).toContainText("Granted as mcp_r1");
   await expect(card("r1")).not.toContainText("You ");
+  // The request id leads the card's header line, as a badge.
+  const tlBadge = card("r1").locator(".ai-tl-who").getByTestId("ai-request-id");
+  await expect(tlBadge).toHaveText("r1");
+  expect(await card("r1").locator(".ai-tl-who > *").first().getAttribute("data-testid")).toBe("ai-request-id");
   // In a card the check is plain colored text below the rows, not a box of its own.
   const tlCheck = card("r1").getByTestId("note-card");
   const tlRows = await card("r1").getByTestId("ai-tl-result").boundingBox();

@@ -569,7 +569,7 @@ export function attachAiPage(deps) {
       const card = el("article", "ai-tl-card");
       const top = el("div", "ai-tl-head");
       const who = el("span", "ai-tl-who");
-      who.append(el("span", "ai-msg-who", entry.label || "Agent"), el("span", "", `asked for read access · ${entry.request}`));
+      who.append(requestBadge(entry.request), el("span", "ai-msg-who", entry.label || "Agent"), el("span", "", "asked for read access"));
       top.append(who, el("span", "ai-tl-time", eventTime(entry.at, now)), el("span", `ai-pill is-${status.key}`, status.text));
       card.append(top);
       const request = pending.get(entry.request);
@@ -771,6 +771,14 @@ export function attachAiPage(deps) {
     return trail;
   }
 
+  // The request id, the handle people use for a request, as a badge in front.
+  function requestBadge(id) {
+    const badge = el("span", "ai-rid", id);
+    badge.dataset.testid = "ai-request-id";
+    badge.title = `Request ${id}`;
+    return badge;
+  }
+
   // One event inside a sender's bubble: its short title, time and request, then its details.
   function eventPart(event, waiting, now, ranRows, decided) {
     const told = describeEvent(event);
@@ -778,10 +786,10 @@ export function attachAiPage(deps) {
     card.dataset.kind = event.kind || "";
     card.dataset.testid = "ai-chat-event";
     const head = el("div", "ai-msg-part-head");
+    if (event.request) head.append(requestBadge(event.request));
     head.append(el("span", "ai-msg-title", told.title));
     const meta = el("span", "ai-msg-meta");
     meta.append(el("span", "", eventTime(event.at, now)));
-    if (event.request) meta.append(el("span", "", event.request));
     head.append(meta);
     card.append(head);
     if (event.kind === "request" && event.query) {
