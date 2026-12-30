@@ -71,6 +71,10 @@ pub(crate) struct App {
     presence: presence::Book,
     pub(crate) hub: super::events::Hub,
     access: super::access::Store,
+    /// The AI page's per-agent timelines, sealed in the connection's cache folder.
+    chats: super::agent_chats::Chats,
+    /// What Run showed for each decided request, sealed per connection like query results.
+    grant_results: super::grant_results::GrantResults,
     mcp_hub: super::mcp_stream::Hub,
     /// `Mcp-Session-Id` values this server issued. Requests and grants belong to the session that
     /// asked, and an id the server did not issue is refused (attack 10).
@@ -493,6 +497,8 @@ impl App {
             presence: presence::Book::new(),
             hub: super::events::Hub::new(),
             access: super::access::Store::new(),
+            chats: super::agent_chats::Chats::new(),
+            grant_results: super::grant_results::GrantResults::new(),
             mcp_hub: super::mcp_stream::Hub::new(),
             mcp_sessions: Mutex::new(std::collections::HashSet::new()),
             mcp: AtomicBool::new(mcp),
@@ -1062,6 +1068,10 @@ fn dispatch_get(app: &App, path: &str, query: &str) -> Reply {
         "/api/config" => Reply::Json(200, config_payload(app)),
         "/api/cache-key" => Reply::Json(200, cache_key_payload()),
         "/api/mcp-access" => Reply::Json(200, mcp_access_payload(app)),
+        "/api/agent-chats" => {
+            let connection = app.connection_key();
+            Reply::Json(200, app.chats.list(&app.root, &connection))
+        }
         "/api/mcp" => Reply::Json(200, mcp_info(app)),
         "/api/identity" => Reply::Json(200, identity_reply(app)),
         "/api/dynamo" => Reply::Json(200, dynamo_reply(app)),
@@ -1279,6 +1289,9 @@ fn dispatch_mcp(app: &Arc<App>, request: &Incoming) -> Reply {
                     .lock()
                     .unwrap_or_else(|err| err.into_inner())
                     .insert(session_id.clone());
+                if let Some(name) = mcp_client_name(text) {
+                    app.presence.name_agent(&session_id, &name);
+                }
                 if app.presence.touch(&session_id, Kind::Mcp) {
                     app.hub.presence(&app.presence.snapshot());
                 }
@@ -1322,6 +1335,22 @@ fn hide_other_clients_grants(app: &App, client: &str, value: &mut Value) {
     if let Some(text) = value.pointer_mut("/result/content/0/text") {
         *text = json!(serde_json::to_string_pretty(&shown).unwrap_or_default());
     }
+}
+
+/// The `clientInfo` an agent sends with `initialize`, as "name version". Display text only.
+fn mcp_client_name(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let info = value.get("params")?.get("clientInfo")?;
+    let name = info.get("name")?.as_str()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(
+        match info.get("version").and_then(Value::as_str).map(str::trim) {
+            Some(version) if !version.is_empty() => format!("{name} {version}"),
+            _ => name.to_string(),
+        },
+    )
 }
 
 fn mcp_method(text: &str) -> Option<String> {
@@ -1399,6 +1428,12 @@ fn request_access(app: &App, agent: &str, text: &str) -> Reply {
         let query = arguments.get("query").and_then(Value::as_str).unwrap_or("");
         match app.access.open(query, agent) {
             Ok(new_id) => {
+                record_chat(
+                    app,
+                    &app.connection_key(),
+                    agent,
+                    json!({"kind": "request", "request": new_id, "query": query}),
+                );
                 publish_requests(app);
                 app.access.wait(&new_id, super::access::WAIT)
             }
@@ -1462,6 +1497,26 @@ fn agent_label(app: &App, id: &str) -> String {
         .unwrap_or_else(|| "M".to_string())
 }
 
+/// Add one event to the AI page's timeline for `agent` (a session id).
+fn record_chat(app: &App, connection: &str, agent: &str, event: Value) {
+    let label = agent_label(app, agent);
+    let name = app.presence.agent_name(agent);
+    let who = super::agent_chats::Who {
+        session: agent,
+        name: name.as_deref(),
+        label: &label,
+    };
+    app.chats.record(&app.root, connection, &who, event);
+}
+
+/// The timeline event for a request's own agent, or the shared chat when no request made it.
+fn record_request_or_shared(app: &App, connection: &str, request: Option<&str>, event: Value) {
+    match request.and_then(|id| app.access.agent(id)) {
+        Some(agent) => record_chat(app, connection, &agent, event),
+        None => app.chats.record_shared(&app.root, connection, event),
+    }
+}
+
 fn execute_watched(app: &App, state: &mut WebState, statement: &str) -> ServeEnvelope {
     // One step runs one statement, so the person sees every statement that runs (attack 07).
     if let Some(message) = hidden_statements(statement) {
@@ -1482,7 +1537,8 @@ fn execute_watched(app: &App, state: &mut WebState, statement: &str) -> ServeEnv
         {
             state.table_catalog = None;
         }
-        publish_grant_changes(app, &before, &after);
+        let connection = state.session.connection_key.clone();
+        publish_grant_changes(app, &connection, &before, &after);
         let mut requests_changed = false;
         for info in &after {
             if !before.iter().any(|prior| prior.name == info.name) {
@@ -1501,6 +1557,7 @@ fn execute_watched(app: &App, state: &mut WebState, statement: &str) -> ServeEnv
 
 fn publish_grant_changes(
     app: &App,
+    connection: &str,
     before: &[dql_engine::GrantInfo],
     after: &[dql_engine::GrantInfo],
 ) {
@@ -1512,6 +1569,14 @@ fn publish_grant_changes(
         }
         changed = true;
         let request = app.access.request_for_table(&info.name);
+        // A request's grant is recorded where the person grants it; this is a .dql run's.
+        if request.is_none() {
+            app.chats.record_shared(
+                &app.root,
+                connection,
+                json!({"kind": "granted", "table": info.name}),
+            );
+        }
         app.mcp_hub.publish(&super::mcp_stream::granted(
             &info.name,
             request.as_deref(),
@@ -1524,6 +1589,12 @@ fn publish_grant_changes(
         }
         changed = true;
         let request = app.access.request_for_table(&info.name);
+        record_request_or_shared(
+            app,
+            connection,
+            request.as_deref(),
+            json!({"kind": "revoked", "table": info.name, "request": request}),
+        );
         app.mcp_hub.publish(&super::mcp_stream::revoked(
             &info.name,
             request.as_deref(),
@@ -1582,6 +1653,12 @@ fn dispatch_post(app: &Arc<App>, path: &str, body: &[u8]) -> Reply {
     }
     if path == "/api/mcp-access/deny" {
         return deny_access(app, &parse_json(body));
+    }
+    if path == "/api/mcp-access/rows" {
+        return grant_rows(app, &parse_json(body));
+    }
+    if path == "/api/mcp-access/result" {
+        return grant_result(app, &parse_json(body));
     }
     if path == "/api/run" {
         let parsed = parse_json(body);
@@ -1761,11 +1838,52 @@ fn mcp_access_payload(app: &App) -> Value {
                     "table": info.name,
                     "access": "MCP read",
                     "granted": info.granted_at,
+                    "rows": info.rows,
+                    "columns": info.columns_text,
+                    "query": info.query,
                 })
             })
             .collect::<Vec<_>>()
     };
+    let grants = grants
+        .into_iter()
+        .map(|mut grant| {
+            let owner = grant["table"]
+                .as_str()
+                .and_then(|table| app.access.owner(table));
+            grant["owner"] = owner.map_or(Value::Null, Value::from);
+            grant
+        })
+        .collect::<Vec<_>>();
     json!({ "requests": requests, "grants": grants })
+}
+
+/// Rows a grant gives agents, one page at a time, for the person to inspect in the AI page.
+/// Read with the same reader as the agents' `read_granted_table`, so what is shown is what
+/// they can read.
+fn grant_rows(app: &App, body: &Value) -> Reply {
+    let Some(table) = body.get("table").and_then(Value::as_str) else {
+        return Reply::Json(400, json!({"ok": false, "error": "table is required"}));
+    };
+    let offset = body.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let state = lock_state(app);
+    match state
+        .session
+        .engine
+        .read_granted_table(table, 200, offset, None)
+    {
+        Ok(page) => Reply::Json(
+            200,
+            json!({
+                "table": table,
+                "rows": page.rows.iter().map(dql_engine::json_util::item_to_json_value).collect::<Vec<_>>(),
+                "total": page.total,
+                "offset": page.offset,
+                "next_offset": page.next_offset,
+            }),
+        ),
+        Err(err) => Reply::Json(404, json!({"ok": false, "error": err.to_string()})),
+    }
 }
 
 fn envelope_error(envelope: &ServeEnvelope) -> String {
@@ -1842,7 +1960,14 @@ fn run_access(app: &Arc<App>, body: &Value) -> Reply {
             &mut state,
             &format!("DROP TEMPTABLE IF EXISTS {table}"),
         );
+        let connection = state.session.connection_key.clone();
         drop(state);
+        record_request_or_shared(
+            app,
+            &connection,
+            Some(id),
+            json!({"kind": "refused", "request": id, "reason": reason}),
+        );
         publish_requests(app);
         return Reply::Json(422, json!({"ok": false, "error": reason}));
     }
@@ -1852,10 +1977,18 @@ fn run_access(app: &Arc<App>, body: &Value) -> Reply {
         .map(dql_engine::json_util::item_to_json_value)
         .collect::<Vec<_>>();
     let classification = super::classify::to_json(&found);
+    let line = classification["line"].clone();
     if let Err(message) = app.access.ran(id, classification, json!(rows), total) {
         return Reply::Json(409, json!({"ok": false, "error": message}));
     }
+    let connection = state.session.connection_key.clone();
     drop(state);
+    record_request_or_shared(
+        app,
+        &connection,
+        Some(id),
+        json!({"kind": "ran", "request": id, "rows": total, "line": line}),
+    );
     publish_requests(app);
     Reply::Json(200, mcp_access_payload(app))
 }
@@ -1881,9 +2014,42 @@ fn grant_access(app: &Arc<App>, body: &Value) -> Reply {
         );
     }
     app.access.finish_grant(id);
+    let connection = state.session.connection_key.clone();
     drop(state);
+    let mut event = json!({"kind": "granted", "request": id, "table": table});
+    keep_grant_result(app, &connection, id, "granted", Some(&table), &mut event);
+    record_request_or_shared(app, &connection, Some(id), event);
     publish_requests(app);
     Reply::Json(200, mcp_access_payload(app))
+}
+
+/// Save what Run showed for a decided request and point its timeline event at the saved copy.
+fn keep_grant_result(
+    app: &App,
+    connection: &str,
+    id: &str,
+    status: &str,
+    table: Option<&str>,
+    event: &mut Value,
+) {
+    let Some(mut result) = app.access.result(id) else {
+        return;
+    };
+    result["status"] = Value::from(status);
+    result["table"] = table.map_or(Value::Null, Value::from);
+    event["result"] = Value::from(app.grant_results.save(&app.root, connection, &result));
+}
+
+/// One saved grant result, by the id on its timeline event.
+fn grant_result(app: &App, body: &Value) -> Reply {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    match app.grant_results.load(&app.root, &app.connection_key(), id) {
+        Some(result) => Reply::Json(200, result),
+        None => Reply::Json(
+            404,
+            json!({"ok": false, "error": "no saved result with that id"}),
+        ),
+    }
 }
 
 fn deny_access(app: &Arc<App>, body: &Value) -> Reply {
@@ -1901,6 +2067,10 @@ fn deny_access(app: &Arc<App>, body: &Value) -> Reply {
         let mut state = lock_state(app);
         let _ = execute_watched(app, &mut state, &statement);
     }
+    let connection = app.connection_key();
+    let mut event = json!({"kind": "denied", "request": id});
+    keep_grant_result(app, &connection, id, "denied", None, &mut event);
+    record_request_or_shared(app, &connection, Some(id), event);
     app.mcp_hub
         .publish(&super::mcp_stream::denied(id, &dql_engine::rfc3339_now()));
     publish_requests(app);
@@ -3645,6 +3815,67 @@ mod tests {
 
         let granted = http(addr, "POST", "/api/mcp-access/grant", r#"{"request":"r1"}"#);
         assert!(granted.contains("mcp_r1"), "{granted}");
+        // The AI page's timeline holds the request, the run and the grant, in order.
+        let chats: Value =
+            serde_json::from_str(&http_body(addr, "GET", "/api/agent-chats", "")).unwrap();
+        let events = chats["chats"][0]["events"].as_array().unwrap();
+        let kinds: Vec<&str> = events.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["request", "ran", "granted"], "{chats}");
+        assert_eq!(events[0]["query"], "SCAN * FROM people");
+        assert_eq!(events[1]["rows"], 1);
+        assert_eq!(events[2]["table"], "mcp_r1");
+        // The grant lists its size, columns, query and owner, and the person can read its rows.
+        let access: Value =
+            serde_json::from_str(&http_body(addr, "GET", "/api/mcp-access", "")).unwrap();
+        let grant = &access["grants"][0];
+        assert_eq!(grant["table"], "mcp_r1", "{access}");
+        assert_eq!(grant["rows"], 1, "{access}");
+        assert_eq!(grant["query"], "SCAN * FROM people", "{access}");
+        assert!(
+            grant["columns"].as_str().unwrap().contains("email"),
+            "{access}"
+        );
+        assert!(grant["owner"].is_string(), "{access}");
+        let page: Value = serde_json::from_str(&http_body(
+            addr,
+            "POST",
+            "/api/mcp-access/rows",
+            r#"{"table":"mcp_r1"}"#,
+        ))
+        .unwrap();
+        assert_eq!(page["total"], 1, "{page}");
+        assert_eq!(page["rows"][0]["email"], "ada@example.com", "{page}");
+        assert!(page["next_offset"].is_null(), "{page}");
+        // What Run showed is saved, and the granted event on the timeline points at it.
+        let saved_id = events[2]["result"].as_str().unwrap().to_string();
+        let saved: Value = serde_json::from_str(&http_body(
+            addr,
+            "POST",
+            "/api/mcp-access/result",
+            &json!({ "id": saved_id }).to_string(),
+        ))
+        .unwrap();
+        assert_eq!(saved["request"], "r1", "{saved}");
+        assert_eq!(saved["status"], "granted", "{saved}");
+        assert_eq!(saved["table"], "mcp_r1", "{saved}");
+        assert_eq!(saved["query"], "SCAN * FROM people", "{saved}");
+        assert_eq!(saved["rows"][0]["email"], "ada@example.com", "{saved}");
+        assert!(
+            saved["classification"]["line"]
+                .as_str()
+                .unwrap()
+                .contains("Recommend not granting"),
+            "{saved}"
+        );
+        let unknown = http(addr, "POST", "/api/mcp-access/result", r#"{"id":"../x"}"#);
+        assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
+        let missing = http(
+            addr,
+            "POST",
+            "/api/mcp-access/rows",
+            r#"{"table":"people"}"#,
+        );
+        assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
         let answer = waiting.join().unwrap();
         assert!(
             answer.contains("\\\"status\\\": \\\"granted\\\""),
@@ -5281,6 +5512,7 @@ GET /vendor/codemirror.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r
         ("GET", "/api/config"),
         ("GET", "/api/cache-key"),
         ("GET", "/api/mcp-access"),
+        ("GET", "/api/agent-chats"),
         ("GET", "/api/mcp"),
         ("GET", "/api/identity"),
         ("GET", "/api/dynamo"),
@@ -5306,6 +5538,8 @@ GET /vendor/codemirror.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r
         ("POST", "/api/mcp-access/run"),
         ("POST", "/api/mcp-access/grant"),
         ("POST", "/api/mcp-access/deny"),
+        ("POST", "/api/mcp-access/rows"),
+        ("POST", "/api/mcp-access/result"),
         ("POST", "/api/run"),
         ("POST", "/api/presence"),
         ("POST", "/api/file"),

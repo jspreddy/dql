@@ -300,7 +300,7 @@ test("the grant panel shows every row and reads binary values", async ({ page, a
   await icon.click({ force: true });
   const panel = page.locator("#grant-panel");
   await panel.getByRole("button", { name: "Run" }).click();
-  await expect(panel.locator("[data-testid='grant-row-count']")).toHaveText("All 25 rows the grant covers");
+  await expect(panel.locator("[data-testid='grant-row-count']")).toHaveText("Result Count: 25");
   await expect(panel.locator(".grant-rows tbody tr")).toHaveCount(25);
   await expect(panel).toContainText("Recommend not granting");
   await expect(panel).toContainText("hidden@example.com");

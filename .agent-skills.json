@@ -1,0 +1,84 @@
+{
+  "base": "v-rust",
+  "vendor": [
+    "dqlrs-web/static/vendor/"
+  ],
+  "pr_areas": [
+    [
+      "rust-impl/crates/dql-engine/",
+      "Engine"
+    ],
+    [
+      "rust-impl/crates/dql-parser/",
+      "Parser"
+    ],
+    [
+      "rust-impl/crates/dql-expr/",
+      "Expressions"
+    ],
+    [
+      "rust-impl/crates/dql-models/",
+      "Models"
+    ],
+    [
+      "rust-impl/crates/dql-output/",
+      "Output"
+    ],
+    [
+      "rust-impl/crates/dql-cli/src/web/",
+      "Web server"
+    ],
+    [
+      "rust-impl/crates/dql-cli/",
+      "CLI"
+    ],
+    [
+      "dqlrs-web/static/vendor/",
+      "Vendored web"
+    ],
+    [
+      "dqlrs-web/static/",
+      "Web UI"
+    ],
+    [
+      "dqlrs-web/playwright/",
+      "Web tests"
+    ],
+    [
+      "dqlrs-web/tests/",
+      "Web unit tests"
+    ],
+    [
+      "dqlrs-web/examples/",
+      "Examples"
+    ],
+    [
+      "dqlrs-web/",
+      "Web"
+    ],
+    [
+      "py-impl/",
+      "Python"
+    ],
+    [
+      "notebook/",
+      "Notebook"
+    ],
+    [
+      "rust-docs/",
+      "Docs"
+    ],
+    [
+      ".agents/skills/",
+      "Skills"
+    ],
+    [
+      ".cursor/",
+      "Agent"
+    ],
+    [
+      "scripts/",
+      "Scripts"
+    ]
+  ]
+}

@@ -15,3 +15,20 @@ __pycache__/
 .cache/
 .dqlrs-cache/
 /.playwright-artifacts/
+
+# skills:start
+/.agents/skills/filetype-report
+/.agents/skills/gg
+/.agents/skills/git-graph
+/.agents/skills/html-explainer
+/.agents/skills/just-verify
+/.agents/skills/mermaid-diagrams
+/.agents/skills/pr-viz
+/.claude/skills/filetype-report
+/.claude/skills/gg
+/.claude/skills/git-graph
+/.claude/skills/html-explainer
+/.claude/skills/just-verify
+/.claude/skills/mermaid-diagrams
+/.claude/skills/pr-viz
+# skills:end

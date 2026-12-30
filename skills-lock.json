@@ -1,0 +1,54 @@
+{
+  "skills": {
+    "filetype-report": {
+      "commit": "1d3dfa746a9f62ef1a5b6718cad8d66e2a142f29",
+      "computedHash": "64e3b23167977f84d87579fd89a68cf46ebb8d918d591373e5c16fe144aa96cc",
+      "skillPath": "skills/filetype-report/SKILL.md",
+      "source": "jspreddy/agent-skills",
+      "sourceType": "github"
+    },
+    "gg": {
+      "commit": "1d3dfa746a9f62ef1a5b6718cad8d66e2a142f29",
+      "computedHash": "b64e896c40b13b52ac567504c0c0181dd9d6925145ef2a8cee51407b175e9712",
+      "skillPath": "skills/gg/SKILL.md",
+      "source": "jspreddy/agent-skills",
+      "sourceType": "github"
+    },
+    "git-graph": {
+      "commit": "1d3dfa746a9f62ef1a5b6718cad8d66e2a142f29",
+      "computedHash": "b7b9291803779ce2dfc2eeacf4a0eabf0f60d5036dff2907000aa967244c8018",
+      "skillPath": "skills/git-graph/SKILL.md",
+      "source": "jspreddy/agent-skills",
+      "sourceType": "github"
+    },
+    "html-explainer": {
+      "commit": "1d3dfa746a9f62ef1a5b6718cad8d66e2a142f29",
+      "computedHash": "2adc348422a80d34467cf6cddf07963e90b04cd7a9bf9cc2a22df3b06f686f46",
+      "skillPath": "skills/html-explainer/SKILL.md",
+      "source": "jspreddy/agent-skills",
+      "sourceType": "github"
+    },
+    "just-verify": {
+      "commit": "1d3dfa746a9f62ef1a5b6718cad8d66e2a142f29",
+      "computedHash": "6d4f49fb8b2a178e26fcd93eaae76b127ff8307c1b8195f3ab033ca7e0de9b69",
+      "skillPath": "skills/just-verify/SKILL.md",
+      "source": "jspreddy/agent-skills",
+      "sourceType": "github"
+    },
+    "mermaid-diagrams": {
+      "commit": "1d3dfa746a9f62ef1a5b6718cad8d66e2a142f29",
+      "computedHash": "02ac16128c6d38073f9966ab09f5e2d864161f4ba6689fcd6c003dad1d475c85",
+      "skillPath": "skills/mermaid-diagrams/SKILL.md",
+      "source": "jspreddy/agent-skills",
+      "sourceType": "github"
+    },
+    "pr-viz": {
+      "commit": "7fe3ced891c1a421a39e547b928b3d0cbaaad362",
+      "computedHash": "7f8cdbcf280dcda63c38c13f6fa8da268d661a68a9e0bc27514cff2f3c53fe46",
+      "skillPath": "skills/pr-viz/SKILL.md",
+      "source": "jspreddy/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

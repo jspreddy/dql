@@ -21,10 +21,10 @@ The selected file is the timeframe. A row counts toward token spend only under t
 
 ## Run
 
-Use the virtualenv in this skill directory, `.cursor/skills/work-metrics/.venv`. From the repository root, sync it from this skill's `pyproject.toml`:
+Use the virtualenv in this skill directory, `.agents/skills/work-metrics/.venv`. From the repository root, sync it from this skill's `pyproject.toml`:
 
 ```bash
-uv sync --project .cursor/skills/work-metrics
+uv sync --project .agents/skills/work-metrics
 ```
 
 `uv sync` creates that `.venv` when it is missing and installs pandas and Plotly there. Do not install these packages into the repository `.venv`, and do not add them to the project's Python package.
@@ -32,8 +32,8 @@ uv sync --project .cursor/skills/work-metrics
 Then run the report with that interpreter:
 
 ```bash
-.cursor/skills/work-metrics/.venv/bin/python \
-  .cursor/skills/work-metrics/work_metrics.py \
+.agents/skills/work-metrics/.venv/bin/python \
+  .agents/skills/work-metrics/work_metrics.py \
   --bin day \
   --out "$(mktemp -d)" \
   --html rust-docs/metrics/work-metrics.html

@@ -5,12 +5,14 @@
 //! without a rebuild. The installed binary falls back to the embedded copy.
 
 mod access;
+mod agent_chats;
 mod browser_session;
 mod classify;
 pub(crate) mod dynamodb_local;
 mod environment;
 mod events;
 pub(crate) mod files;
+mod grant_results;
 pub(crate) mod init;
 pub(crate) mod lint;
 mod mcp_stream;
