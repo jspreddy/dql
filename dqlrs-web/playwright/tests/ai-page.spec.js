@@ -391,10 +391,13 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   await expect(card("r1").locator(".ai-tl-trail")).toContainText("Ran, 3 rows");
   await expect(card("r1").locator(".ai-tl-trail")).toContainText("Granted as mcp_r1");
   await expect(card("r1")).not.toContainText("You ");
-  // The request id leads the card's header line, as a badge.
-  const tlBadge = card("r1").locator(".ai-tl-who").getByTestId("ai-request-id");
-  await expect(tlBadge).toHaveText("r1");
-  expect(await card("r1").locator(".ai-tl-who > *").first().getAttribute("data-testid")).toBe("ai-request-id");
+  // The request id sits in the card's dot on the timeline, and the dot holds it.
+  const tlDot = card("r1").locator(".ai-tl-dot");
+  await expect(tlDot).toHaveText("r1");
+  await expect(card("r1").locator(".ai-tl-who").getByTestId("ai-request-id")).toHaveCount(0);
+  const dotBox = await tlDot.boundingBox();
+  expect(dotBox.height).toBeGreaterThanOrEqual(28);
+  expect(await tlDot.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   // In a card the check is plain colored text below the rows, not a box of its own.
   const tlCheck = card("r1").getByTestId("note-card");
   const tlRows = await card("r1").getByTestId("ai-tl-result").boundingBox();

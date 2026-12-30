@@ -5210,7 +5210,7 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
   flex-direction: column;
   gap: 14px;
   margin: 0;
-  padding: 0 0 0 26px;
+  padding: 0 0 0 44px;
   list-style: none;
 }
 .ai-tl::before {
@@ -5218,7 +5218,7 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
   position: absolute;
   top: 6px;
   bottom: 6px;
-  left: 7px;
+  left: 15px;
   width: 2px;
   border-radius: 1px;
   background: var(--line);
@@ -5227,7 +5227,7 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
 .ai-tl-dot {
   position: absolute;
   top: 12px;
-  left: -25px;
+  left: -35px;
   width: 12px;
   height: 12px;
   border: 2px solid var(--paper);
@@ -5242,6 +5242,29 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
 .ai-tl-item.is-revoked .ai-tl-dot,
 .ai-tl-item.is-refused .ai-tl-dot,
 .ai-tl-item.tone-no .ai-tl-dot { background: var(--danger); }
+/* A request's dot is big enough to hold its id, ringed in the request's status color. */
+.ai-tl-dot.has-id {
+  top: 6px;
+  left: -44px;
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  width: auto;
+  height: 30px;
+  padding: 0 5px;
+  border: 2px solid var(--muted-2);
+  border-radius: 15px;
+  background: var(--paper);
+  box-shadow: 0 0 0 3px var(--paper-2);
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.ai-tl-item.is-waiting .ai-tl-dot.has-id { border-color: var(--amber); color: var(--amber-ink); background: var(--amber-bg); }
+.ai-tl-item.is-granted .ai-tl-dot.has-id { border-color: var(--ok-ink); color: var(--ok-ink); background: var(--ok-bg); }
+.ai-tl-item:is(.is-denied, .is-revoked, .is-refused) .ai-tl-dot.has-id { border-color: var(--danger); color: var(--danger); background: var(--danger-wash); }
 .ai-tl-card {
   padding: 10px 12px;
   border: 1px solid var(--line);

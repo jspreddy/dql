@@ -551,7 +551,8 @@ export function attachAiPage(deps) {
     const list = el("ol", "ai-tl");
     for (const entry of requestThreads(item.events)) {
       const li = el("li", "ai-tl-item");
-      li.append(el("span", "ai-tl-dot"));
+      const dot = el("span", "ai-tl-dot");
+      li.append(dot);
       if (entry.event) {
         const told = describeEvent(entry.event);
         li.classList.add("is-event", `tone-${told.tone || "plain"}`);
@@ -572,7 +573,12 @@ export function attachAiPage(deps) {
       const card = el("article", "ai-tl-card");
       const top = el("div", "ai-tl-head");
       const who = el("span", "ai-tl-who");
-      who.append(requestBadge(entry.request), el("span", "ai-msg-who", entry.label || "Agent"), el("span", "", "asked for read access"));
+      // The request id sits in the card's dot on the timeline.
+      dot.classList.add("has-id");
+      dot.textContent = entry.request;
+      dot.dataset.testid = "ai-request-id";
+      dot.title = `Request ${entry.request}`;
+      who.append(el("span", "ai-msg-who", entry.label || "Agent"), el("span", "", "asked for read access"));
       top.append(who, el("span", "ai-tl-time", eventTime(entry.at, now)), el("span", `ai-pill is-${status.key}`, status.text));
       card.append(top);
       const request = pending.get(entry.request);
