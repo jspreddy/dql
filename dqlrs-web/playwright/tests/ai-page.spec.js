@@ -99,6 +99,15 @@ test("the AI page shows the MCP server, agents, requests, grants and each agent'
   await decide.getByRole("button", { name: "Run" }).click();
   await expect(decide).toContainText("Recommend not granting");
   await expect(log.locator("[data-kind='ran']")).toContainText("Ran, 1 row");
+  // The sender sits above each bubble, outside it, on the bubble's side: once per bubble.
+  const youRow = log.locator(".ai-msg.is-you").first();
+  await expect(youRow.getByTestId("ai-msg-from")).toHaveText("You");
+  await expect(youRow.locator(".ai-msg-card [data-testid='ai-msg-from']")).toHaveCount(0);
+  const fromBox = await youRow.getByTestId("ai-msg-from").boundingBox();
+  const bubbleBox = await youRow.locator(".ai-msg-card").boundingBox();
+  expect(fromBox.y + fromBox.height).toBeLessThanOrEqual(bubbleBox.y + 1);
+  expect(Math.abs(fromBox.x + fromBox.width - (bubbleBox.x + bubbleBox.width))).toBeLessThan(8);
+  await expect(log.locator(".ai-msg.is-agent").first().getByTestId("ai-msg-from")).toHaveText("M1");
   // Each chat event that belongs to a request starts with that request's id.
   await expect(log.locator("[data-kind='ran'] .ai-msg-part-head > *").first()).toHaveText("r1");
   await expect(log.locator("[data-kind='ran']")).toContainText("Recommend not granting");

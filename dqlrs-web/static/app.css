@@ -5064,10 +5064,10 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
 .ai-chat-decide[hidden] { display: none; }
 .ai-chat-decide > .ai-label { margin: 0 0 6px; }
 
-.ai-msg { display: flex; }
-.ai-msg.is-agent { justify-content: flex-start; }
-.ai-msg.is-you { justify-content: flex-end; }
-.ai-msg.is-system { justify-content: center; }
+.ai-msg { display: flex; flex-direction: column; }
+.ai-msg.is-agent { align-items: flex-start; }
+.ai-msg.is-you { align-items: flex-end; }
+.ai-msg.is-system { align-items: center; }
 
 .ai-msg-card {
   max-width: min(620px, 80%);
@@ -5093,7 +5093,7 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
 .ai-msg-card .ai-pill { display: inline-block; margin-top: 6px; }
 .ai-msg-card:has(.has-result) { max-width: min(820px, 92%); }
 /* One bubble per run of events from the same sender; each event is a part inside it. */
-.ai-msg-from { color: var(--label); font-weight: 700; }
+.ai-msg-from { margin: 0 4px 2px; color: var(--muted); font-size: 10.5px; opacity: 0.75; }
 .ai-msg-part + .ai-msg-part { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
 .ai-msg.is-you .ai-msg-part + .ai-msg-part { border-top-color: var(--teal-wash); }
 .ai-msg-part-head { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
@@ -5112,6 +5112,7 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
 }
 .ai-tl-who .ai-rid { margin-right: 2px; }
 .ai-msg-part-head .ai-msg-title { margin: 0; }
+.ai-msg-part:first-child > .ai-msg-part-head { margin-top: 0; }
 .ai-msg-part-head .ai-msg-meta { margin-left: auto; white-space: nowrap; }
 .ai-msg-part.tone-ok .ai-msg-title { color: var(--ok-ink); }
 .ai-msg-part.tone-no .ai-msg-title { color: var(--danger); }

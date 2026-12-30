@@ -523,7 +523,10 @@ export function attachAiPage(deps) {
     for (const group of chatGroups(item.events)) {
       const row = el("div", `ai-msg is-${group.side}`);
       const card = el("div", "ai-msg-card");
-      card.append(el("div", "ai-msg-meta ai-msg-from", group.who));
+      // The sender, once per bubble, as faint text above it on the bubble's own side.
+      const from = el("div", "ai-msg-from", group.who);
+      from.dataset.testid = "ai-msg-from";
+      row.append(from);
       for (const event of group.events) {
         if (event.kind === "ran" && event.request) ranRows.set(event.request, Number(event.rows) || 0);
         card.append(eventPart(event, waiting, now, ranRows.get(event.request), ranResult.get(event)));
