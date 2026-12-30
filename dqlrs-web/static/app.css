@@ -5262,10 +5262,11 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
   font-weight: 700;
   text-transform: uppercase;
 }
-/* Filled in the status color, with the page's own paper color for the text. */
-.ai-tl-item.is-waiting .ai-tl-dot.has-id { background: var(--amber); }
+/* Filled with the same colors as the warning, success and error notes (their icon and text
+   color), with the page's own paper color for the id. */
+.ai-tl-item.is-waiting .ai-tl-dot.has-id { background: var(--amber-ink); }
 .ai-tl-item.is-granted .ai-tl-dot.has-id { background: var(--ok-ink); }
-.ai-tl-item:is(.is-denied, .is-revoked, .is-refused) .ai-tl-dot.has-id { background: var(--danger); }
+.ai-tl-item:is(.is-denied, .is-revoked, .is-refused) .ai-tl-dot.has-id { background: var(--rose); }
 .ai-tl-card {
   padding: 10px 12px;
   border: 1px solid var(--line);
