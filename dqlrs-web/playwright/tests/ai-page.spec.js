@@ -150,25 +150,10 @@ test("the AI page over a session: two agents, several requests, grants, a deny a
   await expect(page.locator("[data-testid='result-note']", { hasText: "rows inserted" }).last()).toBeVisible();
   await page.locator("#mode-ai").click();
 
-  const token = await mcpToken(page, app);
-  const connect = async (name, version) => {
-    const init = await mcpCall(page, token, null, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name, version } },
-    });
-    return init.session;
-  };
-  let id = 10;
-  const ask = (session, query) =>
-    mcpCall(page, token, session, {
-      jsonrpc: "2.0",
-      id: (id += 1),
-      method: "tools/call",
-      params: { name: "request_access", arguments: { query } },
-    });
-  const status = async (answer) => JSON.parse((await answer).body.result.content[0].text).status;
+  const kit = agentKit(page, await mcpToken(page, app));
+  const connect = kit.connect;
+  const ask = kit.ask;
+  const status = kit.status;
   const decide = page.locator("#ai-chat-decide");
   const request = (rid) =>
     decide.locator(".grant-request").filter({ has: page.locator(".grant-meta", { hasText: new RegExp(`^M\\d+ · ${rid}$`) }) });
@@ -237,6 +222,144 @@ test("the AI page over a session: two agents, several requests, grants, a deny a
   await expect(events).toHaveCount(7);
   await expect(page.getByTestId("ai-grants-list")).not.toContainText("mcp_r1");
   await shot("6-cursor-history");
+});
+
+// Two named agents and their requests, as the over-time tests drive them.
+function agentKit(page, token) {
+  let id = 100;
+  return {
+    async connect(name, version) {
+      const init = await mcpCall(page, token, null, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name, version } },
+      });
+      return init.session;
+    },
+    ask(session, query) {
+      id += 1;
+      return mcpCall(page, token, session, {
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "request_access", arguments: { query } },
+      });
+    },
+    async status(answer) {
+      return JSON.parse((await answer).body.result.content[0].text).status;
+    },
+  };
+}
+
+test("the AI page's timeline view: full-width request cards to run, grant and deny in place", async ({ page, app }, testInfo) => {
+  test.slow();
+  const shot = (name) =>
+    page.screenshot({ path: playwrightArtifact(`ai-page-timeline-${name}-${testInfo.project.name}.png`) });
+  await openApp(page, app);
+  const people = uniqueName();
+  const orders = uniqueName();
+  app.trackTable(people);
+  app.trackTable(orders);
+  await replaceEditor(
+    page,
+    [
+      `DROP TABLE IF EXISTS ${people};`,
+      `DROP TABLE IF EXISTS ${orders};`,
+      `CREATE TABLE ${people} (id STRING HASH KEY, email STRING);`,
+      `CREATE TABLE ${orders} (id STRING HASH KEY, status STRING);`,
+      `INSERT INTO ${people} (id, email) VALUES ('1', 'ada@example.com'), ('2', 'grace@example.com');`,
+      `INSERT INTO ${orders} (id, status) VALUES ('1', 'open'), ('2', 'shipped'), ('3', 'open');`,
+    ].join("\n"),
+  );
+  await pressMod(page, "A");
+  await page.locator("#run").click();
+  await expect(page.locator("[data-testid='result-note']", { hasText: "rows inserted" }).last()).toBeVisible();
+  await page.locator("#mode-ai").click();
+
+  const kit = agentKit(page, await mcpToken(page, app));
+  const agent = (name) => page.getByTestId("ai-chat-item").filter({ hasText: name });
+  const card = (rid) => page.locator(`[data-testid='ai-tl-card'][data-request='${rid}']`);
+  const toggle = page.getByTestId("ai-view-toggle");
+
+  // Chat is the default. The switch sits in the center pane's title bar.
+  const cursor = await kit.connect("cursor", "2.1");
+  await expect(agent("cursor 2.1")).toBeVisible();
+  await expect(toggle.getByRole("radio", { name: "Chat" })).toHaveAttribute("aria-checked", "true");
+  await toggle.getByRole("radio", { name: "Timeline" }).click();
+  await expect(toggle.getByRole("radio", { name: "Timeline" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("ai-chat-log")).toHaveClass(/is-timeline/);
+
+  // 1. A request arrives as a full-width card, waiting, with Run and Deny inside it.
+  const r1 = kit.ask(cursor, `SCAN * FROM ${orders}`);
+  await expect(card("r1")).toHaveAttribute("data-status", "waiting");
+  await expect(card("r1")).toContainText("Waiting for you");
+  await expect(page.locator("#ai-chat-decide")).toBeHidden();
+  const log = await page.getByTestId("ai-chat-log").boundingBox();
+  const box = await card("r1").locator(".ai-tl-card").boundingBox();
+  expect(box.width).toBeGreaterThan(log.width * 0.85);
+  await shot("1-waiting");
+
+  // 2. Run inside the card shows the rows and the check, then Grant.
+  await card("r1").getByRole("button", { name: "Run" }).click();
+  await expect(card("r1")).toContainText("No sensitive");
+  await expect(card("r1").locator(".grant-request")).toContainText("shipped");
+  await shot("2-ran");
+  await card("r1").getByRole("button", { name: "Grant" }).click();
+  expect(await kit.status(r1)).toBe("granted");
+  await expect(card("r1")).toHaveAttribute("data-status", "granted");
+  await expect(card("r1").locator(".ai-tl-step")).toHaveCount(2);
+
+  // 3. A second request with emails is flagged and denied; it sits above the first.
+  const r2 = kit.ask(cursor, `SCAN * FROM ${people}`);
+  await expect(card("r2")).toHaveAttribute("data-status", "waiting");
+  await card("r2").getByRole("button", { name: "Run" }).click();
+  await expect(card("r2")).toContainText("Recommend not granting");
+  await card("r2").getByRole("button", { name: "Deny" }).click();
+  expect(await kit.status(r2)).toBe("denied");
+  await expect(card("r2")).toHaveAttribute("data-status", "denied");
+  await expect(page.getByTestId("ai-tl-card").first()).toHaveAttribute("data-request", "r2");
+
+  // 4. Revoke the first grant from a .dql run: its card turns red and lists the revoke.
+  await page.locator("#mode-query").click();
+  await replaceEditor(page, "REVOKE MCP READ ON TEMPTABLE mcp_r1;");
+  await page.locator("#run").click();
+  await expect(page.locator("[data-testid='result-note']", { hasText: "Revoked MCP read" })).toBeVisible();
+  await page.locator("#mode-ai").click();
+  await agent("cursor 2.1").click();
+  await expect(card("r1")).toHaveAttribute("data-status", "revoked");
+  await expect(card("r1").locator(".ai-tl-step[data-kind='revoked']")).toContainText("Read access revoked");
+  await shot("3-cursor-history");
+
+  // 5. Claude Code asks for two things at once: both cards wait at the top of its timeline.
+  const claude = await kit.connect("claude-code", "1.0");
+  const r3 = kit.ask(claude, `SCAN id, status FROM ${orders}`);
+  await expect(agent("claude-code 1.0")).toHaveAttribute("aria-label", /waiting for you/);
+  const r4 = kit.ask(claude, `SCAN email FROM ${people}`);
+  await agent("claude-code 1.0").click();
+  await expect(card("r3")).toHaveAttribute("data-status", "waiting");
+  await expect(card("r4")).toHaveAttribute("data-status", "waiting");
+  await card("r4").getByRole("button", { name: "Run" }).click();
+  await expect(card("r4")).toContainText("Recommend not granting");
+  await shot("4-two-waiting");
+  await card("r4").getByRole("button", { name: "Deny" }).click();
+  expect(await kit.status(r4)).toBe("denied");
+  await card("r3").getByRole("button", { name: "Run" }).click();
+  await card("r3").getByRole("button", { name: "Grant" }).click();
+  expect(await kit.status(r3)).toBe("granted");
+  await expect(page.locator("#mode-ai-count")).toBeHidden();
+  await shot("5-claude-decided");
+
+  // The view is kept for the next visit; Chat brings the chat back.
+  await page.reload();
+  await page.locator("#mode-ai").click();
+  await expect(page.getByTestId("ai-view-toggle").getByRole("radio", { name: "Timeline" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.getByTestId("ai-view-toggle").getByRole("radio", { name: "Chat" }).click();
+  await expect(page.getByTestId("ai-chat-log")).not.toHaveClass(/is-timeline/);
+  await expect(page.getByTestId("ai-chat-log").locator("[data-testid='ai-chat-event']").first()).toBeVisible();
 });
 
 test("the AI page's switch turns MCP off and on, and agent setup opens the MCP menu", async ({ page, app }) => {

@@ -86,6 +86,55 @@ export function describeEvent(event) {
   }
 }
 
+/**
+ * One agent's events as timeline entries, newest first. Events about the same request share an
+ * entry (its query, then what happened to it); events with no request stand alone.
+ */
+export function requestThreads(events) {
+  const entries = [];
+  const byRequest = new Map();
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!event) continue;
+    if (!event.request) {
+      entries.push({ event, at: event.at || 0 });
+      continue;
+    }
+    let thread = byRequest.get(event.request);
+    if (!thread) {
+      thread = { request: event.request, query: "", label: "", at: event.at || 0, events: [] };
+      byRequest.set(event.request, thread);
+      entries.push(thread);
+    }
+    if (event.kind === "request") {
+      thread.query = event.query || thread.query;
+      thread.label = event.label || thread.label;
+      thread.at = event.at || thread.at;
+    } else {
+      thread.events.push(event);
+    }
+  }
+  return entries.sort((a, b) => b.at - a.at);
+}
+
+/** Where a request stands: waiting for you, or the last decision made on it. */
+export function threadStatus(thread, waiting) {
+  if (waiting.has(thread.request)) return { key: "waiting", text: "Waiting for you" };
+  for (let i = thread.events.length - 1; i >= 0; i -= 1) {
+    switch (thread.events[i].kind) {
+      case "granted":
+        return { key: "granted", text: "Granted" };
+      case "denied":
+        return { key: "denied", text: "Denied" };
+      case "revoked":
+        return { key: "revoked", text: "Revoked" };
+      case "refused":
+        return { key: "refused", text: "Refused" };
+      default:
+    }
+  }
+  return { key: "open", text: "No decision" };
+}
+
 /** A clock time for today's events, or a date and time for older ones. */
 export function eventTime(ms, now = Date.now()) {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "";
@@ -141,6 +190,14 @@ export function attachAiPage(deps) {
   let chats = [];
   let selected = "";
   let timer = 0;
+  const VIEW_KEY = "dqlrs.aiCenterView";
+  let layout = "chat";
+  try {
+    if (localStorage.getItem(VIEW_KEY) === "timeline") layout = "timeline";
+  } catch {
+    // Storage can be off; the chat view is the default.
+  }
+  const viewToggle = buildViewToggle();
 
   const visible = () => !view.classList.contains("hidden");
 
@@ -223,13 +280,58 @@ export function attachAiPage(deps) {
     return "";
   }
 
+  // Chat | Timeline, in the center pane's title bar. The choice is kept for the next visit.
+  function buildViewToggle() {
+    const group = el("span", "settings-segment ai-view-toggle");
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-label", "Agent history view");
+    group.dataset.testid = "ai-view-toggle";
+    const choose = (value) => {
+      layout = value;
+      try {
+        localStorage.setItem(VIEW_KEY, value);
+      } catch {
+        // Not kept across visits when storage is off.
+      }
+      paintAgents();
+      group.querySelector(`[data-value="${value}"]`)?.focus();
+    };
+    for (const [value, text] of [
+      ["chat", "Chat"],
+      ["timeline", "Timeline"],
+    ]) {
+      const button = el("button", "", text);
+      button.type = "button";
+      button.setAttribute("role", "radio");
+      button.dataset.value = value;
+      button.addEventListener("click", () => choose(value));
+      button.addEventListener("keydown", (event) => {
+        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+        event.preventDefault();
+        choose(value === "chat" ? "timeline" : "chat");
+      });
+      group.append(button);
+    }
+    return group;
+  }
+
+  function paintViewToggle() {
+    for (const button of viewToggle.querySelectorAll("button")) {
+      const on = button.dataset.value === layout;
+      button.setAttribute("aria-checked", on ? "true" : "false");
+      button.tabIndex = on ? 0 : -1;
+    }
+  }
+
   function paintChat(item, waiting, now) {
     head.replaceChildren();
     log.replaceChildren();
+    log.classList.toggle("is-timeline", layout === "timeline");
     decide.replaceChildren();
     decide.hidden = true;
+    paintViewToggle();
     if (!item) {
-      head.append(el("span", "ai-chat-title", "Agents"));
+      head.append(el("span", "ai-chat-title", "Agents"), viewToggle);
       log.append(el("p", "ai-empty", "When an agent connects or asks for access, its timeline opens here."));
       return;
     }
@@ -245,9 +347,13 @@ export function attachAiPage(deps) {
       detail = label ? `Not connected · last seen as ${label}` : "Not connected";
     }
     title.append(el("span", "ai-meta ai-chat-detail-line", detail));
-    head.append(title);
+    head.append(title, viewToggle);
     if (!item.events.length) {
       log.append(el("p", "ai-empty", "No requests from this agent yet."));
+    }
+    if (layout === "timeline") {
+      paintTimeline(item, waiting, now);
+      return;
     }
     for (const event of item.events) log.append(eventCard(event, waiting, now));
     // Requests still waiting go at the foot, where a reply would be typed in a chat.
@@ -259,6 +365,78 @@ export function attachAiPage(deps) {
       for (const request of mine) decide.append(deps.renderGrantRequest(request));
     }
     log.scrollTop = log.scrollHeight;
+  }
+
+  // Newest first: one full-width card per request, on a vertical line. A request still waiting
+  // carries Run, its rows and Grant or Deny inside its card.
+  function paintTimeline(item, waiting, now) {
+    const pending = new Map(pendingRequests().map((request) => [request.id, request]));
+    const list = el("ol", "ai-tl");
+    for (const entry of requestThreads(item.events)) {
+      const li = el("li", "ai-tl-item");
+      li.append(el("span", "ai-tl-dot"));
+      if (entry.event) {
+        const told = describeEvent(entry.event);
+        li.classList.add("is-event", `tone-${told.tone || "plain"}`);
+        li.dataset.testid = "ai-tl-event";
+        const card = el("div", "ai-tl-card is-compact");
+        const top = el("div", "ai-tl-head");
+        top.append(el("span", "ai-tl-title", told.title), el("span", "ai-tl-time", eventTime(entry.event.at, now)));
+        card.append(top);
+        if (entry.event.table) {
+          const line = el("p", "ai-msg-line");
+          line.append("Temp table ", el("code", "ai-code", entry.event.table));
+          card.append(line);
+        }
+        li.append(card);
+        list.append(li);
+        continue;
+      }
+      const status = threadStatus(entry, waiting);
+      li.classList.add(`is-${status.key}`);
+      li.dataset.testid = "ai-tl-card";
+      li.dataset.request = entry.request;
+      li.dataset.status = status.key;
+      const card = el("article", "ai-tl-card");
+      const top = el("div", "ai-tl-head");
+      const who = el("span", "ai-tl-who");
+      who.append(el("span", "ai-msg-who", entry.label || "Agent"), el("span", "", `asked for read access · ${entry.request}`));
+      top.append(who, el("span", "ai-tl-time", eventTime(entry.at, now)), el("span", `ai-pill is-${status.key}`, status.text));
+      card.append(top);
+      const request = pending.get(entry.request);
+      if (request) {
+        card.append(deps.renderGrantRequest(request));
+      } else {
+        if (entry.query) card.append(deps.highlightQuery(entry.query));
+        if (entry.events.length) {
+          const steps = el("ol", "ai-tl-steps");
+          for (const event of entry.events) {
+            const told = describeEvent(event);
+            const step = el("li", `ai-tl-step tone-${told.tone || "plain"}`);
+            step.dataset.kind = event.kind || "";
+            const line = el("div", "ai-tl-step-line");
+            line.append(el("span", "ai-tl-step-title", told.title), el("span", "ai-tl-time", eventTime(event.at, now)));
+            step.append(line);
+            if (event.kind === "ran" && event.line) {
+              const clear = String(event.line).startsWith("No sensitive");
+              step.append(noteCard(event.line, clear ? "info" : "alert"));
+            }
+            if (event.table) {
+              const table = el("p", "ai-msg-line");
+              table.append("Temp table ", el("code", "ai-code", event.table));
+              step.append(table);
+            }
+            if (event.kind === "refused" && event.reason) step.append(el("p", "ai-msg-line", event.reason));
+            steps.append(step);
+          }
+          card.append(steps);
+        }
+      }
+      li.append(card);
+      list.append(li);
+    }
+    log.append(list);
+    log.scrollTop = 0;
   }
 
   function eventCard(event, waiting, now) {

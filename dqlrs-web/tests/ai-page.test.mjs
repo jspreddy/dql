@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { agentItems, agentRows, chatKey, describeEvent, eventTime, relativeTime, waitingLabels } from "../static/ai-page.js";
+import {
+  agentItems,
+  agentRows,
+  chatKey,
+  describeEvent,
+  eventTime,
+  relativeTime,
+  requestThreads,
+  threadStatus,
+  waitingLabels,
+} from "../static/ai-page.js";
 
 describe("relativeTime", () => {
   const now = Date.UTC(2026, 11, 29, 12, 0, 0);
@@ -78,5 +88,40 @@ describe("agentItems", () => {
     expect(items[1].online.map((client) => client.label)).toEqual(["M1"]);
     expect(items[2].online).toEqual([]);
     expect(chatKey({ id: "x" })).toBe("session:x");
+  });
+});
+
+describe("requestThreads", () => {
+  const events = [
+    { kind: "request", request: "r1", query: "SCAN * FROM a", label: "M1", at: 1 },
+    { kind: "ran", request: "r1", rows: 3, at: 2 },
+    { kind: "granted", request: "r1", table: "mcp_r1", at: 3 },
+    { kind: "request", request: "r2", query: "SCAN * FROM b", label: "M1", at: 4 },
+    { kind: "granted", table: "people", at: 5 },
+    { kind: "revoked", request: "r1", table: "mcp_r1", at: 6 },
+  ];
+  it("groups each request's events under it, newest request first", () => {
+    const entries = requestThreads(events);
+    expect(entries.map((entry) => entry.request || entry.event.kind)).toEqual(["granted", "r2", "r1"]);
+    const r1 = entries.find((entry) => entry.request === "r1");
+    expect(r1.query).toBe("SCAN * FROM a");
+    expect(r1.label).toBe("M1");
+    expect(r1.at).toBe(1);
+    expect(r1.events.map((event) => event.kind)).toEqual(["ran", "granted", "revoked"]);
+  });
+  it("is empty without events", () => {
+    expect(requestThreads(undefined)).toEqual([]);
+  });
+});
+
+describe("threadStatus", () => {
+  const thread = (...kinds) => ({ request: "r1", events: kinds.map((kind) => ({ kind })) });
+  it("is waiting while the request is pending, else its last decision", () => {
+    expect(threadStatus(thread("ran"), new Set(["r1"])).key).toBe("waiting");
+    expect(threadStatus(thread("ran", "granted"), new Set()).key).toBe("granted");
+    expect(threadStatus(thread("ran", "granted", "revoked"), new Set()).key).toBe("revoked");
+    expect(threadStatus(thread("denied"), new Set()).text).toBe("Denied");
+    expect(threadStatus(thread("refused"), new Set()).key).toBe("refused");
+    expect(threadStatus(thread(), new Set()).text).toBe("No decision");
   });
 });
