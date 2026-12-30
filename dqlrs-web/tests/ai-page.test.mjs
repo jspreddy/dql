@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   agentGrants,
   agentItems,
+  chatGroups,
   agentRows,
   chatKey,
   describeEvent,
@@ -172,5 +173,26 @@ describe("stepLabel", () => {
     expect(stepLabel({ kind: "denied" })).toBe("Denied");
     expect(stepLabel({ kind: "revoked", table: "mcp_r1" })).toBe("Revoked mcp_r1");
     expect(stepLabel({ kind: "refused" })).toBe("Refused by dqlrs");
+  });
+});
+
+describe("chatGroups", () => {
+  it("puts consecutive events from the same sender in one bubble", () => {
+    const groups = chatGroups([
+      { kind: "request", request: "r1", label: "M1" },
+      { kind: "request", request: "r2", label: "M1" },
+      { kind: "ran", request: "r1" },
+      { kind: "granted", request: "r1", table: "mcp_r1" },
+      { kind: "refused", request: "r3" },
+      { kind: "request", request: "r4", label: "M2" },
+      { kind: "request", request: "r5", label: "M1" },
+    ]);
+    expect(groups.map((group) => [group.who, group.events.length])).toEqual([
+      ["M1", 2],
+      ["You", 2],
+      ["dqlrs", 1],
+      ["M2", 1],
+      ["M1", 1],
+    ]);
   });
 });

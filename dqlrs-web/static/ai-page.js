@@ -153,6 +153,23 @@ export function agentGrants(events, grants) {
     .sort((a, b) => String(b.granted || "").localeCompare(String(a.granted || "")));
 }
 
+/**
+ * Consecutive events from the same sender (one agent label, the person, or dqlrs) as one chat
+ * bubble each: `[{ side, who, events }]`, oldest first.
+ */
+export function chatGroups(events) {
+  const groups = [];
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!event) continue;
+    const { side } = describeEvent(event);
+    const who = side === "agent" ? event.label || "Agent" : side === "you" ? "You" : "dqlrs";
+    const last = groups[groups.length - 1];
+    if (last && last.side === side && last.who === who) last.events.push(event);
+    else groups.push({ side, who, events: [event] });
+  }
+  return groups;
+}
+
 /** A short label for one step on a decided request's trail: the card already says the rest. */
 export function stepLabel(event) {
   return describeEvent(event).title;
@@ -395,9 +412,16 @@ export function attachAiPage(deps) {
     }
     // A grant or deny's result button shows the row count its Run reported.
     const ranRows = new Map();
-    for (const event of item.events) {
-      if (event.kind === "ran" && event.request) ranRows.set(event.request, Number(event.rows) || 0);
-      log.append(eventCard(event, waiting, now, ranRows.get(event.request)));
+    for (const group of chatGroups(item.events)) {
+      const row = el("div", `ai-msg is-${group.side}`);
+      const card = el("div", "ai-msg-card");
+      card.append(el("div", "ai-msg-meta ai-msg-from", group.who));
+      for (const event of group.events) {
+        if (event.kind === "ran" && event.request) ranRows.set(event.request, Number(event.rows) || 0);
+        card.append(eventPart(event, waiting, now, ranRows.get(event.request)));
+      }
+      row.append(card);
+      log.append(row);
     }
     // Requests still waiting go at the foot, where a reply would be typed in a chat.
     const ids = new Set(item.events.filter((event) => event.kind === "request").map((event) => event.request));
@@ -640,17 +664,19 @@ export function attachAiPage(deps) {
     return trail;
   }
 
-  function eventCard(event, waiting, now, ranRows) {
+  // One event inside a sender's bubble: its short title, time and request, then its details.
+  function eventPart(event, waiting, now, ranRows) {
     const told = describeEvent(event);
-    const row = el("div", `ai-msg is-${told.side}`);
-    row.dataset.kind = event.kind || "";
-    row.dataset.testid = "ai-chat-event";
-    const card = el("div", `ai-msg-card tone-${told.tone || "plain"}`);
-    const meta = el("div", "ai-msg-meta");
-    const who = told.side === "agent" ? event.label || "Agent" : told.side === "you" ? "You" : "dqlrs";
-    meta.append(el("span", "ai-msg-who", who), el("span", "", eventTime(event.at, now)));
+    const card = el("div", `ai-msg-part tone-${told.tone || "plain"}`);
+    card.dataset.kind = event.kind || "";
+    card.dataset.testid = "ai-chat-event";
+    const head = el("div", "ai-msg-part-head");
+    head.append(el("span", "ai-msg-title", told.title));
+    const meta = el("span", "ai-msg-meta");
+    meta.append(el("span", "", eventTime(event.at, now)));
     if (event.request) meta.append(el("span", "", event.request));
-    card.append(meta, el("p", "ai-msg-title", told.title));
+    head.append(meta);
+    card.append(head);
     if (event.kind === "request" && event.query) {
       card.append(deps.highlightQuery(event.query));
       if (waiting.has(event.request)) card.append(el("span", "ai-pill is-waiting", "Waiting for you"));
@@ -661,8 +687,7 @@ export function attachAiPage(deps) {
     }
     if (event.kind === "refused" && event.reason) card.append(el("p", "ai-msg-line", event.reason));
     if (event.result) resultToggle(event, card, ranRows);
-    row.append(card);
-    return row;
+    return card;
   }
 
   function paintGrants() {
