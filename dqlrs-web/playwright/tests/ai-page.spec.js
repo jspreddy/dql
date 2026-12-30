@@ -125,6 +125,120 @@ test("the AI page shows the MCP server, agents, requests, grants and each agent'
   await page.screenshot({ path: playwrightArtifact(`ai-page-${testInfo.project.name}.png`) });
 });
 
+test("the AI page over a session: two agents, several requests, grants, a deny and a revoke", async ({ page, app }, testInfo) => {
+  test.slow();
+  const shot = (name) =>
+    page.screenshot({ path: playwrightArtifact(`ai-page-over-time-${name}-${testInfo.project.name}.png`) });
+  await openApp(page, app);
+  const people = uniqueName();
+  const orders = uniqueName();
+  app.trackTable(people);
+  app.trackTable(orders);
+  await replaceEditor(
+    page,
+    [
+      `DROP TABLE IF EXISTS ${people};`,
+      `DROP TABLE IF EXISTS ${orders};`,
+      `CREATE TABLE ${people} (id STRING HASH KEY, email STRING);`,
+      `CREATE TABLE ${orders} (id STRING HASH KEY, status STRING);`,
+      `INSERT INTO ${people} (id, email) VALUES ('1', 'ada@example.com'), ('2', 'grace@example.com');`,
+      `INSERT INTO ${orders} (id, status) VALUES ('1', 'open'), ('2', 'shipped'), ('3', 'open');`,
+    ].join("\n"),
+  );
+  await pressMod(page, "A");
+  await page.locator("#run").click();
+  await expect(page.locator("[data-testid='result-note']", { hasText: "rows inserted" }).last()).toBeVisible();
+  await page.locator("#mode-ai").click();
+
+  const token = await mcpToken(page, app);
+  const connect = async (name, version) => {
+    const init = await mcpCall(page, token, null, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name, version } },
+    });
+    return init.session;
+  };
+  let id = 10;
+  const ask = (session, query) =>
+    mcpCall(page, token, session, {
+      jsonrpc: "2.0",
+      id: (id += 1),
+      method: "tools/call",
+      params: { name: "request_access", arguments: { query } },
+    });
+  const status = async (answer) => JSON.parse((await answer).body.result.content[0].text).status;
+  const decide = page.locator("#ai-chat-decide");
+  const request = (rid) =>
+    decide.locator(".grant-request").filter({ has: page.locator(".grant-meta", { hasText: new RegExp(`^M\\d+ · ${rid}$`) }) });
+  const log = page.getByTestId("ai-chat-log");
+  const events = log.locator("[data-testid='ai-chat-event']");
+  const agent = (name) => page.getByTestId("ai-chat-item").filter({ hasText: name });
+
+  // 1. Cursor connects and asks for the orders table.
+  const cursor = await connect("cursor", "2.1");
+  await expect(agent("cursor 2.1")).toContainText("Connected, no requests yet");
+  const r1 = ask(cursor, `SCAN * FROM ${orders}`);
+  await expect(request("r1")).toBeVisible();
+  await shot("1-first-request");
+
+  // 2. Run shows nothing sensitive; grant it. Cursor then asks for people, which has emails.
+  await request("r1").getByRole("button", { name: "Run" }).click();
+  await expect(request("r1")).toContainText("No sensitive");
+  await request("r1").getByRole("button", { name: "Grant" }).click();
+  expect(await status(r1)).toBe("granted");
+  const r2 = ask(cursor, `SCAN * FROM ${people}`);
+  await expect(request("r2")).toBeVisible();
+  await request("r2").getByRole("button", { name: "Run" }).click();
+  await expect(request("r2")).toContainText("Recommend not granting");
+  await expect(events).toHaveCount(5);
+  await shot("2-second-request-flagged");
+
+  // 3. Deny the emails.
+  await request("r2").getByRole("button", { name: "Deny" }).click();
+  expect(await status(r2)).toBe("denied");
+  await expect(log.locator("[data-kind='denied']")).toContainText("You denied it");
+  await expect(decide).toBeHidden();
+  await shot("3-denied");
+
+  // 4. Claude Code connects and asks for two things at once; both wait at the foot of its chat.
+  const claude = await connect("claude-code", "1.0");
+  const r3 = ask(claude, `SCAN id, status FROM ${orders}`);
+  await expect(agent("claude-code 1.0")).toHaveAttribute("aria-label", /waiting for you/);
+  const r4 = ask(claude, `SCAN email FROM ${people}`);
+  await agent("claude-code 1.0").click();
+  await expect(request("r3")).toBeVisible();
+  await expect(request("r4")).toBeVisible();
+  await expect(decide).toContainText("2 need your decision");
+  await expect(page.locator("#mode-ai-count")).toHaveText("2");
+  await shot("4-two-waiting");
+
+  // 5. Grant the order statuses, deny the emails.
+  await request("r3").getByRole("button", { name: "Run" }).click();
+  await expect(request("r3")).toContainText("No sensitive");
+  await request("r3").getByRole("button", { name: "Grant" }).click();
+  expect(await status(r3)).toBe("granted");
+  await request("r4").getByRole("button", { name: "Deny" }).click();
+  expect(await status(r4)).toBe("denied");
+  await expect(page.locator("#mode-ai-count")).toBeHidden();
+  await expect(page.getByTestId("ai-grants-list")).toContainText("mcp_r1");
+  await expect(page.getByTestId("ai-grants-list")).toContainText("mcp_r3");
+  await shot("5-claude-decided");
+
+  // 6. Revoke Cursor's grant from a .dql run; it lands on Cursor's timeline.
+  await page.locator("#mode-query").click();
+  await replaceEditor(page, "REVOKE MCP READ ON TEMPTABLE mcp_r1;");
+  await page.locator("#run").click();
+  await expect(page.locator("[data-testid='result-note']", { hasText: "Revoked MCP read" })).toBeVisible();
+  await page.locator("#mode-ai").click();
+  await agent("cursor 2.1").click();
+  await expect(log.locator("[data-kind='revoked']")).toContainText("Read access revoked");
+  await expect(events).toHaveCount(7);
+  await expect(page.getByTestId("ai-grants-list")).not.toContainText("mcp_r1");
+  await shot("6-cursor-history");
+});
+
 test("the AI page's switch turns MCP off and on, and agent setup opens the MCP menu", async ({ page, app }) => {
   await openApp(page, app);
   await page.locator("#mode-ai").click();
