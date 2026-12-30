@@ -501,3 +501,75 @@ test("the AI page's switch turns MCP off and on, and agent setup opens the MCP m
   await expect(page.locator("#mcp-pop")).toBeVisible();
   await expect(page.locator("#mcp-pop-title")).toHaveText("MCP server");
 });
+
+test("a restart puts a bar in the chat and timeline, and earlier grants end", async ({ page, app }, testInfo) => {
+  test.slow();
+  const shot = (name) => page.screenshot({ path: playwrightArtifact(`ai-page-restart-${name}-${testInfo.project.name}.png`) });
+  await openApp(page, app);
+  const orders = uniqueName();
+  app.trackTable(orders);
+  await replaceEditor(
+    page,
+    [
+      `DROP TABLE IF EXISTS ${orders};`,
+      `CREATE TABLE ${orders} (id STRING HASH KEY, status STRING);`,
+      `INSERT INTO ${orders} (id, status) VALUES ('1', 'open'), ('2', 'shipped');`,
+    ].join("\n"),
+  );
+  await pressMod(page, "A");
+  await page.locator("#run").click();
+  await expect(page.locator("[data-testid='result-note']", { hasText: "rows inserted" }).last()).toBeVisible();
+  await page.locator("#mode-ai").click();
+
+  // Before the restart: Cursor asks, and the request is run and granted.
+  // The token is shown only when dqlrs makes it; after the restart the same one still works.
+  const token = await mcpToken(page, app);
+  const kit = agentKit(page, token);
+  const cursor = await kit.connect("cursor", "2.1");
+  const r1 = kit.ask(cursor, `SCAN * FROM ${orders}`);
+  const decide = page.locator("#ai-chat-decide");
+  await decide.getByRole("button", { name: "Run" }).click();
+  await expect(decide).toContainText("No sensitive");
+  await decide.getByRole("button", { name: "Grant" }).click();
+  expect(await kit.status(r1)).toBe("granted");
+  const log = page.getByTestId("ai-chat-log");
+  await expect(log.locator("[data-kind='granted']")).toContainText("Granted as mcp_r1");
+  await expect(log.getByTestId("ai-restart")).toHaveCount(0);
+
+  // Restart dqlrs web; the timeline comes back from the encrypted cache.
+  await app.restart();
+  await page.goto(app.baseURL);
+  await page.locator("#mode-ai").click();
+  await page.getByTestId("ai-chat-item").filter({ hasText: "cursor 2.1" }).click();
+
+  // Chat: a bar after the grant says dqlrs restarted and earlier grants are gone.
+  const bar = log.getByTestId("ai-restart");
+  await expect(bar).toHaveCount(1);
+  await expect(bar).toContainText("dqlrs restarted");
+  await expect(bar).toContainText("grants made before this no longer exist");
+  const grantedBox = await log.locator("[data-kind='granted']").boundingBox();
+  expect((await bar.boundingBox()).y).toBeGreaterThan(grantedBox.y);
+  await expect(page.locator("#ai-grants-body")).toContainText("No grants.");
+  await shot("1-chat");
+
+  // Timeline: the same bar above the request, which now reads ended, not granted.
+  await page.getByTestId("ai-view-toggle").getByRole("radio", { name: "Timeline" }).click();
+  const card = page.locator("[data-testid='ai-tl-card'][data-request='r1']");
+  await expect(card).toHaveAttribute("data-status", "ended");
+  await expect(card.locator(".ai-pill")).toHaveText("Ended by restart");
+  const tlBar = log.getByTestId("ai-restart");
+  await expect(tlBar).toHaveCount(1);
+  expect((await tlBar.boundingBox()).y).toBeLessThan((await card.boundingBox()).y);
+  await shot("2-timeline");
+
+  // The bar is stored with the agent's next event, once, and stays in place.
+  await page.getByTestId("ai-view-toggle").getByRole("radio", { name: "Chat" }).click();
+  const again = agentKit(page, token);
+  const cursorAgain = await again.connect("cursor", "2.1");
+  again.ask(cursorAgain, `SCAN id FROM ${orders}`);
+  await expect(log.locator("[data-kind='request']")).toHaveCount(2);
+  await expect(log.getByTestId("ai-restart")).toHaveCount(1);
+  const barY = (await log.getByTestId("ai-restart").boundingBox()).y;
+  expect(barY).toBeLessThan((await log.locator("[data-kind='request']").last().boundingBox()).y);
+  await decide.getByRole("button", { name: "Deny" }).click();
+});

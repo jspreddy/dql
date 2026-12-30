@@ -220,13 +220,18 @@ export const test = base.extend({
     if (!binary) {
       throw new Error("dqlrs was not found. Build rust-impl or set DQLRS_BIN.");
     }
-    const chunks = [];
+    let chunks = [];
     const args = ["web", "--dir", workspace, "--listen", `127.0.0.1:${port}`, "-H", "localhost", "-p", "8000", "-r", "us-west-1"];
     if (mcp) args.push("--mcp");
-    const child = spawn(
-      binary,
-      args,
-      {
+    const baseURL = `http://127.0.0.1:${port}`;
+    const tables = [];
+    const log = () => Buffer.concat(chunks).toString("utf8");
+    let child = null;
+    // Start the server and redeem its launch link through the context, so every page in it
+    // has the session cookie.
+    const start = async () => {
+      chunks = [];
+      child = spawn(binary, args, {
         cwd,
         env: {
           ...process.env,
@@ -238,21 +243,19 @@ export const test = base.extend({
           ...cacheKeyEnv(configHome, cacheLock),
         },
         stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    child.stdout.on("data", (chunk) => chunks.push(chunk));
-    child.stderr.on("data", (chunk) => chunks.push(chunk));
-    const baseURL = `http://127.0.0.1:${port}`;
-    const tables = [];
-    try {
-      const log = () => Buffer.concat(chunks).toString("utf8");
+      });
+      child.stdout.on("data", (chunk) => chunks.push(chunk));
+      child.stderr.on("data", (chunk) => chunks.push(chunk));
       await waitForServer(baseURL, child, log);
-      // Redeem the launch link through the context, so every page in it has the session cookie.
-      const launchURL = await waitForLaunchURL(child, log);
-      const launched = await context.request.get(launchURL, { maxRedirects: 0 });
+      const url = await waitForLaunchURL(child, log);
+      const launched = await context.request.get(url, { maxRedirects: 0 });
       if (launched.status() !== 303) {
         throw new Error(`launch link answered ${launched.status()}\n${log()}`);
       }
+      return url;
+    };
+    try {
+      const launchURL = await start();
       await use({
         baseURL,
         // Already redeemed by the time a test runs: opening it again is refused.
@@ -266,6 +269,12 @@ export const test = base.extend({
         trackTable(name) {
           tables.push(name);
         },
+        // Stop the server and start it again on the same port, workspace and config folder,
+        // as a person would restart dqlrs web. Pages need a reload afterwards.
+        async restart() {
+          await stopChild(child);
+          await start();
+        },
         // Run a command with `dqlrs -c`, so the web server only learns of it by listing.
         command(text) {
           const result = runCommand(binary, text, configHome);
@@ -277,7 +286,7 @@ export const test = base.extend({
       });
     } finally {
       for (const name of tables) dropTable(binary, name);
-      await stopChild(child);
+      if (child) await stopChild(child);
       fs.rmSync(workspace, { recursive: true, force: true });
       fs.rmSync(configHome, { recursive: true, force: true });
       if (isolateCwd) fs.rmSync(cwd, { recursive: true, force: true });

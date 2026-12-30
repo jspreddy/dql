@@ -227,3 +227,20 @@ describe("scrollPlan", () => {
     expect(scrollPlan({ sameView: true, changed: true, idleMs: 2000 })).toBe("latest");
   });
 });
+
+describe("restarts", () => {
+  it("ends a grant made before a later restart", () => {
+    const thread = { request: "r1", events: [{ kind: "granted", at: 100 }] };
+    expect(threadStatus(thread, new Set(), [])).toMatchObject({ key: "granted" });
+    expect(threadStatus(thread, new Set(), [50])).toMatchObject({ key: "granted" });
+    expect(threadStatus(thread, new Set(), [200])).toMatchObject({ key: "ended", text: "Ended by restart" });
+  });
+  it("gives a restart its own place in the chat", () => {
+    const groups = chatGroups([
+      { kind: "refused", request: "r1" },
+      { kind: "restart", at: 5 },
+      { kind: "refused", request: "r2" },
+    ]);
+    expect(groups.map((group) => group.side)).toEqual(["system", "restart", "system"]);
+  });
+});

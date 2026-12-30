@@ -48,6 +48,9 @@ struct Inner {
 
 pub struct Chats {
     inner: Mutex<Inner>,
+    /// When this process started (unix ms). A chat with events from before it gets a restart
+    /// marker, since grants live in memory and did not survive.
+    started: u64,
 }
 
 /// Where a chat's events come from: who, and how the chat is named.
@@ -84,8 +87,13 @@ impl Default for Chats {
 
 impl Chats {
     pub fn new() -> Self {
+        Self::started_at(unix_ms())
+    }
+
+    fn started_at(started: u64) -> Self {
         Self {
             inner: Mutex::new(Inner::default()),
+            started,
         }
     }
 
@@ -117,6 +125,9 @@ impl Chats {
             events: Vec::new(),
         });
         chat.name = title;
+        if needs_restart(chat, self.started) {
+            chat.events.push(restart_event(self.started));
+        }
         chat.events.push(event);
         let extra = chat.events.len().saturating_sub(MAX_EVENTS);
         chat.events.drain(..extra);
@@ -133,12 +144,18 @@ impl Chats {
             .chats
             .iter()
             .map(|(key, chat)| {
+                // A chat with nothing since this process started ends with the restart, shown
+                // here; it is stored once the chat gets its next event.
+                let mut events = chat.events.clone();
+                if needs_restart(chat, self.started) {
+                    events.push(restart_event(self.started));
+                }
                 json!({
                     "key": key,
                     "name": chat.name,
                     "shared": key == SHARED_CHAT,
                     "last_at": last_at(chat),
-                    "events": chat.events,
+                    "events": events,
                 })
             })
             .collect();
@@ -156,6 +173,15 @@ impl Chats {
 
 fn path(workspace: &Path, connection: &str) -> PathBuf {
     workspace_cache::connection_dir(workspace, connection).join(FILE_NAME)
+}
+
+/// Whether a chat's events all come from before this process started.
+fn needs_restart(chat: &Chat, started: u64) -> bool {
+    !chat.events.is_empty() && last_at(chat) < started
+}
+
+fn restart_event(started: u64) -> Value {
+    json!({"kind": "restart", "at": started})
 }
 
 fn last_at(chat: &Chat) -> u64 {
@@ -323,5 +349,68 @@ mod tests {
         chats.record(dir.path(), "conn-a", &agent, json!({"kind": "request"}));
         let other = chats.list(dir.path(), "conn-b");
         assert_eq!(other["chats"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_restart_marks_chats_that_carry_on_from_an_earlier_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = Chats::started_at(1);
+        before.record(
+            dir.path(),
+            "conn",
+            &who("s1", Some("Cursor"), "M1"),
+            json!({"kind": "granted", "request": "r1", "table": "mcp_r1"}),
+        );
+        // The same process never marks itself.
+        assert_eq!(
+            before.list(dir.path(), "conn")["chats"][0]["events"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // A later process: the transcript carries over (as it would from disk), its events
+        // older than the new process's start.
+        let started = unix_ms();
+        let after = Chats::started_at(started);
+        {
+            let mut carried = before.inner.lock().unwrap().chats.clone();
+            for chat in carried.values_mut() {
+                for event in &mut chat.events {
+                    event["at"] = json!(started - 10_000);
+                }
+            }
+            let mut inner = after.inner.lock().unwrap();
+            inner.chats = carried;
+            inner.connection = Some("conn".into());
+            inner.loaded = true;
+        }
+        let listed = after.list(dir.path(), "conn");
+        let events = listed["chats"][0]["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1]["kind"], "restart");
+        assert_eq!(events[1]["at"], started);
+
+        // The next event stores the marker once, before itself.
+        after.record(
+            dir.path(),
+            "conn",
+            &who("s2", Some("Cursor"), "M1"),
+            json!({"kind": "request", "request": "r1"}),
+        );
+        after.record(
+            dir.path(),
+            "conn",
+            &who("s2", Some("Cursor"), "M1"),
+            json!({"kind": "ran", "request": "r1"}),
+        );
+        let kinds: Vec<String> = after.list(dir.path(), "conn")["chats"][0]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["kind"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(kinds, ["granted", "restart", "request", "ran"]);
     }
 }

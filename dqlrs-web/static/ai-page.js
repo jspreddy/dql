@@ -71,6 +71,8 @@ export function describeEvent(event) {
   switch (event.kind) {
     case "request":
       return { side: "agent", title: "Asked for read access", tone: "ask" };
+    case "restart":
+      return { side: "system", title: "dqlrs restarted", tone: "restart" };
     case "ran":
       return { side: "you", title: `Ran, ${rows} ${rows === 1 ? "row" : "rows"}`, tone: "ran" };
     case "granted": {
@@ -120,12 +122,17 @@ export function requestThreads(events) {
   return entries.sort((a, b) => b.at - a.at);
 }
 
-/** Where a request stands: waiting for you, or the last decision made on it. */
-export function threadStatus(thread, waiting) {
+/**
+ * Where a request stands: waiting for you, or the last decision made on it. Grants live in
+ * memory, so a grant made before a later restart (`restarts`: their times) has ended.
+ */
+export function threadStatus(thread, waiting, restarts = []) {
   if (waiting.has(thread.request)) return { key: "waiting", text: "Waiting for you" };
   for (let i = thread.events.length - 1; i >= 0; i -= 1) {
-    switch (thread.events[i].kind) {
+    const event = thread.events[i];
+    switch (event.kind) {
       case "granted":
+        if (restarts.some((at) => at > (event.at || 0))) return { key: "ended", text: "Ended by restart" };
         return { key: "granted", text: "Granted" };
       case "denied":
         return { key: "denied", text: "Denied" };
@@ -161,6 +168,10 @@ export function chatGroups(events) {
   const groups = [];
   for (const event of Array.isArray(events) ? events : []) {
     if (!event) continue;
+    if (event.kind === "restart") {
+      groups.push({ side: "restart", who: "", events: [event] });
+      continue;
+    }
     const { side } = describeEvent(event);
     const who = side === "agent" ? event.label || "Agent" : side === "you" ? "You" : "dqlrs";
     const last = groups[groups.length - 1];
@@ -521,6 +532,10 @@ export function attachAiPage(deps) {
     const ranRows = new Map();
     const ranResult = ranResults(item.events);
     for (const group of chatGroups(item.events)) {
+      if (group.side === "restart") {
+        log.append(restartBar(group.events[0], now));
+        continue;
+      }
       const row = el("div", `ai-msg is-${group.side}`);
       const card = el("div", "ai-msg-card");
       // The sender, once per bubble, as faint text above it on the bubble's own side.
@@ -547,12 +562,17 @@ export function attachAiPage(deps) {
   // Newest first: one full-width card per request, on a vertical line. A request still waiting
   // carries Run, its rows and Grant or Deny inside its card.
   function paintTimeline(item, waiting, now) {
+    const restarts = item.events.filter((event) => event.kind === "restart").map((event) => event.at || 0);
     const pending = new Map(pendingRequests().map((request) => [request.id, request]));
     const list = el("ol", "ai-tl");
     for (const entry of requestThreads(item.events)) {
       const li = el("li", "ai-tl-item");
       const dot = el("span", "ai-tl-dot");
       li.append(dot);
+      if (entry.event?.kind === "restart") {
+        list.append(restartBar(entry.event, now, "li"));
+        continue;
+      }
       if (entry.event) {
         const told = describeEvent(entry.event);
         li.classList.add("is-event", `tone-${told.tone || "plain"}`);
@@ -565,7 +585,7 @@ export function attachAiPage(deps) {
         list.append(li);
         continue;
       }
-      const status = threadStatus(entry, waiting);
+      const status = threadStatus(entry, waiting, restarts);
       li.classList.add(`is-${status.key}`);
       li.dataset.testid = "ai-tl-card";
       li.dataset.request = entry.request;
@@ -778,6 +798,20 @@ export function attachAiPage(deps) {
       if (event.kind === "refused" && event.reason) trail.append(el("li", "ai-tl-step-reason", event.reason));
     }
     return trail;
+  }
+
+  // A full-width bar where dqlrs restarted: grants live in memory, so earlier ones are gone.
+  function restartBar(event, now, tag = "div") {
+    const bar = el(tag, "ai-restart");
+    bar.dataset.testid = "ai-restart";
+    bar.setAttribute("role", "separator");
+    const text = el("span", "ai-restart-text");
+    text.append(
+      el("strong", "", "dqlrs restarted"),
+      el("span", "", ` · ${eventTime(event.at, now)} · grants made before this no longer exist`),
+    );
+    bar.append(text);
+    return bar;
   }
 
   // The request id, the handle people use for a request, as a badge in front.

@@ -5309,3 +5309,21 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
   .ai-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
   .ai-settings { max-height: 40vh; border-left: 0; border-top: 1px solid var(--line-strong); }
 }
+
+/* Where dqlrs restarted, across the chat or timeline: a line with the note in the middle. */
+.ai-restart {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  list-style: none;
+}
+.ai-restart::before,
+.ai-restart::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.ai-restart-text { flex: none; max-width: 80%; text-align: center; }
+.ai-restart-text strong { color: var(--text-secondary); font-weight: 650; }
+.ai-tl > .ai-restart { position: relative; margin-left: -44px; }
+.ai-pill.is-ended { background: var(--hover-quiet); color: var(--muted); }
+.ai-tl-item.is-ended .ai-tl-dot.has-id { background: var(--muted-2); }
