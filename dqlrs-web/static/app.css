@@ -5252,19 +5252,20 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
   width: auto;
   height: 30px;
   padding: 0 5px;
-  border: 2px solid var(--muted-2);
+  border: 0;
   border-radius: 15px;
-  background: var(--paper);
+  background: var(--muted-2);
   box-shadow: 0 0 0 3px var(--paper-2);
-  color: var(--text-secondary);
+  color: var(--paper);
   font-family: var(--mono);
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
 }
-.ai-tl-item.is-waiting .ai-tl-dot.has-id { border-color: var(--amber); color: var(--amber-ink); background: var(--amber-bg); }
-.ai-tl-item.is-granted .ai-tl-dot.has-id { border-color: var(--ok-ink); color: var(--ok-ink); background: var(--ok-bg); }
-.ai-tl-item:is(.is-denied, .is-revoked, .is-refused) .ai-tl-dot.has-id { border-color: var(--danger); color: var(--danger); background: var(--danger-wash); }
+/* Filled in the status color, with the page's own paper color for the text. */
+.ai-tl-item.is-waiting .ai-tl-dot.has-id { background: var(--amber); }
+.ai-tl-item.is-granted .ai-tl-dot.has-id { background: var(--ok-ink); }
+.ai-tl-item:is(.is-denied, .is-revoked, .is-refused) .ai-tl-dot.has-id { background: var(--danger); }
 .ai-tl-card {
   padding: 10px 12px;
   border: 1px solid var(--line);
