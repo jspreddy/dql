@@ -1,13 +1,11 @@
 import { test, expect } from "../support/app.js";
-import { pressMod, replaceEditor } from "../support/helpers.js";
+import { boxesOf, pressMod, replaceEditor } from "../support/helpers.js";
 
 test("title search sits on the title bar and opens a matching query", async ({ page, app }) => {
   await page.goto(`${app.baseURL}/`);
   await expect(page.locator("#file-name")).toHaveText("edit.dql");
 
-  const searchBox = await page.locator("#title-search").boundingBox();
-  const modes = await page.locator(".modes").boundingBox();
-  const settings = await page.locator("#settings-toggle").boundingBox();
+  const [searchBox, modes, settings] = await boxesOf(page, ["#title-search", ".modes", "#settings-toggle"]);
   expect(searchBox.x).toBeGreaterThan(modes.x + modes.width - 1);
   expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(settings.x + 1);
 

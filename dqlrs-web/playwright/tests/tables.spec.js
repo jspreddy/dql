@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "../support/app.js";
 import { playwrightArtifact } from "../support/artifacts.js";
-import { colorPattern, comboLabels, openResultPane, pick, pressMod, replaceEditor, themeColor } from "../support/helpers.js";
+import { boxesOf, colorPattern, comboLabels, openResultPane, pick, pressMod, replaceEditor, themeColor } from "../support/helpers.js";
 
 test("opens the table browser from the #tables hash", async ({ page, app }) => {
   await page.goto(`${app.baseURL}/#tables`);
@@ -75,8 +75,7 @@ test("settings menu clears the table cache", async ({ page, app }) => {
   await first;
   await expect(page.locator("#table-cache")).toBeVisible();
 
-  const settings = await page.locator("#settings-toggle").boundingBox();
-  const theme = await page.locator("#theme-toggle").boundingBox();
+  const [settings, theme] = await boxesOf(page, ["#settings-toggle", "#theme-toggle"]);
   expect(settings.x + settings.width).toBeLessThanOrEqual(theme.x + 1);
   expect(Math.abs(settings.y - theme.y)).toBeLessThan(4);
 

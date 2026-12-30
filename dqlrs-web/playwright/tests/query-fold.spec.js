@@ -57,15 +57,20 @@ test("the gutter shows fold icons and guides for a multiline query", async ({ pa
 });
 
 test("a folded query keeps the run frame's full width", async ({ page }, testInfo) => {
-  await page.locator(".cm-line").first().click();
   const fill = page.locator(".cm-run-fill");
+  const height = async () => (await fill.boundingBox())?.height ?? 0;
+  // The frame moves on the next animation frame, and is already visible around SELECT 1, where
+  // the cursor starts. Its height says when it has moved to the query, and then to the fold.
   await expect(fill).toBeVisible();
+  const single = await height();
+  await page.locator(".cm-line").first().click();
+  await expect.poll(height).toBeGreaterThan(single);
   const open = await fill.boundingBox();
   await page.locator(".cm-gutters").hover();
   await page.locator('[data-testid="query-fold"]').click();
   await expect(page.locator(".cm-foldPlaceholder")).toBeVisible();
   await page.locator(".cm-line").first().click();
-  await expect(fill).toBeVisible();
+  await expect.poll(height).toBeLessThan(open.height);
   const folded = await fill.boundingBox();
   expect(Math.abs(folded.x - open.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(folded.width - open.width)).toBeLessThanOrEqual(1);

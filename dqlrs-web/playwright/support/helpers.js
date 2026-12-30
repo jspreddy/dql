@@ -103,6 +103,21 @@ export async function openApp(page, app) {
   await reveal(page, "queries/edit.dql");
 }
 
+/**
+ * Boxes of several elements, all read in one frame. Use it to compare positions in the header:
+ * its pills change width as the page loads, so separate boundingBox calls can straddle a shift.
+ */
+export async function boxesOf(page, selectors) {
+  return page.evaluate(
+    (list) =>
+      list.map((selector) => {
+        const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    selectors,
+  );
+}
+
 export async function replaceEditor(page, text) {
   await page.locator("#editor-content").click();
   await pressMod(page, "A");
