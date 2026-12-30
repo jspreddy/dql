@@ -4496,14 +4496,15 @@ function renderGrantRequest(request) {
   const query = highlightedQuery(request.query || "", "grant-query");
   query.dataset.testid = "grant-query";
   block.append(who, query);
+  // The rows first, then what the check found in them.
+  const rows = Array.isArray(request.rows) ? request.rows : [];
+  if (rows.length) {
+    block.append(renderGrantRows(rows, request.total));
+  }
   if (request.classification && request.classification.line) {
     const opaque = Array.isArray(request.classification.opaque) && request.classification.opaque.length > 0;
     const clear = String(request.classification.line).startsWith("No sensitive") && !opaque;
     block.append(noteCard(request.classification.line, clear ? "info" : "alert"));
-  }
-  const rows = Array.isArray(request.rows) ? request.rows : [];
-  if (rows.length) {
-    block.append(renderGrantRows(rows, request.total));
   }
   const actions = document.createElement("div");
   actions.className = "grant-actions";

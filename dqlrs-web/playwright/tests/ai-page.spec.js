@@ -107,18 +107,25 @@ test("the AI page shows the MCP server, agents, requests, grants and each agent'
   await expect(page.locator("#mode-ai-count")).toBeHidden();
   await expect(log.locator("[data-kind='granted']")).toContainText("Granted as mcp_r1");
   // The result Run showed sits behind a small button on the grant, closed at first.
-  const grantedBubble = log.locator("[data-kind='granted']");
-  const resultButton = grantedBubble.getByTestId("ai-result-toggle");
+  const ranPart = log.locator("[data-kind='ran']");
+  const resultButton = ranPart.getByTestId("ai-result-toggle");
   await expect(resultButton).toHaveAttribute("aria-expanded", "false");
   await expect(resultButton).toHaveText("1 row");
-  await expect(grantedBubble.getByTestId("ai-tl-result")).toHaveCount(0);
+  await expect(ranPart.getByTestId("ai-tl-result")).toHaveCount(0);
   await resultButton.click();
-  await expect(grantedBubble.getByTestId("ai-tl-result")).toContainText("ada@example.com");
+  await expect(ranPart.getByTestId("ai-tl-result")).toContainText("ada@example.com");
+  // The check sits below the rows, as plain colored text inside the bubble.
+  const check = ranPart.getByTestId("note-card");
+  const rowsBox = await ranPart.getByTestId("ai-tl-result").boundingBox();
+  const checkBox = await check.boundingBox();
+  expect(checkBox.y).toBeGreaterThan(rowsBox.y + rowsBox.height - 1);
+  await expect(check).toHaveCSS("border-top-width", "0px");
+  await expect(check).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(resultButton).toHaveAttribute("aria-expanded", "true");
   await expect(resultButton).toHaveText("1 row");
   await page.screenshot({ path: playwrightArtifact(`ai-page-chat-result-${testInfo.project.name}.png`) });
   await resultButton.click();
-  await expect(grantedBubble.getByTestId("ai-tl-result")).toHaveCount(0);
+  await expect(ranPart.getByTestId("ai-tl-result")).toHaveCount(0);
   await expect(page.getByTestId("ai-grants-list")).toContainText("mcp_r1");
   await expect(chatItem).not.toHaveAttribute("aria-label", /waiting/);
   await page.screenshot({ path: playwrightArtifact(`ai-page-timeline-${testInfo.project.name}.png`) });
@@ -197,8 +204,8 @@ test("the AI page over a session: two agents, several requests, grants, a deny a
   expect(await status(r2)).toBe("denied");
   await expect(log.locator("[data-kind='denied']")).toContainText("Denied");
   await expect(decide).toBeHidden();
-  await log.locator("[data-kind='denied']").getByTestId("ai-result-toggle").click();
-  await expect(log.locator("[data-kind='denied']").getByTestId("grant-row-count")).toHaveText(
+  await log.locator("[data-kind='ran']").last().getByTestId("ai-result-toggle").click();
+  await expect(log.locator("[data-kind='ran']").last().getByTestId("grant-row-count")).toHaveText(
     "2 rows, not shared with the agent",
   );
   await shot("3-denied");
@@ -331,6 +338,11 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   await expect(card("r1").locator(".ai-tl-trail")).toContainText("Ran, 3 rows");
   await expect(card("r1").locator(".ai-tl-trail")).toContainText("Granted as mcp_r1");
   await expect(card("r1")).not.toContainText("You ");
+  // In a card the check is plain colored text below the rows, not a box of its own.
+  const tlCheck = card("r1").getByTestId("note-card");
+  const tlRows = await card("r1").getByTestId("ai-tl-result").boundingBox();
+  expect((await tlCheck.boundingBox()).y).toBeGreaterThan(tlRows.y + tlRows.height - 1);
+  await expect(tlCheck).toHaveCSS("border-top-width", "0px");
 
   // 3. A second request with emails is flagged and denied; it sits above the first.
   const r2 = kit.ask(cursor, `SCAN * FROM ${people}`);

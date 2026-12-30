@@ -170,6 +170,26 @@ export function chatGroups(events) {
   return groups;
 }
 
+/**
+ * For each Ran event, the grant or deny that followed it with a saved result:
+ * `Map<ranEvent, { result, kind }>`. A new request with the same id (a later run) ends the
+ * search, so a Ran is never matched with another run's decision.
+ */
+export function ranResults(events) {
+  const found = new Map();
+  const open = new Map();
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!event || !event.request) continue;
+    if (event.kind === "request") open.delete(event.request);
+    else if (event.kind === "ran") open.set(event.request, event);
+    else if (event.result && open.has(event.request)) {
+      found.set(open.get(event.request), { result: event.result, kind: event.kind });
+      open.delete(event.request);
+    }
+  }
+  return found;
+}
+
 /** A short label for one step on a decided request's trail: the card already says the rest. */
 export function stepLabel(event) {
   return describeEvent(event).title;
@@ -412,13 +432,14 @@ export function attachAiPage(deps) {
     }
     // A grant or deny's result button shows the row count its Run reported.
     const ranRows = new Map();
+    const ranResult = ranResults(item.events);
     for (const group of chatGroups(item.events)) {
       const row = el("div", `ai-msg is-${group.side}`);
       const card = el("div", "ai-msg-card");
       card.append(el("div", "ai-msg-meta ai-msg-from", group.who));
       for (const event of group.events) {
         if (event.kind === "ran" && event.request) ranRows.set(event.request, Number(event.rows) || 0);
-        card.append(eventPart(event, waiting, now, ranRows.get(event.request)));
+        card.append(eventPart(event, waiting, now, ranRows.get(event.request), ranResult.get(event)));
       }
       row.append(card);
       log.append(row);
@@ -577,14 +598,14 @@ export function attachAiPage(deps) {
       else if (saved && saved !== "loading") kept = saved;
     }
     const parts = [];
+    const block = resultRows(kept, status.key);
+    if (block) parts.push(block);
     const line = kept?.classification?.line || [...entry.events].reverse().find((event) => event.kind === "ran")?.line;
     if (line) {
       const opaque = Array.isArray(kept?.classification?.opaque) && kept.classification.opaque.length > 0;
       const clear = String(line).startsWith("No sensitive") && !opaque;
       parts.push(noteCard(line, clear ? "info" : "alert"));
     }
-    const block = resultRows(kept, status.key);
-    if (block) parts.push(block);
     return parts;
   }
 
@@ -605,8 +626,7 @@ export function attachAiPage(deps) {
 
   // The chat's minimized result: a small button on a grant or deny bubble that opens the
   // saved rows in place.
-  function resultToggle(event, card, ranRows) {
-    const id = event.result;
+  function resultToggle(id, decision, card, ranRows) {
     const open = openResults.has(id);
     const saved = savedResults.get(id);
     if (open && saved === undefined) loadSavedResult(id);
@@ -632,7 +652,7 @@ export function attachAiPage(deps) {
     if (saved === null) card.append(el("p", "ai-empty", "This result is no longer saved."));
     else if (!kept) card.append(el("p", "ai-empty", "Reading the result…"));
     else {
-      const block = resultRows(kept, event.kind);
+      const block = resultRows(kept, decision);
       if (block) card.append(block);
     }
   }
@@ -665,7 +685,7 @@ export function attachAiPage(deps) {
   }
 
   // One event inside a sender's bubble: its short title, time and request, then its details.
-  function eventPart(event, waiting, now, ranRows) {
+  function eventPart(event, waiting, now, ranRows, decided) {
     const told = describeEvent(event);
     const card = el("div", `ai-msg-part tone-${told.tone || "plain"}`);
     card.dataset.kind = event.kind || "";
@@ -681,12 +701,13 @@ export function attachAiPage(deps) {
       card.append(deps.highlightQuery(event.query));
       if (waiting.has(event.request)) card.append(el("span", "ai-pill is-waiting", "Waiting for you"));
     }
+    // A Ran part carries what it returned: the results button, then the check below it.
+    if (event.kind === "ran" && decided) resultToggle(decided.result, decided.kind, card, ranRows);
     if (event.kind === "ran" && event.line) {
       const clear = String(event.line).startsWith("No sensitive");
       card.append(noteCard(event.line, clear ? "info" : "alert"));
     }
     if (event.kind === "refused" && event.reason) card.append(el("p", "ai-msg-line", event.reason));
-    if (event.result) resultToggle(event, card, ranRows);
     return card;
   }
 

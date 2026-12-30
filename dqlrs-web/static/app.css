@@ -5086,7 +5086,10 @@ th { background: var(--gutter); position: sticky; top: 0; z-index: 3; }
 .ai-msg-title { margin: 3px 0 0; font-weight: 650; }
 .ai-msg-line { margin: 6px 0 0; color: var(--text-secondary); }
 .ai-msg-card .grant-query,
+/* Inside a chat bubble or a timeline card a note is a line of colored text with its icon:
+   no box inside the box. */
 .ai-msg-card .note-card { margin: 6px 0 0; }
+:is(.ai-msg-card, .ai-tl-card) .note-card { padding: 0; border: 0; background: transparent; box-shadow: none; }
 .ai-msg-card .ai-pill { display: inline-block; margin-top: 6px; }
 .ai-msg-card:has(.has-result) { max-width: min(820px, 92%); }
 /* One bubble per run of events from the same sender; each event is a part inside it. */

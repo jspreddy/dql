@@ -3,6 +3,7 @@ import {
   agentGrants,
   agentItems,
   chatGroups,
+  ranResults,
   agentRows,
   chatKey,
   describeEvent,
@@ -194,5 +195,25 @@ describe("chatGroups", () => {
       ["M2", 1],
       ["M1", 1],
     ]);
+  });
+});
+
+describe("ranResults", () => {
+  it("matches each Ran with the saved result of the decision that followed it", () => {
+    const ran1 = { kind: "ran", request: "r1" };
+    const ran2 = { kind: "ran", request: "r2" };
+    const ranLater = { kind: "ran", request: "r1" };
+    const found = ranResults([
+      { kind: "request", request: "r1" },
+      ran1,
+      { kind: "request", request: "r2" },
+      ran2,
+      { kind: "granted", request: "r1", result: "100" },
+      { kind: "request", request: "r1" },
+      ranLater,
+    ]);
+    expect(found.get(ran1)).toEqual({ result: "100", kind: "granted" });
+    expect(found.has(ran2)).toBe(false);
+    expect(found.has(ranLater)).toBe(false);
   });
 });
