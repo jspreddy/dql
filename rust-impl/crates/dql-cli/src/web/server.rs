@@ -73,6 +73,8 @@ pub(crate) struct App {
     access: super::access::Store,
     /// The AI page's per-agent timelines, sealed in the connection's cache folder.
     chats: super::agent_chats::Chats,
+    /// What Run showed for each decided request, sealed per connection like query results.
+    grant_results: super::grant_results::GrantResults,
     mcp_hub: super::mcp_stream::Hub,
     /// `Mcp-Session-Id` values this server issued. Requests and grants belong to the session that
     /// asked, and an id the server did not issue is refused (attack 10).
@@ -496,6 +498,7 @@ impl App {
             hub: super::events::Hub::new(),
             access: super::access::Store::new(),
             chats: super::agent_chats::Chats::new(),
+            grant_results: super::grant_results::GrantResults::new(),
             mcp_hub: super::mcp_stream::Hub::new(),
             mcp_sessions: Mutex::new(std::collections::HashSet::new()),
             mcp: AtomicBool::new(mcp),
@@ -1654,6 +1657,9 @@ fn dispatch_post(app: &Arc<App>, path: &str, body: &[u8]) -> Reply {
     if path == "/api/mcp-access/rows" {
         return grant_rows(app, &parse_json(body));
     }
+    if path == "/api/mcp-access/result" {
+        return grant_result(app, &parse_json(body));
+    }
     if path == "/api/run" {
         let parsed = parse_json(body);
         let dql = parsed
@@ -1842,7 +1848,9 @@ fn mcp_access_payload(app: &App) -> Value {
     let grants = grants
         .into_iter()
         .map(|mut grant| {
-            let owner = grant["table"].as_str().and_then(|table| app.access.owner(table));
+            let owner = grant["table"]
+                .as_str()
+                .and_then(|table| app.access.owner(table));
             grant["owner"] = owner.map_or(Value::Null, Value::from);
             grant
         })
@@ -1859,7 +1867,11 @@ fn grant_rows(app: &App, body: &Value) -> Reply {
     };
     let offset = body.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let state = lock_state(app);
-    match state.session.engine.read_granted_table(table, 200, offset, None) {
+    match state
+        .session
+        .engine
+        .read_granted_table(table, 200, offset, None)
+    {
         Ok(page) => Reply::Json(
             200,
             json!({
@@ -2004,14 +2016,40 @@ fn grant_access(app: &Arc<App>, body: &Value) -> Reply {
     app.access.finish_grant(id);
     let connection = state.session.connection_key.clone();
     drop(state);
-    record_request_or_shared(
-        app,
-        &connection,
-        Some(id),
-        json!({"kind": "granted", "request": id, "table": table}),
-    );
+    let mut event = json!({"kind": "granted", "request": id, "table": table});
+    keep_grant_result(app, &connection, id, "granted", Some(&table), &mut event);
+    record_request_or_shared(app, &connection, Some(id), event);
     publish_requests(app);
     Reply::Json(200, mcp_access_payload(app))
+}
+
+/// Save what Run showed for a decided request and point its timeline event at the saved copy.
+fn keep_grant_result(
+    app: &App,
+    connection: &str,
+    id: &str,
+    status: &str,
+    table: Option<&str>,
+    event: &mut Value,
+) {
+    let Some(mut result) = app.access.result(id) else {
+        return;
+    };
+    result["status"] = Value::from(status);
+    result["table"] = table.map_or(Value::Null, Value::from);
+    event["result"] = Value::from(app.grant_results.save(&app.root, connection, &result));
+}
+
+/// One saved grant result, by the id on its timeline event.
+fn grant_result(app: &App, body: &Value) -> Reply {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    match app.grant_results.load(&app.root, &app.connection_key(), id) {
+        Some(result) => Reply::Json(200, result),
+        None => Reply::Json(
+            404,
+            json!({"ok": false, "error": "no saved result with that id"}),
+        ),
+    }
 }
 
 fn deny_access(app: &Arc<App>, body: &Value) -> Reply {
@@ -2029,12 +2067,10 @@ fn deny_access(app: &Arc<App>, body: &Value) -> Reply {
         let mut state = lock_state(app);
         let _ = execute_watched(app, &mut state, &statement);
     }
-    record_request_or_shared(
-        app,
-        &app.connection_key(),
-        Some(id),
-        json!({"kind": "denied", "request": id}),
-    );
+    let connection = app.connection_key();
+    let mut event = json!({"kind": "denied", "request": id});
+    keep_grant_result(app, &connection, id, "denied", None, &mut event);
+    record_request_or_shared(app, &connection, Some(id), event);
     app.mcp_hub
         .publish(&super::mcp_stream::denied(id, &dql_engine::rfc3339_now()));
     publish_requests(app);
@@ -3795,7 +3831,10 @@ mod tests {
         assert_eq!(grant["table"], "mcp_r1", "{access}");
         assert_eq!(grant["rows"], 1, "{access}");
         assert_eq!(grant["query"], "SCAN * FROM people", "{access}");
-        assert!(grant["columns"].as_str().unwrap().contains("email"), "{access}");
+        assert!(
+            grant["columns"].as_str().unwrap().contains("email"),
+            "{access}"
+        );
         assert!(grant["owner"].is_string(), "{access}");
         let page: Value = serde_json::from_str(&http_body(
             addr,
@@ -3807,7 +3846,35 @@ mod tests {
         assert_eq!(page["total"], 1, "{page}");
         assert_eq!(page["rows"][0]["email"], "ada@example.com", "{page}");
         assert!(page["next_offset"].is_null(), "{page}");
-        let missing = http(addr, "POST", "/api/mcp-access/rows", r#"{"table":"people"}"#);
+        // What Run showed is saved, and the granted event on the timeline points at it.
+        let saved_id = events[2]["result"].as_str().unwrap().to_string();
+        let saved: Value = serde_json::from_str(&http_body(
+            addr,
+            "POST",
+            "/api/mcp-access/result",
+            &json!({ "id": saved_id }).to_string(),
+        ))
+        .unwrap();
+        assert_eq!(saved["request"], "r1", "{saved}");
+        assert_eq!(saved["status"], "granted", "{saved}");
+        assert_eq!(saved["table"], "mcp_r1", "{saved}");
+        assert_eq!(saved["query"], "SCAN * FROM people", "{saved}");
+        assert_eq!(saved["rows"][0]["email"], "ada@example.com", "{saved}");
+        assert!(
+            saved["classification"]["line"]
+                .as_str()
+                .unwrap()
+                .contains("Recommend not granting"),
+            "{saved}"
+        );
+        let unknown = http(addr, "POST", "/api/mcp-access/result", r#"{"id":"../x"}"#);
+        assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
+        let missing = http(
+            addr,
+            "POST",
+            "/api/mcp-access/rows",
+            r#"{"table":"people"}"#,
+        );
         assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
         let answer = waiting.join().unwrap();
         assert!(
@@ -5472,6 +5539,7 @@ GET /vendor/codemirror.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r
         ("POST", "/api/mcp-access/grant"),
         ("POST", "/api/mcp-access/deny"),
         ("POST", "/api/mcp-access/rows"),
+        ("POST", "/api/mcp-access/result"),
         ("POST", "/api/run"),
         ("POST", "/api/presence"),
         ("POST", "/api/file"),

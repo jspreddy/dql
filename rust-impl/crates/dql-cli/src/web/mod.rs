@@ -12,6 +12,7 @@ pub(crate) mod dynamodb_local;
 mod environment;
 mod events;
 pub(crate) mod files;
+mod grant_results;
 pub(crate) mod init;
 pub(crate) mod lint;
 mod mcp_stream;

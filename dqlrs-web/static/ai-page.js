@@ -88,7 +88,9 @@ export function describeEvent(event) {
 
 /**
  * One agent's events as timeline entries, newest first. Events about the same request share an
- * entry (its query, then what happened to it); events with no request stand alone.
+ * entry (its query, then what happened to it); events with no request stand alone. Request ids
+ * start again at r1 when dqlrs restarts, so each request event opens a new entry, and later
+ * events join the newest entry with their id.
  */
 export function requestThreads(events) {
   const entries = [];
@@ -99,7 +101,7 @@ export function requestThreads(events) {
       entries.push({ event, at: event.at || 0 });
       continue;
     }
-    let thread = byRequest.get(event.request);
+    let thread = event.kind === "request" ? undefined : byRequest.get(event.request);
     if (!thread) {
       thread = { request: event.request, query: "", label: "", at: event.at || 0, events: [] };
       byRequest.set(event.request, thread);
@@ -147,6 +149,25 @@ export function agentGrants(events, grants) {
   return (Array.isArray(grants) ? grants : [])
     .filter((grant) => grant && tables.has(grant.table))
     .sort((a, b) => String(b.granted || "").localeCompare(String(a.granted || "")));
+}
+
+/** A short label for one step on a decided request's trail: the card already says the rest. */
+export function stepLabel(event) {
+  const rows = Number(event.rows) || 0;
+  switch (event.kind) {
+    case "ran":
+      return `Ran, ${rows} ${rows === 1 ? "row" : "rows"}`;
+    case "granted":
+      return event.table ? `Granted as ${event.table}` : "Granted";
+    case "denied":
+      return "Denied";
+    case "revoked":
+      return "Revoked";
+    case "refused":
+      return "Refused";
+    default:
+      return String(event.kind || "");
+  }
 }
 
 /** A clock time for today's events, or a date and time for older ones. */
@@ -201,6 +222,8 @@ export function attachAiPage(deps) {
 
   let clients = [];
   const access = { requests: [], grants: [] };
+  // Saved Run results by id, from the decision events: the object, "loading", or null if gone.
+  const savedResults = new Map();
   let chats = [];
   let selected = "";
   let timer = 0;
@@ -433,29 +456,8 @@ export function attachAiPage(deps) {
         card.append(deps.renderGrantRequest(request));
       } else {
         if (entry.query) card.append(deps.highlightQuery(entry.query));
-        if (entry.events.length) {
-          const steps = el("ol", "ai-tl-steps");
-          for (const event of entry.events) {
-            const told = describeEvent(event);
-            const step = el("li", `ai-tl-step tone-${told.tone || "plain"}`);
-            step.dataset.kind = event.kind || "";
-            const line = el("div", "ai-tl-step-line");
-            line.append(el("span", "ai-tl-step-title", told.title), el("span", "ai-tl-time", eventTime(event.at, now)));
-            step.append(line);
-            if (event.kind === "ran" && event.line) {
-              const clear = String(event.line).startsWith("No sensitive");
-              step.append(noteCard(event.line, clear ? "info" : "alert"));
-            }
-            if (event.table) {
-              const table = el("p", "ai-msg-line");
-              table.append("Temp table ", el("code", "ai-code", event.table));
-              step.append(table);
-            }
-            if (event.kind === "refused" && event.reason) step.append(el("p", "ai-msg-line", event.reason));
-            steps.append(step);
-          }
-          card.append(steps);
-        }
+        card.append(...decidedResult(entry, status));
+        if (entry.events.length) card.append(stepTrail(entry.events, now));
       }
       li.append(card);
       list.append(li);
@@ -548,6 +550,65 @@ export function attachAiPage(deps) {
     seen.total = Number(page.total) || seen.rows.length;
     seen.next = page.next_offset ?? null;
     if (visible()) paintAgents();
+  }
+
+  // What Run showed, kept after the decision: the check and the rows, read from the saved
+  // result the grant or deny event points at. Without one, the check line from the timeline.
+  function decidedResult(entry, status) {
+    const decision = [...entry.events].reverse().find((event) => event.result);
+    let kept = null;
+    if (decision) {
+      const saved = savedResults.get(decision.result);
+      if (saved === undefined) loadSavedResult(decision.result);
+      else if (saved && saved !== "loading") kept = saved;
+    }
+    const parts = [];
+    const line = kept?.classification?.line || [...entry.events].reverse().find((event) => event.kind === "ran")?.line;
+    if (line) {
+      const opaque = Array.isArray(kept?.classification?.opaque) && kept.classification.opaque.length > 0;
+      const clear = String(line).startsWith("No sensitive") && !opaque;
+      parts.push(noteCard(line, clear ? "info" : "alert"));
+    }
+    const rows = Array.isArray(kept?.rows) ? kept.rows : [];
+    if (rows.length) {
+      const block = deps.renderGrantRows(rows, kept.total);
+      block.classList.add("ai-tl-result");
+      block.dataset.testid = "ai-tl-result";
+      const count = block.querySelector("[data-testid='grant-row-count']");
+      if (count && status.key === "denied") {
+        const total = Number(kept.total) || rows.length;
+        count.textContent = `${total} ${total === 1 ? "row" : "rows"}, not shared with the agent`;
+      }
+      parts.push(block);
+    }
+    return parts;
+  }
+
+  function loadSavedResult(id) {
+    savedResults.set(id, "loading");
+    deps
+      .api("/api/mcp-access/result", { method: "POST", body: { id } })
+      .then((result) => savedResults.set(id, result))
+      .catch(() => savedResults.set(id, null))
+      .finally(() => {
+        if (visible()) paintAgents();
+      });
+  }
+
+  // One line of what happened, in order: Ran, 3 rows · Granted as mcp_r1 · Revoked.
+  function stepTrail(events, now) {
+    const trail = el("ol", "ai-tl-trail");
+    trail.setAttribute("aria-label", "What happened");
+    for (const event of events) {
+      const told = describeEvent(event);
+      const step = el("li", `ai-tl-step tone-${told.tone || "plain"}`);
+      step.dataset.kind = event.kind || "";
+      step.append(el("span", "ai-tl-step-title", stepLabel(event)), el("span", "ai-tl-time", eventTime(event.at, now)));
+      if (event.kind === "refused" && event.reason) step.title = event.reason;
+      trail.append(step);
+      if (event.kind === "refused" && event.reason) trail.append(el("li", "ai-tl-step-reason", event.reason));
+    }
+    return trail;
   }
 
   function eventCard(event, waiting, now) {

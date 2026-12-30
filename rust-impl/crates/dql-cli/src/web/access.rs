@@ -39,6 +39,9 @@ struct Request {
     granting: bool,
     /// Why dqlrs refused the request itself, such as a result over the row cap.
     reason: Option<String>,
+    /// What the last Run showed (its rows and check), kept after Grant or Deny so the AI page
+    /// can still show the result in the request's card. In memory only, for this process.
+    result: Option<Value>,
 }
 
 struct Inner {
@@ -96,6 +99,7 @@ impl Store {
                 owns_table: false,
                 granting: false,
                 reason: None,
+                result: None,
             },
         );
         self.changed.notify_all();
@@ -217,10 +221,10 @@ impl Store {
         let mut inner = self.lock();
         if let Some(request) = inner.requests.get_mut(id) {
             if let Phase::Ran { table, .. } = &request.phase {
+                let table = table.clone();
                 request.granting = false;
-                request.phase = Phase::Granted {
-                    table: table.clone(),
-                };
+                keep_result(request);
+                request.phase = Phase::Granted { table };
             }
         }
         self.changed.notify_all();
@@ -253,6 +257,7 @@ impl Store {
             return Err(format!("{id} is already denied"));
         }
         let table = request.owns_table.then(|| Self::table_name(id));
+        keep_result(request);
         request.phase = Phase::Denied;
         request.owns_table = false;
         self.changed.notify_all();
@@ -315,9 +320,9 @@ impl Store {
         for request in inner.requests.values_mut() {
             if let Phase::Ran { table: name, .. } = &request.phase {
                 if name == table {
-                    request.phase = Phase::Granted {
-                        table: name.clone(),
-                    };
+                    let name = name.clone();
+                    keep_result(request);
+                    request.phase = Phase::Granted { table: name };
                     changed = true;
                 }
             }
@@ -361,8 +366,35 @@ impl Store {
         json!(requests)
     }
 
+    /// What Run showed for a granted or denied request, with its query, for the result store.
+    pub fn result(&self, id: &str) -> Option<Value> {
+        let inner = self.lock();
+        let request = inner.requests.get(id)?;
+        let mut result = request.result.clone()?;
+        result["request"] = Value::from(request.id.clone());
+        result["query"] = Value::from(request.query.clone());
+        Some(result)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|err| err.into_inner())
+    }
+}
+
+/// Copy what Run showed before the request moves on from `Ran`.
+fn keep_result(request: &mut Request) {
+    if let Phase::Ran {
+        classification,
+        rows,
+        total,
+        ..
+    } = &request.phase
+    {
+        request.result = Some(json!({
+            "classification": classification,
+            "rows": rows,
+            "total": total,
+        }));
     }
 }
 

@@ -8,6 +8,7 @@ import {
   eventTime,
   relativeTime,
   requestThreads,
+  stepLabel,
   threadStatus,
   waitingLabels,
 } from "../static/ai-page.js";
@@ -113,6 +114,18 @@ describe("requestThreads", () => {
   it("is empty without events", () => {
     expect(requestThreads(undefined)).toEqual([]);
   });
+  it("keeps a request from a later run apart when its id comes round again", () => {
+    const entries = requestThreads([
+      { kind: "request", request: "r1", query: "SCAN * FROM a", at: 1 },
+      { kind: "denied", request: "r1", at: 2 },
+      { kind: "request", request: "r1", query: "SCAN * FROM b", at: 10 },
+      { kind: "granted", request: "r1", table: "mcp_r1", at: 11 },
+    ]);
+    expect(entries.map((entry) => [entry.query, entry.events.map((event) => event.kind)])).toEqual([
+      ["SCAN * FROM b", ["granted"]],
+      ["SCAN * FROM a", ["denied"]],
+    ]);
+  });
 });
 
 describe("threadStatus", () => {
@@ -143,5 +156,16 @@ describe("agentGrants", () => {
     expect(agentGrants(events, grants).map((grant) => grant.table)).toEqual(["mcp_r3", "mcp_r1"]);
     expect(agentGrants([], grants)).toEqual([]);
     expect(agentGrants(events, undefined)).toEqual([]);
+  });
+});
+
+describe("stepLabel", () => {
+  it("names each step briefly", () => {
+    expect(stepLabel({ kind: "ran", rows: 3 })).toBe("Ran, 3 rows");
+    expect(stepLabel({ kind: "ran", rows: 1 })).toBe("Ran, 1 row");
+    expect(stepLabel({ kind: "granted", table: "mcp_r1" })).toBe("Granted as mcp_r1");
+    expect(stepLabel({ kind: "denied" })).toBe("Denied");
+    expect(stepLabel({ kind: "revoked", table: "mcp_r1" })).toBe("Revoked");
+    expect(stepLabel({ kind: "refused" })).toBe("Refused");
   });
 });

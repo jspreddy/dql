@@ -308,7 +308,13 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   await card("r1").getByRole("button", { name: "Grant" }).click();
   expect(await kit.status(r1)).toBe("granted");
   await expect(card("r1")).toHaveAttribute("data-status", "granted");
+  // The result stays in the card after the decision, with a short trail of what happened.
+  await expect(card("r1").getByTestId("ai-tl-result")).toContainText("shipped");
+  await expect(card("r1")).toContainText("No sensitive");
   await expect(card("r1").locator(".ai-tl-step")).toHaveCount(2);
+  await expect(card("r1").locator(".ai-tl-trail")).toContainText("Ran, 3 rows");
+  await expect(card("r1").locator(".ai-tl-trail")).toContainText("Granted as mcp_r1");
+  await expect(card("r1")).not.toContainText("You granted it");
 
   // 3. A second request with emails is flagged and denied; it sits above the first.
   const r2 = kit.ask(cursor, `SCAN * FROM ${people}`);
@@ -318,6 +324,9 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   await card("r2").getByRole("button", { name: "Deny" }).click();
   expect(await kit.status(r2)).toBe("denied");
   await expect(card("r2")).toHaveAttribute("data-status", "denied");
+  await expect(card("r2").getByTestId("ai-tl-result")).toContainText("ada@example.com");
+  await expect(card("r2").getByTestId("grant-row-count")).toHaveText("2 rows, not shared with the agent");
+  await expect(card("r2")).toContainText("Recommend not granting");
   await expect(page.getByTestId("ai-tl-card").first()).toHaveAttribute("data-request", "r2");
 
   // 4. Revoke the first grant from a .dql run: its card turns red and lists the revoke.
@@ -328,7 +337,8 @@ test("the AI page's timeline and grants views: request cards to decide in place,
   await page.locator("#mode-ai").click();
   await agent("cursor 2.1").click();
   await expect(card("r1")).toHaveAttribute("data-status", "revoked");
-  await expect(card("r1").locator(".ai-tl-step[data-kind='revoked']")).toContainText("Read access revoked");
+  await expect(card("r1").locator(".ai-tl-step[data-kind='revoked']")).toContainText("Revoked");
+  await expect(card("r1").getByTestId("ai-tl-result")).toContainText("shipped");
   await shot("3-cursor-history");
 
   // 5. Claude Code asks for two things at once: both cards wait at the top of its timeline.
@@ -378,6 +388,12 @@ test("the AI page's timeline and grants views: request cards to decide in place,
     "aria-checked",
     "true",
   );
+  // After a reload the page has nothing in memory: each decided card reads its saved result.
+  await page.getByTestId("ai-view-toggle").getByRole("radio", { name: "Timeline" }).click();
+  await agent("cursor 2.1").click();
+  await expect(card("r2").getByTestId("ai-tl-result")).toContainText("grace@example.com");
+  await expect(card("r1").getByTestId("ai-tl-result")).toContainText("shipped");
+  await expect(card("r1")).toHaveAttribute("data-status", "revoked");
   await page.getByTestId("ai-view-toggle").getByRole("radio", { name: "Chat" }).click();
   await expect(page.getByTestId("ai-chat-log")).not.toHaveClass(/is-timeline/);
   await expect(page.getByTestId("ai-chat-log").locator("[data-testid='ai-chat-event']").first()).toBeVisible();
