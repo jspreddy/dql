@@ -190,6 +190,20 @@ export function ranResults(events) {
   return found;
 }
 
+/** How long the middle pane must be left alone before new activity may move it. */
+export const SCROLL_IDLE_MS = 2000;
+
+/**
+ * What a repaint does to the middle pane's scroll position: "latest" (a newly opened chat or
+ * view, or something new while the pane has been left alone), "later" (something new while the
+ * person is using the pane: move once they stop), or "keep".
+ */
+export function scrollPlan({ sameView, changed, idleMs }) {
+  if (!sameView) return "latest";
+  if (!changed) return "keep";
+  return idleMs >= SCROLL_IDLE_MS ? "latest" : "later";
+}
+
 /** A short label for one step on a decided request's trail: the card already says the rest. */
 export function stepLabel(event) {
   return describeEvent(event).title;
@@ -253,6 +267,29 @@ export function attachAiPage(deps) {
   const openResults = new Set();
   let chats = [];
   let selected = "";
+  // The middle pane's scroll: which chat and view it shows, what it last showed, and when the
+  // person last touched it. Repaints keep the position; only something new moves it, and only
+  // once the pane has been left alone for SCROLL_IDLE_MS.
+  const center = log.closest(".ai-chat") || log;
+  let shownView = "";
+  let shownSignature = "";
+  let lastTouch = 0;
+  let jumpTimer = 0;
+  let selfScroll = false;
+  const touched = () => {
+    lastTouch = Date.now();
+  };
+  for (const type of ["pointerdown", "wheel", "keydown", "focusin", "touchstart"]) {
+    center.addEventListener(type, touched, { passive: true });
+  }
+  log.addEventListener(
+    "scroll",
+    () => {
+      if (selfScroll) selfScroll = false;
+      else touched();
+    },
+    { passive: true },
+  );
   let timer = 0;
   const VIEW_KEY = "dqlrs.aiCenterView";
   let layout = "chat";
@@ -395,6 +432,53 @@ export function attachAiPage(deps) {
   }
 
   function paintChat(item, waiting, now) {
+    const keptScroll = log.scrollTop;
+    paintCenter(item, waiting, now);
+    const viewKey = `${item?.key || ""}|${layout}`;
+    // What counts as new: this agent's events, and its requests' progress (a Run's rows).
+    const ids = new Set((item?.events || []).map((event) => event.request).filter(Boolean));
+    const mine = pendingRequests().filter((request) => ids.has(request.id));
+    const progress = mine.map((request) => `${request.id}:${request.phase || ""}:${request.total ?? ""}`).join(",");
+    const last = item?.events?.[item.events.length - 1];
+    const signature = item ? `${item.events.length}|${last?.at || ""}|${progress}` : "";
+    const plan = scrollPlan({
+      sameView: viewKey === shownView,
+      changed: signature !== shownSignature,
+      idleMs: Date.now() - lastTouch,
+    });
+    shownView = viewKey;
+    shownSignature = signature;
+    if (plan === "latest") scrollToLatest();
+    else {
+      setScroll(keptScroll);
+      if (plan === "later") jumpWhenIdle();
+    }
+  }
+
+  function setScroll(top) {
+    if (log.scrollTop === top) return;
+    selfScroll = true;
+    log.scrollTop = top;
+  }
+
+  // The newest end: the foot of the chat, the top of the timeline and grants.
+  function scrollToLatest() {
+    clearTimeout(jumpTimer);
+    jumpTimer = 0;
+    setScroll(layout === "chat" ? log.scrollHeight : 0);
+  }
+
+  function jumpWhenIdle() {
+    clearTimeout(jumpTimer);
+    const wait = SCROLL_IDLE_MS - (Date.now() - lastTouch);
+    jumpTimer = setTimeout(() => {
+      jumpTimer = 0;
+      if (Date.now() - lastTouch >= SCROLL_IDLE_MS) scrollToLatest();
+      else jumpWhenIdle();
+    }, Math.max(wait, 50));
+  }
+
+  function paintCenter(item, waiting, now) {
     head.replaceChildren();
     log.replaceChildren();
     log.classList.toggle("is-timeline", layout !== "chat");
@@ -452,7 +536,6 @@ export function attachAiPage(deps) {
       decide.append(el("p", "ai-label", mine.length === 1 ? "Needs your decision" : `${mine.length} need your decision`));
       for (const request of mine) decide.append(deps.renderGrantRequest(request));
     }
-    log.scrollTop = log.scrollHeight;
   }
 
   // Newest first: one full-width card per request, on a vertical line. A request still waiting
@@ -498,7 +581,6 @@ export function attachAiPage(deps) {
       list.append(li);
     }
     log.append(list);
-    log.scrollTop = 0;
   }
 
   // The agent's live grants, one card each, with the rows it can read a click away.

@@ -4,6 +4,7 @@ import {
   agentItems,
   chatGroups,
   ranResults,
+  scrollPlan,
   agentRows,
   chatKey,
   describeEvent,
@@ -215,5 +216,14 @@ describe("ranResults", () => {
     expect(found.get(ran1)).toEqual({ result: "100", kind: "granted" });
     expect(found.has(ran2)).toBe(false);
     expect(found.has(ranLater)).toBe(false);
+  });
+});
+
+describe("scrollPlan", () => {
+  it("only moves the pane for a new view, or for something new once it has been left alone", () => {
+    expect(scrollPlan({ sameView: false, changed: false, idleMs: 0 })).toBe("latest");
+    expect(scrollPlan({ sameView: true, changed: false, idleMs: 60000 })).toBe("keep");
+    expect(scrollPlan({ sameView: true, changed: true, idleMs: 500 })).toBe("later");
+    expect(scrollPlan({ sameView: true, changed: true, idleMs: 2000 })).toBe("latest");
   });
 });

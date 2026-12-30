@@ -245,6 +245,35 @@ test("the AI page over a session: two agents, several requests, grants, a deny a
   await expect(events).toHaveCount(7);
   await expect(page.getByTestId("ai-grants-list")).not.toContainText("mcp_r1");
   await shot("6-cursor-history");
+
+  // 7. Scrolled back through the history, the pane stays put across refreshes. Something new
+  // waits while the pane is in use, then moves it to the latest once it's left alone for 2s.
+  const scrollTop = () => log.evaluate((node) => node.scrollTop);
+  const atFoot = () => log.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight < 4);
+  await log.hover();
+  await page.mouse.wheel(0, -5000);
+  await expect.poll(scrollTop).toBe(0);
+  await page.waitForTimeout(3500);
+  expect(await scrollTop()).toBe(0);
+  // Keep using the pane (a click every 300ms) while Cursor asks again.
+  await log.evaluate((node) => {
+    const touch = () => node.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    touch();
+    window.__aiBusy = setInterval(touch, 300);
+  });
+  const r5 = ask(cursor, `SCAN id FROM ${orders}`);
+  await expect(events).toHaveCount(8);
+  for (let i = 0; i < 4; i += 1) {
+    await page.waitForTimeout(600);
+    expect(await scrollTop()).toBe(0);
+  }
+  await page.evaluate(() => clearInterval(window.__aiBusy));
+  const stopped = Date.now();
+  await expect.poll(atFoot, { timeout: 6000 }).toBe(true);
+  expect(Date.now() - stopped).toBeGreaterThan(1500);
+  await shot("7-new-request-after-idle");
+  await request("r5").getByRole("button", { name: "Deny" }).click();
+  expect(await status(r5)).toBe("denied");
 });
 
 // Two named agents and their requests, as the over-time tests drive them.
