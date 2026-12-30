@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentGrants,
   agentItems,
   agentRows,
   chatKey,
@@ -123,5 +124,24 @@ describe("threadStatus", () => {
     expect(threadStatus(thread("denied"), new Set()).text).toBe("Denied");
     expect(threadStatus(thread("refused"), new Set()).key).toBe("refused");
     expect(threadStatus(thread(), new Set()).text).toBe("No decision");
+  });
+});
+
+describe("agentGrants", () => {
+  it("keeps live grants that this agent's timeline granted, newest first", () => {
+    const events = [
+      { kind: "granted", request: "r1", table: "mcp_r1" },
+      { kind: "revoked", request: "r1", table: "mcp_r1" },
+      { kind: "granted", request: "r3", table: "mcp_r3" },
+      { kind: "denied", request: "r2" },
+    ];
+    const grants = [
+      { table: "mcp_r1", granted: "2026-12-30T01:00:00Z" },
+      { table: "mcp_r3", granted: "2026-12-30T02:00:00Z" },
+      { table: "mcp_r9", granted: "2026-12-30T03:00:00Z" },
+    ];
+    expect(agentGrants(events, grants).map((grant) => grant.table)).toEqual(["mcp_r3", "mcp_r1"]);
+    expect(agentGrants([], grants)).toEqual([]);
+    expect(agentGrants(events, undefined)).toEqual([]);
   });
 });

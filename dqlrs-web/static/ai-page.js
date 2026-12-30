@@ -135,6 +135,20 @@ export function threadStatus(thread, waiting) {
   return { key: "open", text: "No decision" };
 }
 
+/**
+ * The live grants that came from this agent's requests (or, for the shared chat, from .dql
+ * runs): those whose temp table a granted event on its timeline names, newest first.
+ */
+export function agentGrants(events, grants) {
+  const tables = new Set();
+  for (const event of Array.isArray(events) ? events : []) {
+    if (event && event.kind === "granted" && event.table) tables.add(event.table);
+  }
+  return (Array.isArray(grants) ? grants : [])
+    .filter((grant) => grant && tables.has(grant.table))
+    .sort((a, b) => String(b.granted || "").localeCompare(String(a.granted || "")));
+}
+
 /** A clock time for today's events, or a date and time for older ones. */
 export function eventTime(ms, now = Date.now()) {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "";
@@ -193,11 +207,14 @@ export function attachAiPage(deps) {
   const VIEW_KEY = "dqlrs.aiCenterView";
   let layout = "chat";
   try {
-    if (localStorage.getItem(VIEW_KEY) === "timeline") layout = "timeline";
+    const saved = localStorage.getItem(VIEW_KEY);
+    if (saved === "timeline" || saved === "grants") layout = saved;
   } catch {
     // Storage can be off; the chat view is the default.
   }
   const viewToggle = buildViewToggle();
+  // Grants opened for inspection, and the rows read so far, kept across repaints.
+  const inspected = new Map();
 
   const visible = () => !view.classList.contains("hidden");
 
@@ -280,7 +297,7 @@ export function attachAiPage(deps) {
     return "";
   }
 
-  // Chat | Timeline, in the center pane's title bar. The choice is kept for the next visit.
+  // Chat | Timeline | Grants, in the center pane's title bar. The choice is kept for the next visit.
   function buildViewToggle() {
     const group = el("span", "settings-segment ai-view-toggle");
     group.setAttribute("role", "radiogroup");
@@ -296,10 +313,12 @@ export function attachAiPage(deps) {
       paintAgents();
       group.querySelector(`[data-value="${value}"]`)?.focus();
     };
-    for (const [value, text] of [
+    const views = [
       ["chat", "Chat"],
       ["timeline", "Timeline"],
-    ]) {
+      ["grants", "Grants"],
+    ];
+    for (const [value, text] of views) {
       const button = el("button", "", text);
       button.type = "button";
       button.setAttribute("role", "radio");
@@ -308,7 +327,9 @@ export function attachAiPage(deps) {
       button.addEventListener("keydown", (event) => {
         if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
         event.preventDefault();
-        choose(value === "chat" ? "timeline" : "chat");
+        const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+        const at = views.findIndex(([name]) => name === value);
+        choose(views[(at + step + views.length) % views.length][0]);
       });
       group.append(button);
     }
@@ -326,7 +347,7 @@ export function attachAiPage(deps) {
   function paintChat(item, waiting, now) {
     head.replaceChildren();
     log.replaceChildren();
-    log.classList.toggle("is-timeline", layout === "timeline");
+    log.classList.toggle("is-timeline", layout !== "chat");
     decide.replaceChildren();
     decide.hidden = true;
     paintViewToggle();
@@ -348,6 +369,10 @@ export function attachAiPage(deps) {
     }
     title.append(el("span", "ai-meta ai-chat-detail-line", detail));
     head.append(title, viewToggle);
+    if (layout === "grants") {
+      paintGrantCards(item, now);
+      return;
+    }
     if (!item.events.length) {
       log.append(el("p", "ai-empty", "No requests from this agent yet."));
     }
@@ -437,6 +462,92 @@ export function attachAiPage(deps) {
     }
     log.append(list);
     log.scrollTop = 0;
+  }
+
+  // The agent's live grants, one card each, with the rows it can read a click away.
+  function paintGrantCards(item, now) {
+    const grants = agentGrants(item.events, access.grants);
+    if (!grants.length) {
+      log.append(
+        el(
+          "p",
+          "ai-empty",
+          item.shared ? "No live grants from .dql runs." : "This agent has no live grants. Grants you make show up here.",
+        ),
+      );
+      return;
+    }
+    const list = el("div", "ai-grant-cards");
+    for (const grant of grants) {
+      const card = el("article", "ai-tl-card ai-grant-card");
+      card.dataset.testid = "ai-grant-card";
+      card.dataset.table = grant.table;
+      const top = el("div", "ai-tl-head");
+      const name = el("span", "ai-tl-who");
+      name.append(el("code", "ai-code ai-grant-name", grant.table), el("span", "", grant.access || "MCP read"));
+      const rows = Number(grant.rows) || 0;
+      top.append(
+        name,
+        el("span", "ai-tl-time", eventTime(Date.parse(grant.granted), now)),
+        el("span", "ai-pill is-granted", `${rows} ${rows === 1 ? "row" : "rows"}`),
+      );
+      card.append(top);
+      if (grant.query) card.append(deps.highlightQuery(grant.query));
+      if (grant.columns) {
+        const columns = el("p", "ai-msg-line ai-grant-columns");
+        columns.append(el("span", "ai-label", "Columns"), " ", grant.columns);
+        card.append(columns);
+      }
+      const actions = el("div", "grant-actions");
+      const open = inspected.has(grant.table);
+      const inspect = el("button", "btn", open ? "Hide data" : "Inspect data");
+      inspect.type = "button";
+      inspect.setAttribute("aria-expanded", open ? "true" : "false");
+      inspect.addEventListener("click", () => {
+        if (inspected.has(grant.table)) inspected.delete(grant.table);
+        else {
+          inspected.set(grant.table, { rows: [], total: rows, next: 0 });
+          loadGrantRows(grant.table).catch((error) => deps.reportError(error));
+        }
+        paintAgents();
+      });
+      actions.append(inspect);
+      card.append(actions);
+      const seen = inspected.get(grant.table);
+      if (seen && seen.rows.length) {
+        const data = el("div", "ai-grant-data");
+        data.dataset.testid = "ai-grant-data";
+        data.append(deps.renderGrantRows(seen.rows, seen.total));
+        if (seen.next !== null && seen.next !== undefined && seen.next > 0) {
+          const more = el("button", "btn", "Load more");
+          more.type = "button";
+          more.addEventListener("click", () => {
+            more.disabled = true;
+            loadGrantRows(grant.table).catch((error) => deps.reportError(error));
+          });
+          data.append(more);
+        }
+        card.append(data);
+      } else if (seen) {
+        card.append(el("p", "ai-empty", "Reading rows…"));
+      }
+      list.append(card);
+    }
+    log.append(list);
+  }
+
+  async function loadGrantRows(table) {
+    const seen = inspected.get(table);
+    if (!seen) return;
+    const page = await deps.api("/api/mcp-access/rows", {
+      method: "POST",
+      body: { table, offset: seen.rows.length },
+    });
+    if (!inspected.has(table)) return;
+    seen.rows = seen.rows.concat(Array.isArray(page.rows) ? page.rows : []);
+    seen.total = Number(page.total) || seen.rows.length;
+    seen.next = page.next_offset ?? null;
+    if (visible()) paintAgents();
   }
 
   function eventCard(event, waiting, now) {

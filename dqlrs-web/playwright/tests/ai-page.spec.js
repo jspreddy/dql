@@ -252,7 +252,7 @@ function agentKit(page, token) {
   };
 }
 
-test("the AI page's timeline view: full-width request cards to run, grant and deny in place", async ({ page, app }, testInfo) => {
+test("the AI page's timeline and grants views: request cards to decide in place, grants to inspect", async ({ page, app }, testInfo) => {
   test.slow();
   const shot = (name) =>
     page.screenshot({ path: playwrightArtifact(`ai-page-timeline-${name}-${testInfo.project.name}.png`) });
@@ -350,10 +350,31 @@ test("the AI page's timeline view: full-width request cards to run, grant and de
   await expect(page.locator("#mode-ai-count")).toBeHidden();
   await shot("5-claude-decided");
 
+  // 6. Grants: Claude Code's live grant, with its query and columns; Inspect data reads its rows.
+  await toggle.getByRole("radio", { name: "Grants" }).click();
+  const grant = page.locator("[data-testid='ai-grant-card'][data-table='mcp_r3']");
+  await expect(grant).toBeVisible();
+  await expect(page.getByTestId("ai-grant-card")).toHaveCount(1);
+  await expect(grant).toContainText("3 rows");
+  await expect(grant).toContainText(`SCAN id, status FROM ${orders}`);
+  await expect(grant).toContainText("status");
+  await shot("6-grants");
+  await grant.getByRole("button", { name: "Inspect data" }).click();
+  const data = grant.getByTestId("ai-grant-data");
+  await expect(data).toContainText("shipped");
+  await expect(data.locator("tbody tr")).toHaveCount(3);
+  await expect(data.getByTestId("grant-row-count")).toHaveText("All 3 rows the grant covers");
+  await expect(grant.getByRole("button", { name: "Hide data" })).toHaveAttribute("aria-expanded", "true");
+  await shot("7-grant-data");
+  // Cursor's only grant was revoked, so it has none left.
+  await agent("cursor 2.1").click();
+  await expect(page.getByTestId("ai-grant-card")).toHaveCount(0);
+  await expect(page.getByTestId("ai-chat-log")).toContainText("This agent has no live grants");
+
   // The view is kept for the next visit; Chat brings the chat back.
   await page.reload();
   await page.locator("#mode-ai").click();
-  await expect(page.getByTestId("ai-view-toggle").getByRole("radio", { name: "Timeline" })).toHaveAttribute(
+  await expect(page.getByTestId("ai-view-toggle").getByRole("radio", { name: "Grants" })).toHaveAttribute(
     "aria-checked",
     "true",
   );

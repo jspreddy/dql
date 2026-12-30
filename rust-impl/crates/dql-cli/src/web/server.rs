@@ -1651,6 +1651,9 @@ fn dispatch_post(app: &Arc<App>, path: &str, body: &[u8]) -> Reply {
     if path == "/api/mcp-access/deny" {
         return deny_access(app, &parse_json(body));
     }
+    if path == "/api/mcp-access/rows" {
+        return grant_rows(app, &parse_json(body));
+    }
     if path == "/api/run" {
         let parsed = parse_json(body);
         let dql = parsed
@@ -1829,11 +1832,46 @@ fn mcp_access_payload(app: &App) -> Value {
                     "table": info.name,
                     "access": "MCP read",
                     "granted": info.granted_at,
+                    "rows": info.rows,
+                    "columns": info.columns_text,
+                    "query": info.query,
                 })
             })
             .collect::<Vec<_>>()
     };
+    let grants = grants
+        .into_iter()
+        .map(|mut grant| {
+            let owner = grant["table"].as_str().and_then(|table| app.access.owner(table));
+            grant["owner"] = owner.map_or(Value::Null, Value::from);
+            grant
+        })
+        .collect::<Vec<_>>();
     json!({ "requests": requests, "grants": grants })
+}
+
+/// Rows a grant gives agents, one page at a time, for the person to inspect in the AI page.
+/// Read with the same reader as the agents' `read_granted_table`, so what is shown is what
+/// they can read.
+fn grant_rows(app: &App, body: &Value) -> Reply {
+    let Some(table) = body.get("table").and_then(Value::as_str) else {
+        return Reply::Json(400, json!({"ok": false, "error": "table is required"}));
+    };
+    let offset = body.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let state = lock_state(app);
+    match state.session.engine.read_granted_table(table, 200, offset, None) {
+        Ok(page) => Reply::Json(
+            200,
+            json!({
+                "table": table,
+                "rows": page.rows.iter().map(dql_engine::json_util::item_to_json_value).collect::<Vec<_>>(),
+                "total": page.total,
+                "offset": page.offset,
+                "next_offset": page.next_offset,
+            }),
+        ),
+        Err(err) => Reply::Json(404, json!({"ok": false, "error": err.to_string()})),
+    }
 }
 
 fn envelope_error(envelope: &ServeEnvelope) -> String {
@@ -3750,6 +3788,27 @@ mod tests {
         assert_eq!(events[0]["query"], "SCAN * FROM people");
         assert_eq!(events[1]["rows"], 1);
         assert_eq!(events[2]["table"], "mcp_r1");
+        // The grant lists its size, columns, query and owner, and the person can read its rows.
+        let access: Value =
+            serde_json::from_str(&http_body(addr, "GET", "/api/mcp-access", "")).unwrap();
+        let grant = &access["grants"][0];
+        assert_eq!(grant["table"], "mcp_r1", "{access}");
+        assert_eq!(grant["rows"], 1, "{access}");
+        assert_eq!(grant["query"], "SCAN * FROM people", "{access}");
+        assert!(grant["columns"].as_str().unwrap().contains("email"), "{access}");
+        assert!(grant["owner"].is_string(), "{access}");
+        let page: Value = serde_json::from_str(&http_body(
+            addr,
+            "POST",
+            "/api/mcp-access/rows",
+            r#"{"table":"mcp_r1"}"#,
+        ))
+        .unwrap();
+        assert_eq!(page["total"], 1, "{page}");
+        assert_eq!(page["rows"][0]["email"], "ada@example.com", "{page}");
+        assert!(page["next_offset"].is_null(), "{page}");
+        let missing = http(addr, "POST", "/api/mcp-access/rows", r#"{"table":"people"}"#);
+        assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
         let answer = waiting.join().unwrap();
         assert!(
             answer.contains("\\\"status\\\": \\\"granted\\\""),
@@ -5412,6 +5471,7 @@ GET /vendor/codemirror.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r
         ("POST", "/api/mcp-access/run"),
         ("POST", "/api/mcp-access/grant"),
         ("POST", "/api/mcp-access/deny"),
+        ("POST", "/api/mcp-access/rows"),
         ("POST", "/api/run"),
         ("POST", "/api/presence"),
         ("POST", "/api/file"),
