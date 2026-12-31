@@ -113,6 +113,18 @@ if missing:
     sys.exit(f"MCP Inspector: dqlrs did not list {', '.join(missing)}")
 print(f"MCP Inspector reached dqlrs over stdio: {len(names)} tools, including {', '.join(sorted(want))}")
 EOF
+        # The Inspector checks each result against the tool's outputSchema and fails on a mismatch.
+        cli=("$inspector" --cli --config "$config" --server dqlrs --method tools/call)
+        "${cli[@]}" --tool-name help --tool-arg topic=select > /dev/null 2>&1
+        "${cli[@]}" --tool-name lint_query --tool-arg "text=SCAN FROM;" > /dev/null 2>&1
+        "${cli[@]}" --tool-name list_query_files > /dev/null 2>&1
+        "${cli[@]}" --tool-name global_search --tool-arg query=posts > /dev/null 2>&1
+        # An error is text only, with isError, so it never fails the schema check.
+        set +e
+        "${cli[@]}" --tool-name lint_query > "$work/error.json" 2> /dev/null
+        set -e
+        python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["isError"] and "structuredContent" not in d, d' "$work/error.json"
+        echo "MCP Inspector checked help, lint_query, list_query_files and global_search results against their output schemas"
         ;;
     *)
         echo "usage: $0 stdio|http [URL]|cli|check [inspector args...]" >&2

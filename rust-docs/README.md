@@ -264,6 +264,14 @@ is down, and opens the UI on `dqlrs-web/examples`. Details:
 `/mcp` on the web host, using that process's session. An agent can search,
 lint, and edit `.dql` files. It cannot run a query.
 
+Each tool has a title, hints that say whether it only reads (all but
+`create_query_file`, `update_query_file` and `request_access`), whether it
+overwrites (`update_query_file`), and whether it asks DynamoDB (`list_tables`
+and `describe_tables`), and an output schema for its result. A failed call
+returns its message as text with `isError` set. When DynamoDB does not answer,
+the message names the address, such as `DynamoDB is unreachable at
+http://localhost:8000 (connection refused)`.
+
 In `dqlrs web`, the MCP pill next to the endpoint shows whether `/mcp` is on.
 It opens a menu with a switch to turn MCP on or off, the `/mcp` address, and
 the Cursor (`.cursor/mcp.json`) or Claude (`.mcp.json`) config to copy, with
