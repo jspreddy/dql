@@ -302,6 +302,35 @@ With MCP on in `dqlrs web`, the agent then calls `list_granted_tables` and
 adds: no agent can read it here, because only `dqlrs web` with MCP on serves
 grants.
 
+### Debugging with the MCP Inspector
+
+The [MCP Inspector](https://github.com/modelcontextprotocol/inspector) is a
+browser UI and CLI that connects to an MCP server, lists its tools, calls them
+with arguments you type, and shows every protocol message. From a checkout of
+this repository:
+
+```bash
+just mcp-inspect                  # web UI on dqlrs --mcp (stdio), examples folder, DynamoDB Local
+just mcp-inspect http             # web UI on a running `just web` at http://127.0.0.1:8765/mcp
+just mcp-inspect http http://127.0.0.1:9000/mcp
+just mcp-inspect cli --method tools/list
+just mcp-inspect cli --method tools/call --tool-name help --tool-arg topic=select
+just mcp-inspect-check            # the Inspector's CLI lists the tools; no DynamoDB needed
+```
+
+- **Version:** the Inspector is pinned in `tools/mcp-inspector` and installed
+  there on first use. It needs Node 22.23.4+, 24.22.1+ or 26.12.1+.
+- **HTTP token:** `http` mode needs the `/mcp` token. It asks for it, or reads
+  `DQLRS_MCP_TOKEN`. Copy it from **Agent setup** in `dqlrs web`; **New config**
+  makes a new one when this process didn't make the current one.
+- **Where settings live:** the script writes the Inspector's server settings,
+  token included, to a private temporary file and deletes it on exit. The
+  Inspector keeps secrets in memory only.
+- **Stdio mode:** runs without the disk caches, since there is no terminal to
+  unlock the cache key in.
+- **Without a checkout:** point the Inspector at the binary yourself:
+  `npx @modelcontextprotocol/inspector --cli dqlrs --mcp --dir . --method tools/list`.
+
 ## Headless worker (`--serve`)
 
 `dqlrs --serve` keeps one `Session` and speaks **JSON-lines** (one JSON object

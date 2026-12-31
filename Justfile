@@ -278,6 +278,32 @@ mcp-test: (_title "mcp-test") mcp-smoke
     cd "{{justfile_directory()}}"
     (cd rust-impl && cargo test -p dql-cli --lib mcp::)
 
+# Open the MCP Inspector (pinned in tools/mcp-inspector) on dqlrs. Modes: stdio (default: dqlrs --mcp on the examples), http [URL] (a running `just web`; asks for the Agent setup token or reads DQLRS_MCP_TOKEN), cli [inspector args] (e.g. just mcp-inspect cli --method tools/list).
+[group('web')]
+mcp-inspect *args: (_title "mcp-inspect")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}"
+    args=({{args}})
+    if [[ ${#args[@]} -gt 0 && "${args[0]}" == "--" ]]; then
+        args=("${args[@]:1}")
+    fi
+    mode="${args[0]:-stdio}"
+    (cd rust-impl && cargo build -p dql-cli)
+    if [[ "$mode" != "http" ]]; then
+        just dynamo
+    fi
+    exec scripts/mcp-inspector.sh "${args[@]}"
+
+# The MCP Inspector's CLI lists dqlrs's tools over stdio. Does not need DynamoDB.
+[group('web')]
+mcp-inspect-check: (_title "mcp-inspect-check")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{justfile_directory()}}"
+    (cd rust-impl && cargo build -p dql-cli)
+    scripts/mcp-inspector.sh check
+
 # Start the web UI, API, and /mcp on one host. Extra args go to dqlrs-web/run.sh: just web -- --port 9000
 [group('web')]
 web *args: (_title "web")
