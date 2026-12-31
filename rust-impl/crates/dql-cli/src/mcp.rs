@@ -108,7 +108,12 @@ fn initialize(initialized: &mut bool, root: &Path, params: &Value) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
+        "serverInfo": {
+            "name": SERVER_NAME,
+            "title": "dqlrs",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "DynamoDB Query Language: search tables and .dql files, lint queries, and read only the temp tables the user grants.",
+        },
         "instructions": mcp_instructions(root),
     })
 }
@@ -172,6 +177,9 @@ fn help_tool(arguments: &Value) -> Result<Value, ToolError> {
 fn lint_query(session: &mut Session, root: &Path, arguments: &Value) -> Result<Value, ToolError> {
     let text = match arguments.get("text").and_then(Value::as_str) {
         Some(text) => text.to_string(),
+        None if arguments.get("path").is_none() => {
+            return Err(ToolError::new("Pass query text or query file path."));
+        }
         None => read_query_text(root, arguments)?,
     };
     lint_report(session, &text)
@@ -536,12 +544,22 @@ pub fn tool_err(message: impl Into<String>) -> Value {
     tool_content(json!({ "error": message.into() }), true)
 }
 
+/// A tool result. A success carries the value twice: as text, and as `structuredContent`
+/// matching the tool's `outputSchema`. An error is text only, `{"error": …}`, with
+/// `isError: true`; some clients check any `structuredContent` against `outputSchema`, which
+/// describes success.
 fn tool_content(value: Value, is_error: bool) -> Value {
     let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+    if is_error {
+        return json!({
+            "content": [{ "type": "text", "text": text }],
+            "isError": true,
+        });
+    }
     json!({
         "content": [{ "type": "text", "text": text }],
         "structuredContent": value,
-        "isError": is_error,
+        "isError": false,
     })
 }
 
@@ -615,6 +633,9 @@ fn tool_definitions() -> Vec<Value> {
     vec![
         tool(
             "help",
+            "DQL help",
+            read(false),
+            help_output(),
             "Show DQL help. Omit topic for the command list. Pass a topic such as select, scan, insert, create, or opt for syntax and examples.",
             json!({
                 "type": "object",
@@ -626,6 +647,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "global_search",
+            "Search tables and queries",
+            read(false),
+            search_output(),
             "Search table names, cached columns and indexes, and queries in .dql files.",
             json!({
                 "type": "object",
@@ -638,6 +662,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "lint_query",
+            "Lint a DQL script",
+            read(false),
+            lint_output(),
             "Check a DQL script for parse errors and, when a table definition is known, for queries the engine would reject. Does not run the query or fetch missing definitions. ok is false when there is an error. Warnings mean a table has no cached definition.",
             json!({
                 "type": "object",
@@ -650,6 +677,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "lint_query_file",
+            "Lint a .dql file",
+            read(false),
+            lint_output(),
             "Check a workspace .dql file for parse errors and, when a table definition is known, for queries the engine would reject. Does not run the file or fetch missing definitions. ok is false when there is an error. Warnings mean a table has no cached definition.",
             json!({
                 "type": "object",
@@ -662,6 +692,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "request_access",
+            "Ask the user for rows",
+            ask(),
+            access_output(),
             "Ask the user to run one SELECT or SCAN and decide whether to grant the result. Pass query for a new request, or request with an id to wait on one already made. Returns pending, granted, or denied. This works only on dqlrs web --mcp.",
             json!({
                 "type": "object",
@@ -674,6 +707,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "list_granted_tables",
+            "List granted temp tables",
+            read(false),
+            granted_list_output(),
             "List temp tables the user granted with GRANT MCP READ ON TEMPTABLE. Returns nothing else. You cannot grant a table yourself.",
             json!({
                 "type": "object",
@@ -683,6 +719,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "read_granted_table",
+            "Read a granted temp table",
+            read(false),
+            granted_rows_output(),
             "Read rows from one temp table the user granted. Reads the in-memory copy only, never DynamoDB. limit is 1 to 1000 and defaults to 100. attributes keeps only those names.",
             json!({
                 "type": "object",
@@ -702,6 +741,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "list_tables",
+            "List tables",
+            read(true),
+            table_list_output(),
             "List table names. Uses the saved list, and fetches it when none is saved. Does not describe every table. A granted temp table has granted set to true. To read rows, use read_granted_table.",
             json!({
                 "type": "object",
@@ -714,6 +756,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "describe_tables",
+            "Describe tables",
+            read(true),
+            describe_output(),
             "Describe one or more tables. Uses a cached definition when one is saved. refresh=true asks the database again. A granted temp table has granted set to true. This does not return rows.",
             json!({
                 "type": "object",
@@ -731,11 +776,17 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "list_query_files",
+            "List .dql files",
+            read(false),
+            file_list_output(),
             "List .dql files in the workspace directory.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         ),
         tool(
             "create_query_file",
+            "Create a .dql file",
+            create(),
+            file_output(),
             "Create a new .dql file. Fails if the path already exists.",
             json!({
                 "type": "object",
@@ -749,6 +800,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "read_query_file",
+            "Read a .dql file",
+            read(false),
+            file_output(),
             "Read a .dql file from the workspace.",
             json!({
                 "type": "object",
@@ -761,6 +815,9 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "update_query_file",
+            "Replace a .dql file",
+            replace(),
+            file_output(),
             "Replace the contents of an existing .dql file.",
             json!({
                 "type": "object",
@@ -775,12 +832,268 @@ fn tool_definitions() -> Vec<Value> {
     ]
 }
 
-fn tool(name: &str, description: &str, schema: Value) -> Value {
+/// One tool for `tools/list`: its name, a title for people, what it does, the hints clients
+/// use to decide whether to ask before calling it, and the shape of its arguments and result.
+/// Errors come back as text only, with `isError: true` (see [`tool_content`]).
+fn tool(
+    name: &str,
+    title: &str,
+    annotations: Value,
+    output: Value,
+    description: &str,
+    schema: Value,
+) -> Value {
+    let mut annotations = annotations;
+    annotations["title"] = json!(title);
     json!({
         "name": name,
+        "title": title,
         "description": description,
-        "inputSchema": schema
+        "inputSchema": schema,
+        "outputSchema": output,
+        "annotations": annotations,
     })
+}
+
+/// Reads only. `open_world` when it may ask DynamoDB.
+fn read(open_world: bool) -> Value {
+    json!({
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": open_world,
+    })
+}
+
+/// Opens a request for the user to decide; changes no data.
+fn ask() -> Value {
+    json!({
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+    })
+}
+
+/// Writes a new file; never overwrites one.
+fn create() -> Value {
+    json!({
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+    })
+}
+
+/// Overwrites an existing file. The same text twice leaves the same file.
+fn replace() -> Value {
+    json!({
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+    })
+}
+
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({ "type": "object", "properties": properties, "required": required })
+}
+
+fn array_of(items: Value) -> Value {
+    json!({ "type": "array", "items": items })
+}
+
+fn help_output() -> Value {
+    let block = object(
+        json!({
+            "kind": { "type": "string", "description": "heading, prose, code, or entry" },
+            "text": { "type": "string" },
+            "name": { "type": "string" },
+            "summary": { "type": "string" }
+        }),
+        &["kind"],
+    );
+    object(
+        json!({
+            "topic": { "type": "string" },
+            "title": { "type": "string" },
+            "blocks": array_of(block),
+            "text": { "type": "string", "description": "The whole page as plain text" }
+        }),
+        &["topic", "title", "blocks", "text"],
+    )
+}
+
+fn search_output() -> Value {
+    let hit = object(
+        json!({
+            "kind": { "type": "string", "description": "table, column, index, or query" },
+            "title": { "type": "string" },
+            "detail": { "type": "string" },
+            "table": { "type": "string" },
+            "path": { "type": "string", "description": "Workspace .dql file, for a query" },
+            "offset": { "type": "integer", "description": "Character offset in path" }
+        }),
+        &["kind", "title", "detail"],
+    );
+    object(json!({ "items": array_of(hit) }), &["items"])
+}
+
+fn lint_output() -> Value {
+    let issue = object(
+        json!({
+            "severity": { "type": "string", "enum": ["error", "warning"] },
+            "message": { "type": "string" },
+            "offset": { "type": "integer" },
+            "end": { "type": "integer" },
+            "line": { "type": "integer" },
+            "column": { "type": "integer" }
+        }),
+        &["severity", "message", "offset", "end", "line", "column"],
+    );
+    object(
+        json!({
+            "ok": { "type": "boolean", "description": "False when there is an error" },
+            "issues": array_of(issue)
+        }),
+        &["ok", "issues"],
+    )
+}
+
+fn access_output() -> Value {
+    object(
+        json!({
+            "request": { "type": "string", "description": "Pass back as request to keep waiting" },
+            "status": { "type": "string", "enum": ["pending", "granted", "denied", "revoked"] },
+            "table": { "type": "string", "description": "Granted temp table to read" },
+            "reason": { "type": "string", "description": "Why the user denied it, if they said" }
+        }),
+        &["request", "status"],
+    )
+}
+
+fn granted_list_output() -> Value {
+    let column = object(
+        json!({
+            "name": { "type": "string" },
+            "type": { "type": "string" },
+            "key": { "type": "string" }
+        }),
+        &["name", "type"],
+    );
+    let table = object(
+        json!({
+            "name": { "type": "string" },
+            "rows": { "type": "integer" },
+            "columns": array_of(column),
+            "granted_at": { "type": "string" },
+            "query": { "type": "string" }
+        }),
+        &["name", "rows", "columns", "granted_at", "query"],
+    );
+    object(
+        json!({ "tables": array_of(table), "hint": { "type": "string" } }),
+        &["tables"],
+    )
+}
+
+fn granted_rows_output() -> Value {
+    object(
+        json!({
+            "table": { "type": "string" },
+            "rows": array_of(json!({ "type": "object" })),
+            "total": { "type": "integer" },
+            "offset": { "type": "integer" },
+            "next_offset": { "type": ["integer", "null"], "description": "Null on the last page" }
+        }),
+        &["table", "rows", "total", "offset", "next_offset"],
+    )
+}
+
+fn table_list_output() -> Value {
+    let named = |extra: Value, required: &[&str]| {
+        let mut properties = json!({ "name": { "type": "string" } });
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            properties[key] = value.clone();
+        }
+        object(properties, required)
+    };
+    let table = named(
+        json!({
+            "keys": array_of(named(json!({ "role": { "type": "string" } }), &["name", "role"])),
+            "kind": { "type": "string", "description": "dynamodb, local, or temp" },
+            "granted": { "type": "boolean" },
+            "indexes": array_of(named(
+                json!({
+                    "kind": { "type": "string" },
+                    "hashKey": { "type": "string" },
+                    "rangeKey": { "type": "string" }
+                }),
+                &["name", "kind", "hashKey"],
+            )),
+            "attributes": array_of(named(json!({ "type": { "type": "string" } }), &["name", "type"]))
+        }),
+        &["name", "keys"],
+    );
+    object(
+        json!({
+            "tables": array_of(table),
+            "note": { "type": "string" },
+            "cache": object(
+                json!({
+                    "text": { "type": "string" },
+                    "fromCache": { "type": "boolean" },
+                    "savedAtMs": { "type": ["integer", "null"] },
+                    "refreshing": { "type": "boolean" }
+                }),
+                &["text", "fromCache", "refreshing"],
+            )
+        }),
+        &["tables", "note", "cache"],
+    )
+}
+
+fn describe_output() -> Value {
+    let index = object(
+        json!({
+            "name": { "type": "string" },
+            "kind": { "type": "string", "enum": ["local", "global"] },
+            "hashKey": { "type": "string" },
+            "rangeKey": { "type": ["string", "null"] }
+        }),
+        &["name", "kind", "hashKey"],
+    );
+    let table = object(
+        json!({
+            "name": { "type": "string" },
+            "schema": { "type": "string", "description": "CREATE TABLE statement" },
+            "hashKey": { "type": "string" },
+            "rangeKey": { "type": ["string", "null"] },
+            "attributes": array_of(json!({ "type": "string" })),
+            "indexes": array_of(index),
+            "status": { "type": "string" },
+            "fromCache": { "type": "boolean" },
+            "granted": { "type": "boolean" },
+            "error": { "type": "string", "description": "Set instead of the rest when this table could not be described" }
+        }),
+        &["name"],
+    );
+    object(json!({ "tables": array_of(table) }), &["tables"])
+}
+
+fn file_list_output() -> Value {
+    let file = object(
+        json!({ "path": { "type": "string" }, "name": { "type": "string" } }),
+        &["path", "name"],
+    );
+    object(json!({ "files": array_of(file) }), &["files"])
+}
+
+fn file_output() -> Value {
+    object(
+        json!({ "path": { "type": "string" }, "text": { "type": "string" } }),
+        &["path", "text"],
+    )
 }
 
 #[cfg(test)]
@@ -1552,5 +1865,188 @@ DROP TABLE other;
         assert!(text.contains("\"DQL_BACKEND\": \"memory\""));
         assert!(text.contains("queries"));
         assert!(!text.contains("\"-H\""));
+    }
+
+    /// Enough of JSON Schema for the output schemas above: type, enum, required, properties
+    /// and items. A failure names the path.
+    fn conforms(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
+        if let Some(kinds) = schema.get("type") {
+            let kinds: Vec<&str> = match kinds {
+                Value::String(kind) => vec![kind.as_str()],
+                Value::Array(kinds) => kinds.iter().filter_map(Value::as_str).collect(),
+                _ => vec![],
+            };
+            let fits = kinds.iter().any(|kind| match *kind {
+                "object" => value.is_object(),
+                "array" => value.is_array(),
+                "string" => value.is_string(),
+                "integer" => value.is_u64() || value.is_i64(),
+                "number" => value.is_number(),
+                "boolean" => value.is_boolean(),
+                "null" => value.is_null(),
+                _ => false,
+            });
+            if !fits {
+                return Err(format!("{at}: {value} is not {kinds:?}"));
+            }
+        }
+        if let Some(choices) = schema.get("enum").and_then(Value::as_array) {
+            if !choices.contains(value) {
+                return Err(format!("{at}: {value} is not one of {choices:?}"));
+            }
+        }
+        if let Some(required) = schema.get("required").and_then(Value::as_array) {
+            for key in required.iter().filter_map(Value::as_str) {
+                if value.get(key).is_none() {
+                    return Err(format!("{at}: missing {key}"));
+                }
+            }
+        }
+        if let (Some(properties), Some(fields)) = (
+            schema.get("properties").and_then(Value::as_object),
+            value.as_object(),
+        ) {
+            for (key, field) in fields {
+                if let Some(inner) = properties.get(key) {
+                    conforms(inner, field, &format!("{at}.{key}"))?;
+                }
+            }
+        }
+        if let (Some(items), Some(values)) = (schema.get("items"), value.as_array()) {
+            for (index, item) in values.iter().enumerate() {
+                conforms(items, item, &format!("{at}[{index}]"))?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_tool_has_a_title_hints_and_an_output_schema() {
+        for tool in tool_definitions() {
+            let name = tool["name"].as_str().unwrap();
+            assert!(
+                tool["title"]
+                    .as_str()
+                    .is_some_and(|title| !title.is_empty()),
+                "{name}"
+            );
+            assert_eq!(tool["annotations"]["title"], tool["title"], "{name}");
+            for hint in [
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            ] {
+                assert!(tool["annotations"][hint].is_boolean(), "{name} {hint}");
+            }
+            assert_eq!(tool["outputSchema"]["type"], "object", "{name}");
+            let writes = ["create_query_file", "update_query_file", "request_access"];
+            assert_eq!(
+                tool["annotations"]["readOnlyHint"],
+                !writes.contains(&name),
+                "{name}"
+            );
+        }
+        let destructive = tool_definitions()
+            .into_iter()
+            .filter(|tool| tool["annotations"]["destructiveHint"] == true)
+            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(destructive, vec!["update_query_file"]);
+    }
+
+    #[test]
+    fn every_successful_result_matches_its_output_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut server = server(dir.path());
+        attach_cache(&mut server, cache.path());
+        server
+            .session
+            .engine
+            .execute_script(
+                "CREATE TABLE orders (id STRING HASH KEY, sk STRING RANGE KEY) GLOBAL INDEX ('by_status', status STRING, id STRING);
+                 INSERT INTO orders (id, sk, status) VALUES ('1', 'a', 'late'), ('2', 'b', 'ok');
+                 CREATE TEMPTABLE late_orders AS (SCAN * FROM orders WHERE status = 'late');
+                 GRANT MCP READ ON TEMPTABLE late_orders;",
+            )
+            .unwrap();
+        init(&mut server);
+        let schemas = tool_definitions()
+            .into_iter()
+            .map(|tool| {
+                (
+                    tool["name"].as_str().unwrap().to_string(),
+                    tool["outputSchema"].clone(),
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        let calls = [
+            ("help", json!({})),
+            ("help", json!({"topic": "select"})),
+            (
+                "create_query_file",
+                json!({"path": "q/orders.dql", "text": "SCAN * FROM orders;"}),
+            ),
+            ("read_query_file", json!({"path": "q/orders.dql"})),
+            (
+                "update_query_file",
+                json!({"path": "q/orders.dql", "text": "SCAN FROM;"}),
+            ),
+            ("list_query_files", json!({})),
+            ("global_search", json!({"query": "orders"})),
+            ("lint_query", json!({"text": "SCAN * FROM orders;"})),
+            ("lint_query", json!({"text": "SCAN FROM;"})),
+            ("lint_query_file", json!({"path": "q/orders.dql"})),
+            ("list_tables", json!({})),
+            ("describe_tables", json!({"tables": ["orders", "missing"]})),
+            ("list_granted_tables", json!({})),
+            ("read_granted_table", json!({"table": "late_orders"})),
+        ];
+        for (id, (name, arguments)) in calls.into_iter().enumerate() {
+            let response = rpc(
+                &mut server,
+                id as i64 + 2,
+                "tools/call",
+                json!({"name": name, "arguments": arguments}),
+            );
+            assert_eq!(response["result"]["isError"], false, "{name}: {response}");
+            let structured = &response["result"]["structuredContent"];
+            conforms(&schemas[name], structured, name).unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
+
+    #[test]
+    fn lint_query_asks_for_text_or_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut server = server(dir.path());
+        init(&mut server);
+        let response = rpc(
+            &mut server,
+            2,
+            "tools/call",
+            json!({"name": "lint_query", "arguments": {}}),
+        );
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(
+            response["result"].get("structuredContent").is_none(),
+            "{response}"
+        );
+        let text = response["result"]["content"][0]["text"].as_str().unwrap();
+        let body: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(body["error"], "Pass query text or query file path.");
+    }
+
+    #[test]
+    fn access_output_schema_fits_every_answer() {
+        let schema = access_output();
+        for answer in [
+            json!({"request": "r1", "status": "pending"}),
+            json!({"request": "r1", "status": "granted", "table": "mcp_r1"}),
+            json!({"request": "r1", "status": "denied", "reason": "too wide"}),
+            json!({"request": "r1", "status": "revoked", "table": "mcp_r1"}),
+        ] {
+            conforms(&schema, &answer, "request_access").unwrap();
+        }
     }
 }

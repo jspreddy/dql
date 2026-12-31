@@ -1,0 +1,11 @@
+{
+  "name": "dqlrs-mcp-inspector",
+  "private": true,
+  "description": "The MCP Inspector, pinned, for `just mcp-inspect`. Kept out of dqlrs-web so the web build does not install it.",
+  "engines": {
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/inspector": "2.21.0"
+  }
+}

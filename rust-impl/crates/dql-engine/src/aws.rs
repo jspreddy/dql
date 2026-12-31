@@ -236,10 +236,14 @@ impl SdkBackend {
         }
     }
 
-    fn aws_error<E>(err: E) -> EngineError
+    /// An SDK error as dqlrs shows it. When nothing answered, it says where dqlrs looked.
+    fn aws_error<E>(&self, err: E) -> EngineError
     where
-        E: ProvideErrorMetadata + std::fmt::Display + std::fmt::Debug,
+        E: ProvideErrorMetadata + std::fmt::Display + std::fmt::Debug + std::error::Error,
     {
+        if let Some(cause) = dispatch_cause(&err) {
+            return EngineError::Runtime(unreachable_message(&self.config, &cause));
+        }
         EngineError::Runtime(aws_error_text(&err))
     }
 
@@ -301,6 +305,53 @@ fn table_not_ready_yet(message: &str) -> bool {
         || text.contains("no such table")
 }
 
+/// The SDK's "dispatch failure": no answer from the endpoint. Returns a short cause.
+fn dispatch_cause<E>(err: &E) -> Option<String>
+where
+    E: ProvideErrorMetadata + std::fmt::Display + std::error::Error,
+{
+    if err.code().is_some() || err.message().is_some() || err.to_string() != "dispatch failure" {
+        return None;
+    }
+    let mut chain = String::new();
+    let mut source = err.source();
+    while let Some(next) = source {
+        chain.push_str(&next.to_string().to_ascii_lowercase());
+        chain.push('\n');
+        source = next.source();
+    }
+    Some(cause_label(&chain))
+}
+
+fn cause_label(chain: &str) -> String {
+    if chain.contains("connection refused") || chain.contains("actively refused") {
+        "connection refused".to_string()
+    } else if chain.contains("timed out") || chain.contains("timeout") {
+        "timed out".to_string()
+    } else if chain.contains("dns")
+        || chain.contains("failed to lookup")
+        || chain.contains("name or service not known")
+    {
+        "host not found".to_string()
+    } else {
+        "no response".to_string()
+    }
+}
+
+/// What a person or agent sees when DynamoDB did not answer.
+fn unreachable_message(config: &SdkConfig, cause: &str) -> String {
+    match config.host.as_deref() {
+        Some(host) => format!(
+            "DynamoDB is unreachable at http://{host}:{port} ({cause}). Start DynamoDB Local, or check -H and -p.",
+            port = config.port.unwrap_or(8000),
+        ),
+        None => format!(
+            "DynamoDB is unreachable in {region} ({cause}). Check the network connection.",
+            region = config.region,
+        ),
+    }
+}
+
 fn aws_error_text<E>(err: &E) -> String
 where
     E: ProvideErrorMetadata + std::fmt::Display,
@@ -323,7 +374,7 @@ impl DynamoBackend for SdkBackend {
                 if let Some(last) = &last {
                     request = request.exclusive_start_table_name(last);
                 }
-                let response = request.send().await.map_err(Self::aws_error)?;
+                let response = request.send().await.map_err(|err| self.aws_error(err))?;
                 names.extend(response.table_names().iter().cloned());
                 last = response.last_evaluated_table_name().map(str::to_string);
                 if last.is_none() {
@@ -348,7 +399,7 @@ impl DynamoBackend for SdkBackend {
                     Ok(Some(table_meta_from_description(description)?))
                 }
                 Err(err) if Self::aws_code_is(&err, "ResourceNotFoundException") => Ok(None),
-                Err(err) => Err(Self::aws_error(err)),
+                Err(err) => Err(self.aws_error(err)),
             }
         })
     }
@@ -378,7 +429,7 @@ impl DynamoBackend for SdkBackend {
                     format!("Table '{name}' already exists"),
                 ))
             }
-            Err(err) => Err(Self::aws_error(err)),
+            Err(err) => Err(self.aws_error(err)),
         }
     }
 
@@ -405,7 +456,7 @@ impl DynamoBackend for SdkBackend {
                     format!("Table '{table}' did not exist"),
                 ))
             }
-            Err(err) => Err(Self::aws_error(err)),
+            Err(err) => Err(self.aws_error(err)),
         }
     }
 
@@ -445,7 +496,7 @@ impl DynamoBackend for SdkBackend {
                             .send()
                             .await
                     })
-                    .map_err(Self::aws_error)?;
+                    .map_err(|err| self.aws_error(err))?;
                 if let Some(capacity) = response.consumed_capacity().first() {
                     let (read, write) = write_call_units(capacity);
                     read_units += read;
@@ -555,7 +606,7 @@ impl DynamoBackend for SdkBackend {
                         .send()
                         .await
                 })
-                .map_err(Self::aws_error)?;
+                .map_err(|err| self.aws_error(err))?;
             if let Some(capacity) = response.consumed_capacity() {
                 let (read, write) = write_call_units(capacity);
                 read_units += read;
@@ -679,7 +730,7 @@ impl DynamoBackend for SdkBackend {
             }
             let response = self
                 .block_on(async { request.send().await })
-                .map_err(Self::aws_error)?;
+                .map_err(|err| self.aws_error(err))?;
             if let Some(capacity) = response.consumed_capacity() {
                 let (read, write) = write_call_units(capacity);
                 read_units += read;
@@ -795,7 +846,7 @@ impl DynamoBackend for SdkBackend {
                         .provisioned_throughput(provisioned);
                 }
                 self.block_on(async { request.send().await })
-                    .map_err(Self::aws_error)?;
+                    .map_err(|err| self.aws_error(err))?;
                 format!(
                     "Updated throughput for {} on '{table}'",
                     index.as_deref().unwrap_or("table")
@@ -824,7 +875,7 @@ impl DynamoBackend for SdkBackend {
                     {
                         format!("Index '{name}' did not exist on '{table}'")
                     }
-                    Err(err) => return Err(Self::aws_error(err)),
+                    Err(err) => return Err(self.aws_error(err)),
                 }
             }
             AlterAction::CreateGlobalIndex {
@@ -910,7 +961,7 @@ impl DynamoBackend for SdkBackend {
                     {
                         format!("Index '{}' already exists on '{table}'", index.name)
                     }
-                    Err(err) => return Err(Self::aws_error(err)),
+                    Err(err) => return Err(self.aws_error(err)),
                 }
             }
         };
@@ -1034,7 +1085,7 @@ impl SdkBackend {
                 )?);
         }
         self.block_on(async { request.send().await })
-            .map_err(Self::aws_error)
+            .map_err(|err| self.aws_error(err))
     }
 
     /// Keys of the rows that match `condition`, from a scan, and the scan's read units.
@@ -1161,7 +1212,7 @@ impl SdkBackend {
             query = query.limit((remaining.min(100)) as i32);
             let response = self
                 .block_on(async { query.send().await })
-                .map_err(Self::aws_error)?;
+                .map_err(|err| self.aws_error(err))?;
             read_units += consumed_units(response.consumed_capacity());
             scanned += response.scanned_count() as usize;
             if is_count {
@@ -1251,7 +1302,7 @@ impl SdkBackend {
             scan = scan.limit((remaining.min(100)) as i32);
             let response = self
                 .block_on(async { scan.send().await })
-                .map_err(Self::aws_error)?;
+                .map_err(|err| self.aws_error(err))?;
             read_units += consumed_units(response.consumed_capacity());
             scanned += response.scanned_count() as usize;
             if is_count {
@@ -1347,7 +1398,7 @@ impl SdkBackend {
                         .send()
                         .await
                 })
-                .map_err(Self::aws_error)?;
+                .map_err(|err| self.aws_error(err))?;
             read_units += response
                 .consumed_capacity()
                 .iter()
@@ -1557,7 +1608,32 @@ fn merge_values(
 
 #[cfg(test)]
 mod tests {
-    use super::{dial_host, write_call_units};
+    use super::{cause_label, dial_host, unreachable_message, write_call_units, SdkConfig};
+
+    #[test]
+    fn an_unreachable_endpoint_is_named_with_its_cause() {
+        assert_eq!(
+            cause_label("io error\nconnection refused (os error 111)\n"),
+            "connection refused"
+        );
+        assert_eq!(cause_label("connect timed out\n"), "timed out");
+        assert_eq!(
+            cause_label("dns error: failed to lookup address information\n"),
+            "host not found"
+        );
+        assert_eq!(cause_label("something else\n"), "no response");
+        let local = SdkConfig::local("us-west-1", "localhost", 8000);
+        assert_eq!(
+            unreachable_message(&local, "connection refused"),
+            "DynamoDB is unreachable at http://localhost:8000 (connection refused). Start DynamoDB Local, or check -H and -p."
+        );
+        let mut aws = SdkConfig::local("eu-west-1", "x", 1);
+        aws.host = None;
+        assert_eq!(
+            unreachable_message(&aws, "timed out"),
+            "DynamoDB is unreachable in eu-west-1 (timed out). Check the network connection."
+        );
+    }
     use aws_sdk_dynamodb::types::ConsumedCapacity;
 
     #[test]
